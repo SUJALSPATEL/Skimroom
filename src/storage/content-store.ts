@@ -121,7 +121,12 @@ export class ContentStoreError extends Error {
 }
 
 export type ContentStoreErrorCode =
-  "invalid-reference" | "not-found" | "expired" | "integrity" | "limit-exceeded";
+  | "invalid-reference"
+  | "invalid-encoding"
+  | "not-found"
+  | "expired"
+  | "integrity"
+  | "limit-exceeded";
 
 /** No valid entry exists for the reference. */
 export class ContentNotFoundError extends ContentStoreError {
@@ -170,6 +175,23 @@ export class ContentLimitError extends ContentStoreError {
     super(
       "limit-exceeded",
       `Content of ${String(bytes)} bytes exceeds the store limit of ${String(limit)} bytes`,
+    );
+  }
+}
+
+/**
+ * Content was not well-formed Unicode (it contains a lone surrogate).
+ *
+ * UTF-8 encoding replaces lone surrogates with U+FFFD, so accepting such
+ * strings would let distinct values collapse onto the same content reference.
+ */
+export class ContentEncodingError extends ContentStoreError {
+  override readonly name = "ContentEncodingError";
+
+  constructor() {
+    super(
+      "invalid-encoding",
+      "Content is not well-formed Unicode (lone surrogate) and cannot be content-addressed",
     );
   }
 }

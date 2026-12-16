@@ -38,10 +38,38 @@ describe("log-compaction: behaviour", () => {
   it("keeps the first and last lines of a run", async () => {
     const store = new InMemoryContentStore();
     const optimize = createOptimizer([logCompactionStrategy], { storage: store });
-    const lines = Array.from({ length: 10 }, (_, i) => `t=${String(i)} steady`);
+    // Realistic line length so collapsing still saves bytes and the result is
+    // actually optimized, making the boundary assertions meaningful.
+    const lines = Array.from(
+      { length: 10 },
+      (_, i) =>
+        `2026-01-01T00:00:${String(i).padStart(2, "0")}Z worker steady queue-depth=0 inflight=0 retries=0`,
+    );
     const result = await optimize({ content: lines.join("\n"), contentType: "log" });
-    expect(result.optimizedContent.startsWith("t=0 steady")).toBe(true);
-    expect(result.optimizedContent).toContain("t=9 steady");
+    expect(result.changed).toBe(true);
+    expect(result.optimizedContent.startsWith(lines[0] ?? "")).toBe(true);
+    expect(result.optimizedContent).toContain(lines[9] ?? "");
+  });
+
+  it("does not substitute the reference into input text", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const placeholder = `skimroom://v1/${"0".repeat(64)}`;
+    const steady =
+      "2026-01-01T00:00:00Z worker steady queue-depth=0 inflight=0 retries=0";
+    const content = [
+      ...Array.from({ length: 20 }, () => steady),
+      `note ${placeholder}`,
+    ].join("\n");
+    const result = await optimize({ content, contentType: "log" });
+
+    expect(result.changed).toBe(true);
+    // The input already contains the placeholder-shaped value; it must survive
+    // verbatim, and only the footer may name the real reference.
+    expect(result.optimizedContent).toContain(`note ${placeholder}`);
+    expect(result.optimizedContent).toContain(
+      `full original retained at ${result.originalReference ?? ""}`,
+    );
   });
 
   it("never collapses lines that hint at diagnostics", async () => {

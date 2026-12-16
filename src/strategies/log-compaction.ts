@@ -64,6 +64,11 @@ function marker(removed: number, length: number): string {
   return `${MARKER_PREFIX} ${String(removed)} of ${String(length)} identical lines omitted]`;
 }
 
+/** Final line naming the retained original. */
+function footer(reference: string): string {
+  return `${MARKER_PREFIX} full original retained at ${reference}]`;
+}
+
 interface CollapseResult {
   readonly lines: string[];
   /** Number of lines omitted across all collapsed runs. */
@@ -71,15 +76,14 @@ interface CollapseResult {
 }
 
 /**
- * Builds collapsed lines and appends a footer naming the retained original.
- * The footer uses a fixed-length placeholder so the byte size measured here
- * matches the final output exactly.
+ * Builds the collapsed lines. The caller appends the footer naming the
+ * retained original once the reference exists; the footer is kept separate so
+ * a reference is never substituted into text that came from the input.
  */
 function collapse(content: string, minRun: number): CollapseResult {
   const lines = content.split(/\r?\n/);
   const out: string[] = [];
   let omitted = 0;
-  let runs = 0;
 
   let i = 0;
   while (i < lines.length) {
@@ -102,7 +106,6 @@ function collapse(content: string, minRun: number): CollapseResult {
       out.push(marker(removed, length));
       out.push(lines[j] ?? "");
       omitted += removed;
-      runs += 1;
     } else {
       for (let k = i; k <= j; k += 1) {
         out.push(lines[k] ?? "");
@@ -110,10 +113,6 @@ function collapse(content: string, minRun: number): CollapseResult {
     }
 
     i = j + 1;
-  }
-
-  if (runs > 0) {
-    out.push(`${MARKER_PREFIX} full original retained at ${REFERENCE_PLACEHOLDER}]`);
   }
 
   return { lines: out, omitted };
@@ -134,7 +133,9 @@ async function apply(
     };
   }
 
-  const withPlaceholder = lines.join("\n");
+  // The footer is measured with a fixed-length placeholder so the byte size
+  // matches the final output, then built again with the real reference.
+  const withPlaceholder = [...lines, footer(REFERENCE_PLACEHOLDER)].join("\n");
   if (utf8(withPlaceholder) >= utf8(content)) {
     return {
       status: "unchanged",
@@ -144,10 +145,10 @@ async function apply(
   }
 
   // Retain the exact input before returning, so the omitted lines remain
-  // recoverable. The reference replaces a same-length placeholder, keeping the
-  // measured size accurate.
+  // recoverable. The reference goes only into the footer, never into the
+  // collapsed lines, which may already contain such a value.
   const reference = await context.retain(content);
-  const optimized = withPlaceholder.replace(REFERENCE_PLACEHOLDER, reference);
+  const optimized = [...lines, footer(reference)].join("\n");
   const saved = utf8(content) - utf8(optimized);
 
   return {

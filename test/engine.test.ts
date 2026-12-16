@@ -191,6 +191,37 @@ describe("engine: strategy selection", () => {
     );
   });
 
+  it("classifies a strategy that throws undefined as a strategy error", async () => {
+    const rejection: unknown = undefined;
+    const rejecting = {
+      metadata: defineStrategy({
+        name: "undefined-rejection",
+        version: "0.0.1",
+        description: "rejects with undefined",
+        supportedContentTypes: ["json"],
+        lossless: true,
+        reversible: false,
+      }),
+      apply: () => {
+        throw rejection;
+      },
+    };
+    const result = await createOptimizer([rejecting])({
+      content: '{"a":1}',
+      contentType: "json",
+    });
+    expect(result.changed).toBe(false);
+    expect(result.warnings).toContainEqual(
+      expect.objectContaining({
+        code: "strategy-error",
+        strategy: "undefined-rejection",
+      }),
+    );
+    expect(result.warnings).not.toContainEqual(
+      expect.objectContaining({ code: "invalid-output" }),
+    );
+  });
+
   it("treats malformed strategy output as a warning, not a crash", async () => {
     const bad = {
       metadata: defineStrategy({
