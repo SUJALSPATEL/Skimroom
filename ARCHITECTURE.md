@@ -119,8 +119,7 @@ skimroom/
 │   ├── index.ts             # public package exports
 │   ├── engine/
 │   │   ├── engine.ts        # strategy selection, eligibility, execution
-│   │   ├── statistics.ts    # byte and character measurement helpers
-│   │   └── token-estimator.ts # token estimation interface
+│   │   └── statistics.ts    # byte and character measurement helpers
 │   ├── strategies/
 │   │   ├── strategy.ts      # OptimizationStrategy interface
 │   │   └── json-compaction.ts # first strategy
@@ -158,11 +157,10 @@ All public types live in `src/types.ts` and are exported from the package root.
 
 ### `OptimizationOptions`
 
-| Field                | Type              | Purpose                                                           |
-| -------------------- | ----------------- | ----------------------------------------------------------------- |
-| `strategies`         | `string[]?`       | Restrict execution to named strategies. Default: all eligible.    |
-| `preserveWhitespace` | `boolean?`        | Reserved for strategies where whitespace may be significant.      |
-| `tokenEstimator`     | `TokenEstimator?` | Optional estimator; the engine never owns a tokenizer dependency. |
+| Field            | Type              | Purpose                                                           |
+| ---------------- | ----------------- | ----------------------------------------------------------------- |
+| `strategies`     | `string[]?`       | Restrict execution to named strategies. Default: all eligible.    |
+| `tokenEstimator` | `TokenEstimator?` | Optional estimator; the engine never owns a tokenizer dependency. |
 
 ### `OptimizationResult`
 
@@ -196,17 +194,21 @@ measured correctly.
 ### Engine behavior
 
 1. Validate the input shape; throw `OptimizationInputError` on misuse (empty content,
-   unsupported content type, all strategies filtered out).
+   unsupported content type, an empty `strategies` selection).
 2. Select candidate strategies by content type, then by the optional `strategies` allowlist.
 3. Run each candidate in order. A strategy returns an `StrategyOutcome`:
    - `unchanged` with a `SkipReason` when it cannot or should not act;
    - `optimized` with new content and notes when it applies.
-4. A strategy that throws or returns invalid output produces a warning; the engine falls
+4. A strategy that throws or returns a malformed outcome produces a warning; the engine falls
    back to the previous content and does not fail the request.
 5. Measurements are recomputed by the engine from the actual strings, never trusted from a
    strategy, so statistics cannot drift from the payload.
 6. `appliedStrategies` contains only strategies that changed the content;
    `skippedStrategies` records every eligible strategy that did not.
+
+The engine is synchronous at M1: every implemented strategy is deterministic, CPU-bound and
+has no I/O. `optimize()` returns `OptimizationResult`, so `await optimize(...)` works at the
+call site and remains valid if a future strategy needs asynchronous work.
 
 Failing open on strategy errors is deliberate: a broken optimization must not break the
 caller's pipeline, and the warning makes the degradation visible.
