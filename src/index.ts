@@ -4,25 +4,28 @@
  * The library API is the canonical surface. Interfaces (CLI now; SDK, proxy,
  * MCP and dashboard later) are thin consumers of these exports.
  */
-import { createOptimizer } from "./engine/engine.js";
-import { jsonCompactionStrategy } from "./strategies/json-compaction.js";
+import { createSkimroom } from "./skimroom.js";
 import type {
   OptimizationInput,
   OptimizationOptions,
   OptimizationResult,
 } from "./types.js";
 
-/** All first-party strategies, in execution order. */
-export const builtinStrategies = [jsonCompactionStrategy] as const;
+export {
+  builtinStrategies,
+  createSkimroom,
+  type Skimroom,
+  type SkimroomOptions,
+} from "./skimroom.js";
 
-const defaultOptimizer = createOptimizer(builtinStrategies);
+const defaultSkimroom = createSkimroom();
 
 /**
  * Optimizes content with the built-in strategies.
  *
  * This convenience entry point has no content store, so strategies that need
- * retention to stay reversible are skipped. Create an optimizer with a store,
- * or use `createSkimroom`, to enable them.
+ * retention to stay reversible (such as log compaction) are skipped. Create a
+ * Skimroom instance with a store to enable them.
  *
  * @example
  * ```ts
@@ -35,7 +38,7 @@ export function optimize(
   input: OptimizationInput,
   options?: OptimizationOptions,
 ): Promise<OptimizationResult> {
-  return defaultOptimizer(input, options);
+  return defaultSkimroom.optimize(input, options);
 }
 
 export { createOptimizer } from "./engine/engine.js";
@@ -51,6 +54,10 @@ export {
   type StrategyUnchanged,
 } from "./strategies/strategy.js";
 export { jsonCompactionStrategy } from "./strategies/json-compaction.js";
+export {
+  createLogCompactionStrategy,
+  logCompactionStrategy,
+} from "./strategies/log-compaction.js";
 export {
   InMemoryContentStore,
   type InMemoryContentStoreOptions,
