@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createOptimizer } from "../src/engine/engine.js";
 import { jsonCompactionStrategy } from "../src/strategies/json-compaction.js";
 import { defineStrategy, type OptimizationStrategy } from "../src/strategies/strategy.js";
+import type { RetainOptions } from "../src/storage/content-store.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import { retrieveOriginal } from "../src/storage/retrieval.js";
 
@@ -25,6 +26,32 @@ function truncatingStrategy(name = "truncate"): OptimizationStrategy {
         status: "optimized",
         content: `${first}\n[retained: ${reference}]`,
         notes: ["truncated"],
+      };
+    },
+  };
+}
+
+/** A strategy that forwards explicit retain options through the context. */
+function optionsRetainingStrategy(
+  name: string,
+  options: RetainOptions,
+): OptimizationStrategy {
+  return {
+    metadata: defineStrategy({
+      name,
+      version: "1.0.0",
+      description: "retains with explicit options",
+      supportedContentTypes: ["log"],
+      lossless: false,
+      reversible: true,
+      requiresStorage: true,
+    }),
+    apply: async (content, context) => {
+      const reference = await context.retain(content, options);
+      return {
+        status: "optimized",
+        content: content.slice(0, 1),
+        notes: [reference],
       };
     },
   };
@@ -126,6 +153,20 @@ describe("retention: engine integration", () => {
     expect(result.retainedOriginals[1]?.reference).not.toBe(result.originalReference);
   });
 
+  it("reports history separately from current retrievability", async () => {
+    const store = new InMemoryContentStore({ maxEntries: 1 });
+    const optimize = createOptimizer(
+      [truncatingStrategy(), truncatingStrategy("truncate-2")],
+      { storage: store },
+    );
+    const result = await optimize({ content: "a\nb", contentType: "log" });
+
+    // Both writes happened, but the second evicted the original.
+    expect(result.retainedOriginals).toHaveLength(2);
+    expect(result.originalReference).toBeDefined();
+    expect(result.originalRetained).toBe(false);
+  });
+
   it("keeps a failed store write from discarding content", async () => {
     const failingStore = new InMemoryContentStore();
     failingStore.put = () => {
@@ -165,5 +206,45 @@ describe("retention: engine integration", () => {
     expect(result.warnings).toContainEqual(
       expect.objectContaining({ code: "strategy-error", strategy: "async-fail" }),
     );
+  });
+});
+
+describe("retention: retain options", () => {
+  it("lets a zero TTL override a finite store default", async () => {
+    let current = 1_000;
+    const store = new InMemoryContentStore({
+      defaultTtlMs: 50,
+      now: () => current,
+    });
+    const optimize = createOptimizer(
+      [optionsRetainingStrategy("zero-ttl", { ttlMs: 0 })],
+      {
+        storage: store,
+      },
+    );
+    const result = await optimize({ content: "abc", contentType: "log" });
+    const reference = result.retainedOriginals[0]?.reference;
+    if (reference === undefined) throw new Error("expected a retention record");
+
+    expect(result.originalRetained).toBe(true);
+    current += 10_000;
+    expect(store.has(reference)).toBe(true);
+  });
+
+  it("lets a finite TTL override a zero store default", async () => {
+    let current = 1_000;
+    const store = new InMemoryContentStore({ now: () => current });
+    const optimize = createOptimizer(
+      [optionsRetainingStrategy("short-ttl", { ttlMs: 100 })],
+      { storage: store },
+    );
+    const result = await optimize({ content: "abc", contentType: "log" });
+    const reference = result.retainedOriginals[0]?.reference;
+    if (reference === undefined) throw new Error("expected a retention record");
+
+    current += 99;
+    expect(store.has(reference)).toBe(true);
+    current += 1;
+    expect(store.has(reference)).toBe(false);
   });
 });

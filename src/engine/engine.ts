@@ -10,6 +10,7 @@ import {
   ContentStoreError,
   type ContentReference,
   type ContentStore,
+  type RetainOptions,
 } from "../storage/content-store.js";
 import {
   CONTENT_TYPES,
@@ -69,7 +70,12 @@ function validateInput(input: unknown): asserts input is OptimizationInput {
 interface StrategyExecution {
   readonly outcome: unknown;
   readonly durationMs: number;
-  /** Error thrown by the strategy, if any, for classification. */
+  /**
+   * Whether the strategy threw or rejected. Tracked separately from `error`
+   * because a strategy may throw `undefined`, which still counts as failure.
+   */
+  readonly failed: boolean;
+  /** Error thrown by the strategy for classification; may itself be `undefined`. */
   readonly error?: unknown;
 }
 
@@ -81,9 +87,14 @@ async function executeStrategy(
   const start = performance.now();
   try {
     const outcome: unknown = await strategy.apply(content, context);
-    return { outcome, durationMs: performance.now() - start };
+    return { outcome, durationMs: performance.now() - start, failed: false };
   } catch (error) {
-    return { outcome: undefined, durationMs: performance.now() - start, error };
+    return {
+      outcome: undefined,
+      durationMs: performance.now() - start,
+      failed: true,
+      error,
+    };
   }
 }
 
@@ -254,13 +265,14 @@ export function createOptimizer(
       content: string,
       scope: "original" | "stage",
       strategy?: string,
+      retainOptions?: RetainOptions,
     ): Promise<ContentReference> => {
       if (store === undefined) {
         throw new StorageUnavailableError();
       }
       let retained: Awaited<ReturnType<ContentStore["put"]>>;
       try {
-        retained = await store.put(content);
+        retained = await store.put(content, retainOptions);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new RetentionError(`Content store rejected the write: ${message}`, error);
@@ -354,17 +366,19 @@ export function createOptimizer(
       const context: StrategyContext = {
         contentType: input.contentType,
         canRetain: store !== undefined,
-        retain: (retainedContent) => retain(retainedContent, "stage", metadata.name),
+        retain: (retainedContent, retainOptions) =>
+          retain(retainedContent, "stage", metadata.name, retainOptions),
       };
 
       const {
         outcome: raw,
         durationMs,
+        failed,
         error,
       } = await executeStrategy(strategy, content, context);
       strategyTimings.push({ name: metadata.name, durationMs });
 
-      if (error !== undefined) {
+      if (failed) {
         const failure = classifyFailure(error);
         warnings.push({
           code: failure.code,
@@ -435,6 +449,17 @@ export function createOptimizer(
     const originalBytes = byteLength(input.content);
     const optimizedBytes = byteLength(content);
 
+    // Availability, not write history: later retentions (or TTLs) may have
+    // evicted the original, so ask the store after the final retention.
+    let originalRetained = false;
+    if (originalReference !== undefined && store !== undefined) {
+      try {
+        originalRetained = await store.has(originalReference);
+      } catch {
+        originalRetained = false;
+      }
+    }
+
     const statistics: ExecutionStatistics = {
       originalBytes,
       optimizedBytes,
@@ -458,7 +483,7 @@ export function createOptimizer(
       skippedStrategies,
       warnings,
       ...(tokenEstimate === undefined ? {} : { tokenEstimate }),
-      originalRetained: originalReference !== undefined,
+      originalRetained,
       ...(originalReference === undefined ? {} : { originalReference }),
       retainedOriginals,
     };

@@ -64,6 +64,7 @@ export {
 } from "./storage/memory-content-store.js";
 export {
   CONTENT_REFERENCE_PREFIX,
+  ContentEncodingError,
   ContentExpiredError,
   ContentIntegrityError,
   ContentLimitError,

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
+  ContentEncodingError,
   ContentExpiredError,
   ContentIntegrityError,
   ContentLimitError,
@@ -99,6 +100,17 @@ describe("InMemoryContentStore: put and get", () => {
     store.put("abc");
     store.put("abc");
     expect(store.bytes).toBe(3);
+  });
+
+  it("rejects strings that are not well-formed Unicode", () => {
+    const store = new InMemoryContentStore();
+    // Lone surrogates encode as U+FFFD, so accepting them would let distinct
+    // strings collapse onto the same content reference.
+    expect(() => store.put("\uD800")).toThrow(ContentEncodingError);
+    expect(() => store.put("a\uDC00b")).toThrow(ContentEncodingError);
+    expect(store.size).toBe(0);
+    expect(() => store.put("�")).not.toThrow();
+    expect(() => store.put("😀")).not.toThrow();
   });
 });
 

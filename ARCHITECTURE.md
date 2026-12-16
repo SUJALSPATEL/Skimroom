@@ -238,8 +238,8 @@ All public types live in `src/types.ts` and are exported from the package root.
 - `InMemoryContentStore`: content-addressed deduplication, LRU eviction bounded by entry count
   and total bytes, per-entry and default TTL, integrity verification on read, and a
   non-mutating `has()`.
-- `ContentStoreError` and subclasses carry a stable `code`: `invalid-reference`, `not-found`,
-  `expired`, `integrity`, `limit-exceeded`.
+- `ContentStoreError` and subclasses carry a stable `code`: `invalid-reference`,
+  `invalid-encoding`, `not-found`, `expired`, `integrity`, `limit-exceeded`.
 - `RetentionRecord`: `reference`, `bytes`, `scope` (`original` or `stage`), optional `strategy`.
 - `retrieveOriginal(store, reference)` returns `RetrievedOriginal` (`reference`, `content`,
   `bytes`, `digest`) or throws `OriginalRetrievalError` with code `invalid-reference`,

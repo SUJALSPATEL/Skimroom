@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  ContentEncodingError,
   ContentExpiredError,
   ContentIntegrityError,
   ContentLimitError,
@@ -58,6 +59,28 @@ function digestOf(content: string): string {
 }
 
 /**
+ * Whether every UTF-16 code unit forms valid Unicode.
+ *
+ * Buffer-based UTF-8 encoding replaces lone surrogates with U+FFFD, so two
+ * distinct strings would otherwise hash to the same reference and bytes.
+ */
+function isWellFormed(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        return false;
+      }
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * In-memory, content-addressed store for original content.
  *
  * Identical content maps to the same reference and is stored once. Entries are
@@ -86,6 +109,9 @@ export class InMemoryContentStore implements ContentStore {
   }
 
   put(content: string, options: RetainOptions = {}): RetainedContent {
+    if (!isWellFormed(content)) {
+      throw new ContentEncodingError();
+    }
     const bytes = Buffer.byteLength(content, "utf8");
     if (bytes > this.maxEntryBytes) {
       throw new ContentLimitError(bytes, this.maxEntryBytes);
