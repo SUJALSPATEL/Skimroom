@@ -37,14 +37,14 @@ engine, and one real strategy. All other surfaces described here are **PLANNED**
 engine.** The full decision record, trade-offs, and rejected alternatives are in
 [ADR 0001](docs/adr/0001-typescript-first-runtime.md). Summary:
 
-| Decision | Rationale |
-|---|---|
-| TypeScript/Node.js primary runtime | Skimroom's users work in Node/TypeScript agent ecosystems; npm is the natural distribution channel. |
-| npm is the primary distribution mechanism | One install, no secondary runtime; shipped as compiled ESM with types and a `skimroom` binary. |
-| Node.js built-ins first | JSON, bytes, hashing, and process control are native; dependencies need a measured reason. |
-| Rust deferred | Only introduced when profiling demonstrates a real hotspot, as an optional Node-API addon behind a TypeScript interface. |
-| Python deferred | Only reintroduced when a concrete ML or integration requirement justifies a second runtime. |
-| No monorepo | Single package with internal module boundaries until an independent publication or build boundary exists. |
+| Decision                                  | Rationale                                                                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| TypeScript/Node.js primary runtime        | Skimroom's users work in Node/TypeScript agent ecosystems; npm is the natural distribution channel.                      |
+| npm is the primary distribution mechanism | One install, no secondary runtime; shipped as compiled ESM with types and a `skimroom` binary.                           |
+| Node.js built-ins first                   | JSON, bytes, hashing, and process control are native; dependencies need a measured reason.                               |
+| Rust deferred                             | Only introduced when profiling demonstrates a real hotspot, as an optional Node-API addon behind a TypeScript interface. |
+| Python deferred                           | Only reintroduced when a concrete ML or integration requirement justifies a second runtime.                              |
+| No monorepo                               | Single package with internal module boundaries until an independent publication or build boundary exists.                |
 
 The optimization engine is a plain library. Every interface (CLI now; SDK, proxy, MCP,
 dashboard later) is a thin consumer of the same engine; none may reimplement optimization.
@@ -150,33 +150,33 @@ All public types live in `src/types.ts` and are exported from the package root.
 
 ### `OptimizationInput`
 
-| Field | Type | Purpose |
-|---|---|---|
-| `content` | `string` | Explicit content. Content type is never guessed. |
+| Field         | Type          | Purpose                                                                       |
+| ------------- | ------------- | ----------------------------------------------------------------------------- |
+| `content`     | `string`      | Explicit content. Content type is never guessed.                              |
 | `contentType` | `ContentType` | `"json"` today; additional literal types added when a strategy supports them. |
-| `id` | `string?` | Caller-supplied correlation identifier, echoed into the result. |
+| `id`          | `string?`     | Caller-supplied correlation identifier, echoed into the result.               |
 
 ### `OptimizationOptions`
 
-| Field | Type | Purpose |
-|---|---|---|
-| `strategies` | `string[]?` | Restrict execution to named strategies. Default: all eligible. |
-| `preserveWhitespace` | `boolean?` | Reserved for strategies where whitespace may be significant. |
-| `tokenEstimator` | `TokenEstimator?` | Optional estimator; the engine never owns a tokenizer dependency. |
+| Field                | Type              | Purpose                                                           |
+| -------------------- | ----------------- | ----------------------------------------------------------------- |
+| `strategies`         | `string[]?`       | Restrict execution to named strategies. Default: all eligible.    |
+| `preserveWhitespace` | `boolean?`        | Reserved for strategies where whitespace may be significant.      |
+| `tokenEstimator`     | `TokenEstimator?` | Optional estimator; the engine never owns a tokenizer dependency. |
 
 ### `OptimizationResult`
 
-| Field | Type | Purpose |
-|---|---|---|
-| `id` | `string?` | Echo of the input identifier. |
-| `contentType` | `ContentType` | Echo of the requested content type. |
-| `optimizedContent` | `string` | The content to send onward. Equals input when nothing applied. |
-| `changed` | `boolean` | Whether the content actually differs. |
-| `statistics` | `ExecutionStatistics` | Byte and character measurements plus per-strategy timings. |
-| `appliedStrategies` | `AppliedStrategy[]` | Strategy metadata for every strategy that changed the content. |
-| `skippedStrategies` | `SkippedStrategy[]` | Why each candidate strategy was not applied. |
-| `warnings` | `OptimizationWarning[]` | Structured, code-carrying warnings. |
-| `tokenEstimate` | `TokenEstimateResult?` | Present only when a `tokenEstimator` was supplied. |
+| Field               | Type                    | Purpose                                                        |
+| ------------------- | ----------------------- | -------------------------------------------------------------- |
+| `id`                | `string?`               | Echo of the input identifier.                                  |
+| `contentType`       | `ContentType`           | Echo of the requested content type.                            |
+| `optimizedContent`  | `string`                | The content to send onward. Equals input when nothing applied. |
+| `changed`           | `boolean`               | Whether the content actually differs.                          |
+| `statistics`        | `ExecutionStatistics`   | Byte and character measurements plus per-strategy timings.     |
+| `appliedStrategies` | `AppliedStrategy[]`     | Strategy metadata for every strategy that changed the content. |
+| `skippedStrategies` | `SkippedStrategy[]`     | Why each candidate strategy was not applied.                   |
+| `warnings`          | `OptimizationWarning[]` | Structured, code-carrying warnings.                            |
+| `tokenEstimate`     | `TokenEstimateResult?`  | Present only when a `tokenEstimator` was supplied.             |
 
 ### Strategy metadata and execution statistics
 
@@ -250,17 +250,17 @@ caller-supplied `TokenEstimator`.
 
 ## 7. Tooling Decisions
 
-| Concern | Choice | Reason |
-|---|---|---|
-| Runtime baseline | Node.js 22 LTS and 24 LTS | Current maintained LTS lines; both tested in CI. |
-| Language | TypeScript 6.0 | Latest stable line supported by typescript-eslint (`<6.1`). |
-| Module system | ESM (`"type": "module"`), NodeNext resolution | Matches modern Node and lets consumers tree-shake package exports. |
-| Lint | ESLint 10 flat config + typescript-eslint 8 | Official TypeScript-supported combination. |
-| Format | Prettier 3 | Zero-config consistency. |
-| Tests | Vitest 5 | Native TS/ESM support, no transpile step. |
-| Build | `tsc` only | No bundler needed for a library; the emitted ESM is the artifact. |
-| CI | GitHub Actions | Build, typecheck, lint, format check, and tests on Node 22 and 24. |
-| Typecheck | `tsc --noEmit` for src and tests | Tests are typechecked too. |
+| Concern          | Choice                                        | Reason                                                             |
+| ---------------- | --------------------------------------------- | ------------------------------------------------------------------ |
+| Runtime baseline | Node.js 22 LTS and 24 LTS                     | Current maintained LTS lines; both tested in CI.                   |
+| Language         | TypeScript 6.0                                | Latest stable line supported by typescript-eslint (`<6.1`).        |
+| Module system    | ESM (`"type": "module"`), NodeNext resolution | Matches modern Node and lets consumers tree-shake package exports. |
+| Lint             | ESLint 10 flat config + typescript-eslint 8   | Official TypeScript-supported combination.                         |
+| Format           | Prettier 3                                    | Zero-config consistency.                                           |
+| Tests            | Vitest 5                                      | Native TS/ESM support, no transpile step.                          |
+| Build            | `tsc` only                                    | No bundler needed for a library; the emitted ESM is the artifact.  |
+| CI               | GitHub Actions                                | Build, typecheck, lint, format check, and tests on Node 22 and 24. |
+| Typecheck        | `tsc --noEmit` for src and tests              | Tests are typechecked too.                                         |
 
 No runtime dependencies are used in M1. Everything is built on the Node.js standard library.
 
@@ -290,23 +290,23 @@ No runtime dependencies are used in M1. Everything is built on the Node.js stand
 
 Everything below is **PLANNED** and absent from the M1 codebase:
 
-| Component | Status |
-|---|---|
-| Local proxy (provider-compatible) | PLANNED |
-| TypeScript SDK surface / framework middleware | PLANNED |
-| MCP server | PLANNED |
-| Dashboard | PLANNED |
-| Agent wrappers (`wrap`/`unwrap`) | PLANNED |
-| Web crawling / webpage extraction | PLANNED |
-| Persistent caching | PLANNED |
-| Exact and semantic deduplication | PLANNED |
-| Session-aware context reuse | PLANNED |
-| Provider prompt-cache awareness | PLANNED |
-| Reversible optimization records and retrieval | PLANNED |
-| Additional strategies (HTML, logs, source code) | PLANNED |
-| Rust extensions | PLANNED (only if profiling demands) |
-| Python runtime | DEFERRED |
-| Hosted infrastructure, auth, multi-user | DEFERRED |
+| Component                                       | Status                              |
+| ----------------------------------------------- | ----------------------------------- |
+| Local proxy (provider-compatible)               | PLANNED                             |
+| TypeScript SDK surface / framework middleware   | PLANNED                             |
+| MCP server                                      | PLANNED                             |
+| Dashboard                                       | PLANNED                             |
+| Agent wrappers (`wrap`/`unwrap`)                | PLANNED                             |
+| Web crawling / webpage extraction               | PLANNED                             |
+| Persistent caching                              | PLANNED                             |
+| Exact and semantic deduplication                | PLANNED                             |
+| Session-aware context reuse                     | PLANNED                             |
+| Provider prompt-cache awareness                 | PLANNED                             |
+| Reversible optimization records and retrieval   | PLANNED                             |
+| Additional strategies (HTML, logs, source code) | PLANNED                             |
+| Rust extensions                                 | PLANNED (only if profiling demands) |
+| Python runtime                                  | DEFERRED                            |
+| Hosted infrastructure, auth, multi-user         | DEFERRED                            |
 
 ---
 
@@ -314,13 +314,13 @@ Everything below is **PLANNED** and absent from the M1 codebase:
 
 ### Status definitions
 
-| Status | Meaning |
-|---|---|
-| **PLANNED** | Designed but not implemented |
-| **IN PROGRESS** | Currently being implemented |
+| Status          | Meaning                                            |
+| --------------- | -------------------------------------------------- |
+| **PLANNED**     | Designed but not implemented                       |
+| **IN PROGRESS** | Currently being implemented                        |
 | **IMPLEMENTED** | Available in the codebase with code-level evidence |
-| **DEFERRED** | Intentionally postponed |
-| **REVISED** | Changed from an earlier documented design |
+| **DEFERRED**    | Intentionally postponed                            |
+| **REVISED**     | Changed from an earlier documented design          |
 
 ### Document update rules
 

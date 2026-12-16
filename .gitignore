@@ -1,0 +1,11 @@
+dist/
+node_modules/
+coverage/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
