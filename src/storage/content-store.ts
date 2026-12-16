@@ -1,0 +1,175 @@
+/**
+ * Storage contracts for reversible optimization.
+ *
+ * The engine never depends on a concrete store. Strategies that discard
+ * information retain the original here and embed an opaque reference in their
+ * output; callers can later retrieve the original through that reference.
+ */
+
+declare const contentReferenceBrand: unique symbol;
+
+/**
+ * Opaque, stable reference to retained content.
+ *
+ * Callers treat this as a token: pass it back to `retrieveOriginal` and do not
+ * parse or construct it. Use `parseContentReference` when you must validate a
+ * reference that came from outside the process.
+ */
+export type ContentReference = string & {
+  readonly [contentReferenceBrand]: "ContentReference";
+};
+
+/** Text form prefix for references, e.g. `skimroom://v1/<sha256>`. */
+export const CONTENT_REFERENCE_PREFIX = "skimroom://v1/";
+
+/** Matches a well-formed reference and captures the content digest. */
+const CONTENT_REFERENCE_PATTERN = /^skimroom:\/\/v1\/([a-f0-9]{64})$/;
+
+/**
+ * Validates and converts a string into a `ContentReference`.
+ *
+ * @returns The branded reference, or `undefined` if the string is not a
+ * well-formed Skimroom reference.
+ */
+export function parseContentReference(value: string): ContentReference | undefined {
+  return CONTENT_REFERENCE_PATTERN.test(value) ? (value as ContentReference) : undefined;
+}
+
+/** Builds a reference from a SHA-256 hex digest. Internal to stores. */
+export function contentReferenceFromDigest(digest: string): ContentReference {
+  if (!/^[a-f0-9]{64}$/.test(digest)) {
+    throw new Error(`Invalid content digest: ${digest}`);
+  }
+  return `${CONTENT_REFERENCE_PREFIX}${digest}` as ContentReference;
+}
+
+/** Options accepted when retaining content. */
+export interface RetainOptions {
+  /**
+   * Time-to-live in milliseconds for this entry. Overrides the store default.
+   * `0` or a negative value means the entry does not expire on its own.
+   */
+  readonly ttlMs?: number;
+  /** Free-form label for diagnostics; stores may ignore it. */
+  readonly label?: string;
+}
+
+/** Content returned from a store, with integrity metadata. */
+export interface StoredContent {
+  readonly reference: ContentReference;
+  readonly content: string;
+  /** UTF-8 byte length of the stored content. */
+  readonly bytes: number;
+  /** SHA-256 hex digest of the stored content. */
+  readonly digest: string;
+  /** Epoch milliseconds when the entry was stored. */
+  readonly storedAt: number;
+  /** Epoch milliseconds when the entry expires, if it does. */
+  readonly expiresAt?: number;
+}
+
+/** Result of retaining content. */
+export interface RetainedContent {
+  readonly reference: ContentReference;
+  /** UTF-8 byte length of the retained content. */
+  readonly bytes: number;
+  readonly digest: string;
+  /** True when an entry with identical content already existed. */
+  readonly deduplicated: boolean;
+}
+
+/** A value a store may return directly or through a promise. */
+export type MaybePromise<T> = T | Promise<T>;
+
+/**
+ * Storage abstraction for original content.
+ *
+ * Implementations must:
+ * - derive references from content (content-addressed) so identical content
+ *   always maps to the same reference;
+ * - verify integrity on read and throw `ContentIntegrityError` when the stored
+ *   bytes no longer match the reference;
+ * - throw `ContentNotFoundError` for missing or expired references;
+ * - never return content for a reference it did not issue in a valid form.
+ *
+ * Methods may return values directly or as promises. The engine awaits them,
+ * so synchronous in-memory stores stay cheap while future filesystem or SQLite
+ * adapters can be asynchronous.
+ */
+export interface ContentStore {
+  /** Retain content and return a reference to it. */
+  put(content: string, options?: RetainOptions): MaybePromise<RetainedContent>;
+  /** Retrieve retained content, or throw a storage error. */
+  get(reference: ContentReference): MaybePromise<StoredContent>;
+  /** Whether a reference is currently retrievable. */
+  has(reference: ContentReference): MaybePromise<boolean>;
+  /** Remove an entry. Returns true when an entry was removed. */
+  delete(reference: ContentReference): MaybePromise<boolean>;
+  /** Release all entries and resources. */
+  clear(): MaybePromise<void>;
+}
+
+/** Base class for storage failures, carrying a stable code. */
+export class ContentStoreError extends Error {
+  override readonly name: string = "ContentStoreError";
+  readonly code: ContentStoreErrorCode;
+
+  constructor(code: ContentStoreErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export type ContentStoreErrorCode =
+  "invalid-reference" | "not-found" | "expired" | "integrity" | "limit-exceeded";
+
+/** No valid entry exists for the reference. */
+export class ContentNotFoundError extends ContentStoreError {
+  override readonly name = "ContentNotFoundError";
+
+  constructor(readonly reference: string) {
+    super("not-found", `No retained content for reference ${reference}`);
+  }
+}
+
+/** An entry existed but has passed its expiry time. */
+export class ContentExpiredError extends ContentStoreError {
+  override readonly name = "ContentExpiredError";
+
+  constructor(readonly reference: string) {
+    super("expired", `Retained content for ${reference} has expired`);
+  }
+}
+
+/** Stored bytes no longer match their reference digest. */
+export class ContentIntegrityError extends ContentStoreError {
+  override readonly name = "ContentIntegrityError";
+
+  constructor(readonly reference: string) {
+    super("integrity", `Stored content for ${reference} failed integrity verification`);
+  }
+}
+
+/** A reference string was not a well-formed Skimroom reference. */
+export class InvalidContentReferenceError extends ContentStoreError {
+  override readonly name = "InvalidContentReferenceError";
+
+  constructor(readonly reference: string) {
+    super("invalid-reference", `Not a valid content reference: ${reference}`);
+  }
+}
+
+/** Content was too large to retain under the store's configured limits. */
+export class ContentLimitError extends ContentStoreError {
+  override readonly name = "ContentLimitError";
+
+  constructor(
+    readonly bytes: number,
+    readonly limit: number,
+  ) {
+    super(
+      "limit-exceeded",
+      `Content of ${String(bytes)} bytes exceeds the store limit of ${String(limit)} bytes`,
+    );
+  }
+}
