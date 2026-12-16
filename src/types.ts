@@ -5,13 +5,15 @@
  * MCP, dashboard). Every surface consumes the same engine through them.
  */
 
+import type { ContentReference, ContentStore } from "./storage/content-store.js";
+
 /**
  * Content types the engine understands.
  *
  * Content type is always declared by the caller; the engine never sniffs
  * content. A value is added here only when a strategy actually supports it.
  */
-export const CONTENT_TYPES = ["json"] as const;
+export const CONTENT_TYPES = ["json", "log"] as const;
 
 export type ContentType = (typeof CONTENT_TYPES)[number];
 
@@ -42,6 +44,17 @@ export interface OptimizationOptions {
    * for the original and optimized content.
    */
   readonly tokenEstimator?: TokenEstimator;
+  /**
+   * Store used to retain original content for strategies that discard
+   * information. Overrides the store the optimizer was created with.
+   */
+  readonly storage?: ContentStore;
+  /**
+   * Retain the exact input content even when no strategy requires it, so the
+   * caller can always retrieve what was submitted. The reference is reported
+   * in `retainedOriginals`. Requires a configured store.
+   */
+  readonly retainOriginal?: boolean;
 }
 
 /**
@@ -73,7 +86,10 @@ export interface TokenEstimateResult {
  * Callers can reason about safety without knowing strategy internals.
  */
 export type StrategyQuality =
-  "preserves-json-semantics" | "whitespace-only-change" | "byte-reversible";
+  | "preserves-json-semantics"
+  | "whitespace-only-change"
+  | "byte-reversible"
+  | "recoverable-via-reference";
 
 /** Static description of an optimization strategy. */
 export interface StrategyMetadata {
@@ -94,6 +110,12 @@ export interface StrategyMetadata {
   readonly reversible: boolean;
   /** Specific guarantees, complementary to `lossless`/`reversible`. */
   readonly qualities: readonly StrategyQuality[];
+  /**
+   * True when the strategy must retain original content to stay safe. The
+   * engine skips such a strategy, with a `storage-unavailable` reason, when no
+   * store is configured rather than letting it discard information.
+   */
+  readonly requiresStorage?: boolean;
 }
 
 /**
@@ -109,6 +131,7 @@ export type SkipReasonCode =
   | "no-optimization-benefit"
   | "no-change"
   | "strategy-filtered"
+  | "storage-unavailable"
   | "strategy-error";
 
 /** Record of a strategy that ran but did not change the content. */
@@ -139,12 +162,37 @@ export interface OptimizationWarning {
  * Warning codes. Extend this union when new warning sources are introduced.
  */
 export type StrategyWarningCode =
-  "strategy-error" | "invalid-output" | "unknown-strategy" | "token-estimator-error";
+  | "strategy-error"
+  | "invalid-output"
+  | "unknown-strategy"
+  | "token-estimator-error"
+  | "storage-unavailable"
+  | "retention-error";
 
 /** Per-strategy timing within a single call. */
 export interface StrategyTiming {
   readonly name: string;
   readonly durationMs: number;
+}
+
+/**
+ * A reference to content retained in the configured store.
+ *
+ * Retention makes an otherwise lossy step reversible: the removed information
+ * can be retrieved later through `reference`.
+ */
+export interface RetentionRecord {
+  /** Opaque reference to pass to `retrieveOriginal`. */
+  readonly reference: ContentReference;
+  /** UTF-8 byte length of the retained content. */
+  readonly bytes: number;
+  /**
+   * What was retained. `original` is the exact input content; `stage` is the
+   * input to a specific strategy, before that strategy transformed it.
+   */
+  readonly scope: "original" | "stage";
+  /** Strategy that required this retention, when `scope` is `stage`. */
+  readonly strategy?: string;
 }
 
 /**
@@ -182,6 +230,16 @@ export interface OptimizationResult {
   readonly warnings: readonly OptimizationWarning[];
   /** Present only when `OptimizationOptions.tokenEstimator` was supplied. */
   readonly tokenEstimate?: TokenEstimateResult;
+  /**
+   * Whether the exact original input is retrievable from the configured store
+   * after this call. True when `options.retainOriginal` was set, or when a
+   * strategy retained the original stage to stay safe.
+   */
+  readonly originalRetained: boolean;
+  /** Reference for the exact original input, when it was retained. */
+  readonly originalReference?: ContentReference;
+  /** Every content retention performed during this call, in order. */
+  readonly retainedOriginals: readonly RetentionRecord[];
 }
 
 /**

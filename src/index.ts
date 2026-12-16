@@ -20,9 +20,9 @@ const defaultOptimizer = createOptimizer(builtinStrategies);
 /**
  * Optimizes content with the built-in strategies.
  *
- * The engine is synchronous at this milestone: every implemented strategy is
- * deterministic and CPU-bound with no I/O. Calling with `await` is valid and
- * keeps the call site stable if a future strategy becomes asynchronous.
+ * This convenience entry point has no content store, so strategies that need
+ * retention to stay reversible are skipped. Create an optimizer with a store,
+ * or use `createSkimroom`, to enable them.
  *
  * @example
  * ```ts
@@ -34,20 +34,52 @@ const defaultOptimizer = createOptimizer(builtinStrategies);
 export function optimize(
   input: OptimizationInput,
   options?: OptimizationOptions,
-): OptimizationResult {
+): Promise<OptimizationResult> {
   return defaultOptimizer(input, options);
 }
 
 export { createOptimizer } from "./engine/engine.js";
-export { defineStrategy } from "./strategies/strategy.js";
-export type {
-  OptimizationStrategy,
-  StrategyContext,
-  StrategyOutcome,
-  StrategyOptimized,
-  StrategyUnchanged,
+export type { OptimizerConfig } from "./engine/engine.js";
+export {
+  defineStrategy,
+  RetentionError,
+  StorageUnavailableError,
+  type OptimizationStrategy,
+  type StrategyContext,
+  type StrategyOutcome,
+  type StrategyOptimized,
+  type StrategyUnchanged,
 } from "./strategies/strategy.js";
 export { jsonCompactionStrategy } from "./strategies/json-compaction.js";
+export {
+  InMemoryContentStore,
+  type InMemoryContentStoreOptions,
+} from "./storage/memory-content-store.js";
+export {
+  CONTENT_REFERENCE_PREFIX,
+  ContentExpiredError,
+  ContentIntegrityError,
+  ContentLimitError,
+  ContentNotFoundError,
+  ContentStoreError,
+  InvalidContentReferenceError,
+  contentReferenceFromDigest,
+  parseContentReference,
+  type ContentReference,
+  type ContentStore,
+  type ContentStoreErrorCode,
+  type MaybePromise,
+  type RetainOptions,
+  type RetainedContent,
+  type StoredContent,
+} from "./storage/content-store.js";
+export {
+  OriginalRetrievalError,
+  hasOriginal,
+  retrieveOriginal,
+  type OriginalRetrievalErrorCode,
+  type RetrievedOriginal,
+} from "./storage/retrieval.js";
 export {
   CONTENT_TYPES,
   OptimizationInputError,
@@ -58,6 +90,7 @@ export {
   type OptimizationOptions,
   type OptimizationResult,
   type OptimizationWarning,
+  type RetentionRecord,
   type SkipReasonCode,
   type SkippedStrategy,
   type StrategyMetadata,

@@ -2,12 +2,23 @@ import { describe, expect, it } from "vitest";
 
 import { jsonCompactionStrategy } from "../src/strategies/json-compaction.js";
 import { optimize } from "../src/index.js";
-import type { StrategyOutcome } from "../src/strategies/strategy.js";
+import type { StrategyContext, StrategyOutcome } from "../src/strategies/strategy.js";
 
 const strategy = jsonCompactionStrategy;
 
-function apply(content: string) {
-  return strategy.apply(content, { contentType: "json" });
+const context: StrategyContext = {
+  contentType: "json",
+  canRetain: false,
+  retain: () => Promise.reject(new Error("json-compaction never retains")),
+};
+
+/** Applies the strategy synchronously; it never returns a promise. */
+function apply(content: string): StrategyOutcome {
+  const outcome = strategy.apply(content, context);
+  if (outcome instanceof Promise) {
+    throw new Error("json-compaction returned a promise unexpectedly");
+  }
+  return outcome;
 }
 
 /** Assert that a strategy outcome applied and return the new content. */
@@ -205,9 +216,9 @@ describe("json-compaction: large input", () => {
 });
 
 describe("json-compaction: through the engine", () => {
-  it("reports applied strategy metadata and accurate byte statistics", () => {
+  it("reports applied strategy metadata and accurate byte statistics", async () => {
     const input = '{\n  "a": 1,\n  "b": [1, 2]\n}';
-    const result = optimize({ content: input, contentType: "json" });
+    const result = await optimize({ content: input, contentType: "json" });
 
     expect(result.changed).toBe(true);
     expect(result.optimizedContent).toBe('{"a":1,"b":[1,2]}');
@@ -228,16 +239,16 @@ describe("json-compaction: through the engine", () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it("measures multi-byte content in UTF-8 bytes, not characters", () => {
+  it("measures multi-byte content in UTF-8 bytes, not characters", async () => {
     const input = '{\n  "greeting": "こんにちは"\n}';
-    const result = optimize({ content: input, contentType: "json" });
+    const result = await optimize({ content: input, contentType: "json" });
     expect(result.statistics.originalBytes).toBe(Buffer.byteLength(input, "utf8"));
     expect(result.statistics.originalBytes).toBeGreaterThan(input.length);
   });
 
-  it("leaves malformed JSON unchanged and reports the skip", () => {
+  it("leaves malformed JSON unchanged and reports the skip", async () => {
     const input = '{ "a": 1, }';
-    const result = optimize({ content: input, contentType: "json" });
+    const result = await optimize({ content: input, contentType: "json" });
     expect(result.changed).toBe(false);
     expect(result.optimizedContent).toBe(input);
     expect(result.appliedStrategies).toEqual([]);

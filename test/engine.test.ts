@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { createOptimizer } from "../src/engine/engine.js";
-import { defineStrategy, type OptimizationStrategy } from "../src/strategies/strategy.js";
+import type { OptimizationStrategy } from "../src/strategies/strategy.js";
+import { defineStrategy } from "../src/strategies/strategy.js";
 import {
   OptimizationInputError,
   type OptimizationResult,
@@ -33,32 +34,29 @@ function jsonStrategy(
 }
 
 describe("engine: input validation", () => {
-  it("rejects empty content", () => {
+  it("rejects empty content", async () => {
     const optimize = createOptimizer([jsonStrategy("s", padded)]);
-    expect(() => optimize({ content: "", contentType: "json" })).toThrow(
+    await expect(optimize({ content: "", contentType: "json" })).rejects.toBeInstanceOf(
       OptimizationInputError,
     );
   });
 
-  it("rejects unsupported content types at runtime", () => {
+  it("rejects unsupported content types at runtime", async () => {
     const optimize = createOptimizer([jsonStrategy("s", padded)]);
     const input = { content: "x", contentType: "html" } as unknown as Parameters<
       typeof optimize
     >[0];
-    expect(() => optimize(input)).toThrow(OptimizationInputError);
-    try {
-      optimize(input);
-    } catch (error) {
-      expect(error).toBeInstanceOf(OptimizationInputError);
-      expect((error as OptimizationInputError).code).toBe("unsupported-content-type");
-    }
+    await expect(optimize(input)).rejects.toBeInstanceOf(OptimizationInputError);
+    await expect(optimize(input)).rejects.toMatchObject({
+      code: "unsupported-content-type",
+    });
   });
 
-  it("rejects an empty strategies selection", () => {
+  it("rejects an empty strategies selection", async () => {
     const optimize = createOptimizer([jsonStrategy("s", padded)]);
-    expect(() =>
+    await expect(
       optimize({ content: "{}", contentType: "json" }, { strategies: [] }),
-    ).toThrow(/must not be empty/);
+    ).rejects.toThrow(/must not be empty/);
   });
 
   it("rejects duplicate strategy names at construction", () => {
@@ -69,9 +67,9 @@ describe("engine: input validation", () => {
 });
 
 describe("engine: strategy selection", () => {
-  it("warns about unknown strategy names but still runs the rest", () => {
+  it("warns about unknown strategy names but still runs the rest", async () => {
     const optimize = createOptimizer([jsonStrategy("a", padded)]);
-    const result = optimize(
+    const result = await optimize(
       { content: '{"x":1}', contentType: "json" },
       { strategies: ["missing", "a"] },
     );
@@ -81,12 +79,12 @@ describe("engine: strategy selection", () => {
     expect(result.changed).toBe(true);
   });
 
-  it("records strategies excluded by the allowlist as filtered", () => {
+  it("records strategies excluded by the allowlist as filtered", async () => {
     const optimize = createOptimizer([
       jsonStrategy("a", padded),
       jsonStrategy("b", padded),
     ]);
-    const result = optimize(
+    const result = await optimize(
       { content: '{"x":1}', contentType: "json" },
       { strategies: ["a"] },
     );
@@ -95,7 +93,7 @@ describe("engine: strategy selection", () => {
     );
   });
 
-  it("skips strategies that do not support the content type", () => {
+  it("skips strategies that do not support the content type", async () => {
     const noTypes = {
       metadata: defineStrategy({
         name: "no-types",
@@ -107,7 +105,7 @@ describe("engine: strategy selection", () => {
       }),
       apply: () => ({ status: "optimized" as const, content: "changed", notes: [] }),
     };
-    const result = createOptimizer([noTypes])({
+    const result = await createOptimizer([noTypes])({
       content: '{"a":1}',
       contentType: "json",
     });
@@ -117,11 +115,11 @@ describe("engine: strategy selection", () => {
     );
   });
 
-  it("composes strategies in order", () => {
+  it("composes strategies in order", async () => {
     const first = jsonStrategy("first", (content) => content.replace(/"a"/g, '"A"'));
     const second = jsonStrategy("second", (content) => content.replace(/"A"/g, '"AA"'));
     const optimize = createOptimizer([first, second]);
-    const result = optimize({ content: '{"a":1}', contentType: "json" });
+    const result = await optimize({ content: '{"a":1}', contentType: "json" });
     expect(result.optimizedContent).toBe('{"AA":1}');
     expect(result.appliedStrategies.map((entry) => entry.name)).toEqual([
       "first",
@@ -129,12 +127,39 @@ describe("engine: strategy selection", () => {
     ]);
   });
 
-  it("does not run later strategies on content an earlier one rejected", () => {
+  it("supports asynchronous strategies", async () => {
+    const async = {
+      metadata: defineStrategy({
+        name: "async",
+        version: "0.0.1",
+        description: "awaits",
+        supportedContentTypes: ["json"],
+        lossless: true,
+        reversible: false,
+      }),
+      apply: async (content: string) => {
+        await Promise.resolve();
+        return {
+          status: "optimized" as const,
+          content: `${content}!`,
+          notes: ["awaited"],
+        };
+      },
+    };
+    const result = await createOptimizer([async])({
+      content: '{"a":1}',
+      contentType: "json",
+    });
+    expect(result.optimizedContent).toBe('{"a":1}!');
+    expect(result.appliedStrategies[0]?.name).toBe("async");
+  });
+
+  it("does not run later strategies on content an earlier one rejected", async () => {
     const throwing = jsonStrategy("boom", () => {
       throw new Error("kaboom");
     });
     const optimize = createOptimizer([throwing]);
-    const result = optimize({ content: '{"a": 1}', contentType: "json" });
+    const result = await optimize({ content: '{"a": 1}', contentType: "json" });
     expect(result.changed).toBe(false);
     expect(result.warnings).toContainEqual(
       expect.objectContaining({ code: "strategy-error", strategy: "boom" }),
@@ -144,7 +169,29 @@ describe("engine: strategy selection", () => {
     );
   });
 
-  it("treats malformed strategy output as a warning, not a crash", () => {
+  it("contains rejected promises from async strategies", async () => {
+    const async = {
+      metadata: defineStrategy({
+        name: "async-boom",
+        version: "0.0.1",
+        description: "rejects",
+        supportedContentTypes: ["json"],
+        lossless: true,
+        reversible: false,
+      }),
+      apply: () => Promise.reject(new Error("async kaboom")),
+    };
+    const result = await createOptimizer([async])({
+      content: '{"a":1}',
+      contentType: "json",
+    });
+    expect(result.changed).toBe(false);
+    expect(result.warnings).toContainEqual(
+      expect.objectContaining({ code: "strategy-error", strategy: "async-boom" }),
+    );
+  });
+
+  it("treats malformed strategy output as a warning, not a crash", async () => {
     const bad = {
       metadata: defineStrategy({
         name: "bad",
@@ -160,7 +207,7 @@ describe("engine: strategy selection", () => {
         >,
     };
     const optimize = createOptimizer([bad]);
-    const result = optimize({ content: '{"a": 1}', contentType: "json" });
+    const result = await optimize({ content: '{"a": 1}', contentType: "json" });
     expect(result.changed).toBe(false);
     expect(result.warnings).toContainEqual(
       expect.objectContaining({ code: "invalid-output", strategy: "bad" }),
@@ -169,16 +216,16 @@ describe("engine: strategy selection", () => {
 });
 
 describe("engine: statistics", () => {
-  it("records timing for each strategy that ran", () => {
+  it("records timing for each strategy that ran", async () => {
     const optimize = createOptimizer([jsonStrategy("a", padded)]);
-    const result = optimize({ content: '{\n"x": 1\n}', contentType: "json" });
+    const result = await optimize({ content: '{\n"x": 1\n}', contentType: "json" });
     expect(result.statistics.strategyTimings).toHaveLength(1);
     expect(result.statistics.strategyTimings[0]?.durationMs).toBeGreaterThanOrEqual(0);
     expect(result.statistics.durationMs).toBeGreaterThanOrEqual(0);
   });
 
-  it("reports zero ratios for unchanged content", () => {
-    const result = createOptimizer([jsonStrategy("noop", (c) => c)])(
+  it("reports zero ratios for unchanged content", async () => {
+    const result = await createOptimizer([jsonStrategy("noop", (c) => c)])(
       { content: '{"a":1}', contentType: "json" },
       {},
     );
@@ -187,8 +234,8 @@ describe("engine: statistics", () => {
     expect(result.statistics.optimizedBytes).toBe(result.statistics.originalBytes);
   });
 
-  it("echoes the caller id", () => {
-    const result = createOptimizer([])({
+  it("echoes the caller id", async () => {
+    const result = await createOptimizer([])({
       content: "{}",
       contentType: "json",
       id: "req-1",
@@ -196,8 +243,8 @@ describe("engine: statistics", () => {
     expect(result.id).toBe("req-1");
   });
 
-  it("omits id when not supplied", () => {
-    const result = createOptimizer([])({ content: "{}", contentType: "json" });
+  it("omits id when not supplied", async () => {
+    const result = await createOptimizer([])({ content: "{}", contentType: "json" });
     expect("id" in result).toBe(false);
   });
 });
@@ -208,11 +255,11 @@ describe("engine: token estimation", () => {
     estimate: (content) => content.length,
   };
 
-  it("reports token counts when an estimator is supplied", () => {
+  it("reports token counts when an estimator is supplied", async () => {
     const optimize = createOptimizer([jsonStrategy("a", padded)]);
     const input = '{"x":1}';
     const optimized = padded(input);
-    const result = optimize(
+    const result = await optimize(
       { content: input, contentType: "json" },
       { tokenEstimator: chars },
     );
@@ -224,17 +271,17 @@ describe("engine: token estimation", () => {
     });
   });
 
-  it("has no token estimate by default", () => {
-    const result = createOptimizer([])({ content: "{}", contentType: "json" });
+  it("has no token estimate by default", async () => {
+    const result = await createOptimizer([])({ content: "{}", contentType: "json" });
     expect(result).not.toHaveProperty("tokenEstimate");
   });
 
-  it("warns and omits the estimate when the estimator fails", () => {
+  it("warns and omits the estimate when the estimator fails", async () => {
     const broken: TokenEstimator = {
       name: "broken",
       estimate: () => Number.NaN,
     };
-    const result = createOptimizer([])(
+    const result = await createOptimizer([])(
       { content: "{}", contentType: "json" },
       { tokenEstimator: broken },
     );
@@ -244,14 +291,14 @@ describe("engine: token estimation", () => {
     );
   });
 
-  it("contains estimator exceptions", () => {
+  it("contains estimator exceptions", async () => {
     const throwing: TokenEstimator = {
       name: "throwing",
       estimate: () => {
         throw new Error("nope");
       },
     };
-    const result: OptimizationResult = createOptimizer([])(
+    const result: OptimizationResult = await createOptimizer([])(
       { content: "{}", contentType: "json" },
       { tokenEstimator: throwing },
     );

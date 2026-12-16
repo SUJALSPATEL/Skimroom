@@ -1,5 +1,16 @@
 import { byteLength, characterLength, reductionRatio } from "./statistics.js";
-import type { OptimizationStrategy, StrategyOutcome } from "../strategies/strategy.js";
+import {
+  RetentionError,
+  StorageUnavailableError,
+  type OptimizationStrategy,
+  type StrategyContext,
+  type StrategyOutcome,
+} from "../strategies/strategy.js";
+import {
+  ContentStoreError,
+  type ContentReference,
+  type ContentStore,
+} from "../storage/content-store.js";
 import {
   CONTENT_TYPES,
   OptimizationInputError,
@@ -10,11 +21,22 @@ import {
   type OptimizationOptions,
   type OptimizationResult,
   type OptimizationWarning,
+  type RetentionRecord,
   type SkippedStrategy,
   type SkipReasonCode,
   type StrategyTiming,
   type TokenEstimateResult,
 } from "../types.js";
+
+/** Static configuration for an optimizer. */
+export interface OptimizerConfig {
+  /**
+   * Default store for retaining original content. A call can override it with
+   * `OptimizationOptions.storage`. Without a store, strategies that require
+   * retention are skipped rather than allowed to discard information.
+   */
+  readonly storage?: ContentStore;
+}
 
 function isContentType(value: unknown): value is ContentType {
   return (
@@ -47,27 +69,21 @@ function validateInput(input: unknown): asserts input is OptimizationInput {
 interface StrategyExecution {
   readonly outcome: unknown;
   readonly durationMs: number;
+  /** Error thrown by the strategy, if any, for classification. */
+  readonly error?: unknown;
 }
 
-function executeStrategy(
+async function executeStrategy(
   strategy: OptimizationStrategy,
   content: string,
-  contentType: ContentType,
-): StrategyExecution {
+  context: StrategyContext,
+): Promise<StrategyExecution> {
   const start = performance.now();
   try {
-    const outcome: unknown = strategy.apply(content, { contentType });
+    const outcome: unknown = await strategy.apply(content, context);
     return { outcome, durationMs: performance.now() - start };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      outcome: {
-        status: "unchanged",
-        reason: "strategy-error",
-        message: `Strategy threw: ${message}`,
-      },
-      durationMs: performance.now() - start,
-    };
+    return { outcome: undefined, durationMs: performance.now() - start, error };
   }
 }
 
@@ -168,18 +184,44 @@ function computeTokenEstimate(
   };
 }
 
+/** Describes the failure to retain content as a stable warning code. */
+function classifyFailure(error: unknown): {
+  code: OptimizationWarning["code"];
+  message: string;
+} {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof StorageUnavailableError) {
+    return { code: "storage-unavailable", message };
+  }
+  if (error instanceof RetentionError) {
+    return { code: "retention-error", message };
+  }
+  if (error instanceof ContentStoreError) {
+    return { code: "retention-error", message };
+  }
+  return { code: "strategy-error", message: `Strategy threw: ${message}` };
+}
+
 /**
  * Create an optimization engine bound to a fixed, ordered set of strategies.
  *
  * Strategies run in order, and each sees the output of the previous one, so
  * cheap deterministic transforms are registered first. The engine owns input
- * validation, outcome validation, measurement, and error containment;
- * strategies own only content transforms.
+ * validation, outcome validation, measurement, retention bookkeeping, and
+ * error containment; strategies own only content transforms.
+ *
+ * @param strategies Ordered strategies. Names must be unique.
+ * @param config Default storage for reversible strategies.
  */
 export function createOptimizer(
   strategies: readonly OptimizationStrategy[],
-): (input: OptimizationInput, options?: OptimizationOptions) => OptimizationResult {
+  config: OptimizerConfig = {},
+): (
+  input: OptimizationInput,
+  options?: OptimizationOptions,
+) => Promise<OptimizationResult> {
   const registered = [...strategies];
+  const configuredStore = config.storage;
   const byName = new Map<string, OptimizationStrategy>();
   for (const strategy of registered) {
     if (byName.has(strategy.metadata.name)) {
@@ -188,7 +230,7 @@ export function createOptimizer(
     byName.set(strategy.metadata.name, strategy);
   }
 
-  return (input, options = {}) => {
+  return async (input, options = {}) => {
     const started = performance.now();
     validateInput(input);
 
@@ -200,10 +242,65 @@ export function createOptimizer(
       );
     }
 
+    const store = options.storage ?? configuredStore;
     const warnings: OptimizationWarning[] = [];
     const appliedStrategies: AppliedStrategy[] = [];
     const skippedStrategies: SkippedStrategy[] = [];
     const strategyTimings: StrategyTiming[] = [];
+    const retainedOriginals: RetentionRecord[] = [];
+    let originalReference: ContentReference | undefined;
+
+    const retain = async (
+      content: string,
+      scope: "original" | "stage",
+      strategy?: string,
+    ): Promise<ContentReference> => {
+      if (store === undefined) {
+        throw new StorageUnavailableError();
+      }
+      let retained: Awaited<ReturnType<ContentStore["put"]>>;
+      try {
+        retained = await store.put(content);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new RetentionError(`Content store rejected the write: ${message}`, error);
+      }
+      const record: RetentionRecord = {
+        reference: retained.reference,
+        bytes: retained.bytes,
+        scope,
+        ...(strategy === undefined ? {} : { strategy }),
+      };
+      retainedOriginals.push(record);
+      // Content-addressed: any retention of the exact input makes the original
+      // retrievable under the same reference.
+      if (content === input.content && originalReference === undefined) {
+        originalReference = retained.reference;
+      }
+      return retained.reference;
+    };
+
+    if (options.retainOriginal === true) {
+      if (store === undefined) {
+        warnings.push({
+          code: "storage-unavailable",
+          message: "options.retainOriginal requires a configured content store",
+        });
+      } else {
+        try {
+          await retain(input.content, "original");
+        } catch (error) {
+          // Fail open: the caller still gets a usable result, and
+          // `originalRetained: false` plus this warning say the original is
+          // not retrievable.
+          const failure = classifyFailure(error);
+          warnings.push({
+            code: failure.code,
+            message: `Could not retain the original content: ${failure.message}`,
+          });
+        }
+      }
+    }
 
     if (filter !== undefined) {
       for (const name of filter) {
@@ -240,12 +337,50 @@ export function createOptimizer(
         continue;
       }
 
-      const { outcome: raw, durationMs } = executeStrategy(
-        strategy,
-        content,
-        input.contentType,
-      );
+      if (metadata.requiresStorage === true && store === undefined) {
+        skippedStrategies.push({
+          name: metadata.name,
+          reason: "storage-unavailable",
+          message: "Strategy requires a content store to preserve original content",
+        });
+        warnings.push({
+          code: "storage-unavailable",
+          message: `Strategy "${metadata.name}" was skipped: no content store is configured`,
+          strategy: metadata.name,
+        });
+        continue;
+      }
+
+      const context: StrategyContext = {
+        contentType: input.contentType,
+        canRetain: store !== undefined,
+        retain: (retainedContent) => retain(retainedContent, "stage", metadata.name),
+      };
+
+      const {
+        outcome: raw,
+        durationMs,
+        error,
+      } = await executeStrategy(strategy, content, context);
       strategyTimings.push({ name: metadata.name, durationMs });
+
+      if (error !== undefined) {
+        const failure = classifyFailure(error);
+        warnings.push({
+          code: failure.code,
+          message: failure.message,
+          strategy: metadata.name,
+        });
+        skippedStrategies.push({
+          name: metadata.name,
+          reason:
+            failure.code === "storage-unavailable"
+              ? "storage-unavailable"
+              : "strategy-error",
+          message: failure.message,
+        });
+        continue;
+      }
 
       const validation = validateOutcome(metadata.name, raw);
       if (!validation.ok) {
@@ -323,6 +458,9 @@ export function createOptimizer(
       skippedStrategies,
       warnings,
       ...(tokenEstimate === undefined ? {} : { tokenEstimate }),
+      originalRetained: originalReference !== undefined,
+      ...(originalReference === undefined ? {} : { originalReference }),
+      retainedOriginals,
     };
   };
 }
