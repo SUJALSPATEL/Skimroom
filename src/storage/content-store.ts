@@ -126,7 +126,8 @@ export type ContentStoreErrorCode =
   | "not-found"
   | "expired"
   | "integrity"
-  | "limit-exceeded";
+  | "limit-exceeded"
+  | "invalid-configuration";
 
 /** No valid entry exists for the reference. */
 export class ContentNotFoundError extends ContentStoreError {
@@ -164,9 +165,14 @@ export class InvalidContentReferenceError extends ContentStoreError {
   }
 }
 
-/** Content was too large to retain under the store's configured limits. */
+/**
+ * Content was too large to retain under the store's configured limits.
+ *
+ * `limit` is the most specific limit that rejected the content: either the
+ * per-entry limit or the aggregate byte capacity.
+ */
 export class ContentLimitError extends ContentStoreError {
-  override readonly name = "ContentLimitError";
+  override readonly name: string = "ContentLimitError";
 
   constructor(
     readonly bytes: number,
@@ -176,6 +182,15 @@ export class ContentLimitError extends ContentStoreError {
       "limit-exceeded",
       `Content of ${String(bytes)} bytes exceeds the store limit of ${String(limit)} bytes`,
     );
+  }
+}
+
+/** Store configuration is invalid or internally inconsistent. */
+export class ContentStoreConfigurationError extends ContentStoreError {
+  override readonly name = "ContentStoreConfigurationError";
+
+  constructor(message: string) {
+    super("invalid-configuration", message);
   }
 }
 

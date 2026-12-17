@@ -6,6 +6,7 @@ import {
   ContentIntegrityError,
   ContentLimitError,
   ContentNotFoundError,
+  ContentStoreConfigurationError,
   contentReferenceFromDigest,
   type ContentReference,
   type ContentStore,
@@ -30,7 +31,8 @@ export interface InMemoryContentStoreOptions {
   /**
    * Maximum UTF-8 bytes for a single retained value. Larger values are
    * rejected with {@link ContentLimitError} rather than silently truncated.
-   * Defaults to 16 MiB.
+   * Must not exceed `maxBytes` when the aggregate cap is enabled. Defaults to
+   * 16 MiB.
    */
   readonly maxEntryBytes?: number;
   /**
@@ -53,6 +55,46 @@ interface Entry {
 const DEFAULT_MAX_ENTRIES = 1_000;
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 16 * 1024 * 1024;
+
+interface CapacityOptions {
+  readonly maxEntries: number;
+  readonly maxBytes: number;
+  readonly maxEntryBytes: number;
+  readonly maxEntryBytesExplicit: boolean;
+  readonly defaultTtlMs: number;
+}
+
+function isNonNegativeInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function validateOptions(options: CapacityOptions): void {
+  if (!isNonNegativeInteger(options.maxEntries) || options.maxEntries === 0) {
+    throw new ContentStoreConfigurationError("maxEntries must be a positive integer");
+  }
+  if (!isNonNegativeInteger(options.maxBytes)) {
+    throw new ContentStoreConfigurationError(
+      "maxBytes must be a non-negative integer (0 disables the byte cap)",
+    );
+  }
+  if (!isNonNegativeInteger(options.maxEntryBytes) || options.maxEntryBytes === 0) {
+    throw new ContentStoreConfigurationError("maxEntryBytes must be a positive integer");
+  }
+  if (!Number.isFinite(options.defaultTtlMs) || options.defaultTtlMs < 0) {
+    throw new ContentStoreConfigurationError(
+      "defaultTtlMs must be a finite non-negative number",
+    );
+  }
+  if (
+    options.maxBytes !== 0 &&
+    options.maxEntryBytesExplicit &&
+    options.maxEntryBytes > options.maxBytes
+  ) {
+    throw new ContentStoreConfigurationError(
+      "maxEntryBytes must not exceed maxBytes; an entry larger than the aggregate limit could never be stored",
+    );
+  }
+}
 
 function digestOf(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
@@ -87,9 +129,8 @@ function isWellFormed(value: string): boolean {
  * bounded by count and total bytes with least-recently-used eviction, and may
  * expire by TTL. Content is verified against its reference digest on read.
  *
- * This store is process-local and non-persistent: it is the M1-appropriate
- * default and is replaced, not extended, for durable storage. The
- * {@link ContentStore} contract is what the engine depends on.
+ * This store is process-local and non-persistent: it is the in-memory
+ * default. The {@link ContentStore} contract is what the engine depends on.
  */
 export class InMemoryContentStore implements ContentStore {
   private readonly entries = new Map<ContentReference, Entry>();
@@ -106,6 +147,13 @@ export class InMemoryContentStore implements ContentStore {
     this.maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
     this.defaultTtlMs = options.defaultTtlMs ?? 0;
     this.now = options.now ?? Date.now;
+    validateOptions({
+      maxEntries: this.maxEntries,
+      maxBytes: this.maxBytes,
+      maxEntryBytes: this.maxEntryBytes,
+      maxEntryBytesExplicit: options.maxEntryBytes !== undefined,
+      defaultTtlMs: this.defaultTtlMs,
+    });
   }
 
   put(content: string, options: RetainOptions = {}): RetainedContent {
@@ -113,8 +161,12 @@ export class InMemoryContentStore implements ContentStore {
       throw new ContentEncodingError();
     }
     const bytes = Buffer.byteLength(content, "utf8");
-    if (bytes > this.maxEntryBytes) {
-      throw new ContentLimitError(bytes, this.maxEntryBytes);
+    const effectiveEntryLimit =
+      this.maxBytes === 0
+        ? this.maxEntryBytes
+        : Math.min(this.maxEntryBytes, this.maxBytes);
+    if (bytes > effectiveEntryLimit) {
+      throw new ContentLimitError(bytes, effectiveEntryLimit);
     }
 
     const digest = digestOf(content);
@@ -248,7 +300,9 @@ export class InMemoryContentStore implements ContentStore {
   private evictToFit(protectedReference: ContentReference): void {
     this.pruneExpired();
 
-    for (const reference of [...this.entries.keys()]) {
+    // Always evict from the least-recently-used end. Map iteration is
+    // insertion order, and reads re-insert entries at the end.
+    for (const reference of this.entries.keys()) {
       if (this.withinLimits()) {
         return;
       }
@@ -256,6 +310,15 @@ export class InMemoryContentStore implements ContentStore {
         continue;
       }
       this.removeEntry(reference);
+    }
+
+    if (!this.withinLimits()) {
+      // Defensive: validateOptions and the capacity check in put() make this
+      // unreachable, but never leave accounting above the configured limits.
+      const overflow = this.totalBytes;
+      const limit = this.maxBytes;
+      this.removeEntry(protectedReference);
+      throw new ContentLimitError(overflow, limit);
     }
   }
 
