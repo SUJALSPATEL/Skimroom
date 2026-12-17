@@ -20,17 +20,24 @@ pass. CI runs the same steps on Node 22 and Node 24.
 
 ```text
 src/
-  index.ts              public exports
+  index.ts              public exports (loads no tokenizer code)
   cli.ts                skimroom executable
+  skimroom.ts           createSkimroom convenience API
   types.ts              public contracts
   engine/
-    engine.ts           strategy selection, execution, measurement
+    engine.ts           strategy selection, execution, retention, token measurement
     statistics.ts       byte/character helpers
+  storage/              content stores and retrieval
   strategies/
     strategy.ts         OptimizationStrategy interface
-    json-compaction.ts  first strategy
+    json-compaction.ts  lossless-in-semantics strategy
+    log-compaction.ts   reversible log strategy
+  tokenizers/
+    openai.ts           optional OpenAI-compatible estimator (separate export)
 test/                   Vitest suites, mirroring src/
+benchmark/              byte, token, tokenizer, and storage benchmarks with fixtures + harness
 docs/adr/               architecture decision records
+docs/benchmarks.md      benchmark methodology and measured results
 ```
 
 Directories are added when they contain real modules. Do not add placeholder files for planned
@@ -42,16 +49,23 @@ features.
   `verbatimModuleSyntax` are on. Use `import type` for type-only imports and `.js` extensions in
   relative imports (NodeNext resolution).
 - **ESM only.** The package is `"type": "module"`.
-- **No runtime dependencies without a measured reason.** Prefer Node.js built-ins.
+- **No runtime dependencies without a measured reason.** Prefer Node.js built-ins. The optional
+  `gpt-tokenizer` peer dependency is loaded only through `skimroom/tokenizers/openai`; the root
+  import must stay free of tokenizer code.
 - **The engine stays interface-agnostic.** It must not import CLI, HTTP, provider, or storage
-  code. Interfaces call the engine; they never reimplement it.
+  code. Interfaces call the engine; they never reimplement it. Provider token counting is never
+  performed by the core; remote provider integrations, if ever added, must be opt-in and
+  separate.
 - **Strategies are pure.** A strategy receives a string and returns a new string or an
   `unchanged` outcome with a reason. It does not measure bytes, estimate tokens, log, or throw
   for ordinary ineligibility.
 - **Measurements belong to the engine.** Statistics are computed from the actual output, not
-  reported by strategies.
+  reported by strategies. Estimator failures are contained as warnings; token savings are
+  signed and never clamped.
 - **Be precise in claims.** Do not describe a transform as reversible or lossless unless it is,
-  and do not convert byte savings into token or cost savings.
+  and do not convert byte savings into token or cost savings. Token counts are plain-text counts
+  for a named tokenizer/encoding unless stated otherwise, never full API-request token counts
+  and never comparable across tokenizers. No provider pricing or monetary claims.
 
 ## Adding a strategy
 

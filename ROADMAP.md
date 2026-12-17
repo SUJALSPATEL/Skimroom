@@ -24,7 +24,7 @@ Status values:
 
 ---
 
-## IMPLEMENTED (current branch: `durable-content-storage`)
+## IMPLEMENTED (current branch: `token-intelligence`)
 
 - **Reversible optimization contracts.** `OptimizationResult` reports `originalRetained`,
   `originalReference`, and `retainedOriginals`; strategies can declare `requiresStorage` and
@@ -40,37 +40,74 @@ Status values:
   errors. Verified by separate-process restart tests.
 - **Original-content retrieval.** `retrieveOriginal` / `hasOriginal` with a typed
   `OriginalRetrievalError`; storage internals are not exposed.
-- **Hardened reversible log compaction.** `log-compaction` `1.1.0` uses conservative,
+- **Hardened reversible log compaction.** `log-compaction` `1.2.0` uses conservative,
   field-aware normalization of volatile fields only (timestamps, timing keys, correlation ids,
-  addresses). Severity, status codes, exit codes, counters, diagnostic identifiers, and stack
-  frames are preserved, and diagnostic/failure lines break runs. The exact original is retained.
+  addresses). Severity, status codes, exit codes, counters, diagnostic identifiers, named
+  exception classes, and stack frames (JavaScript, Python, Go, Ruby) are preserved, and
+  diagnostic/failure lines break runs. Structured JSON logs, CRLF and mixed line endings, large
+  inputs, and repeated entries with meaningful numeric differences are covered by tests, and
+  the normalization policy is documented in ARCHITECTURE.md. The exact original is retained.
 - **SDK convenience API.** `createSkimroom` for optimizing and retrieving originals from one
   instance, with explicit storage configuration (a `ContentStore` or
-  `{ durable: { directory } }`); nothing persists without it. Plus a top-level `optimize` that
-  delegates to it.
-- **Benchmark and docs.** Byte-reduction benchmark plus storage latency/dedup/recovery
-  measurements (no token claims), ADR 0002 and ADR 0003, updated ARCHITECTURE and README.
+  `{ durable: { directory } }`) and an optional reusable `tokenEstimator`; nothing persists
+  without explicit storage configuration. Plus a top-level `optimize` that delegates to it.
+- **Token measurement contracts.** `TokenEstimatorMetadata` (tokenizer, version, encoding,
+  model, counting scope), `readTokenEstimatorMetadata`, and a `TokenEstimateResult` carrying
+  estimator identity, model/encoding/tokenizer/version/scope, original and optimized token
+  counts, signed token savings, and signed reduction ratio. Estimator output is validated;
+  estimator failures are contained as `token-estimator-error` warnings without invalidating the
+  optimization result; negative savings are reported, never clamped; bytes and tokens stay
+  separate.
+- **Optional model-aware OpenAI-compatible token estimator.** `skimroom/tokenizers/openai`
+  (`createOpenAITokenEstimator`) using `gpt-tokenizer` `^4.1.2` as an optional peer dependency
+  (ADR 0004): explicit `model` or `encoding`, a verified exact mapping of 131 OpenAI models
+  across 7 encodings, `UnsupportedModelError` for anything unverified (no silent approximate
+  mapping), lazy per-encoding encoder loading with caching, fully offline plain-text
+  tokenization, no heuristic fallback, and no tokenizer loaded by the root import.
+- **Token-aware optimization benchmark harness.** `benchmark/optimization.bench.ts` with 23
+  deterministic JSON and log fixtures, `benchmark/harness.ts` correctness gates (JSON
+  semantics, byte-exact log retrieval, preserved lines, unchanged contract, token accounting,
+  determinism), and per-case bytes, tokens, signed token delta, token reduction, latency,
+  retrieval overhead, retention, and correctness. Covered by `test/benchmark.test.ts`.
+- **Tokenizer performance benchmark.** `benchmark/tokenizer.bench.ts` measures cold
+  initialization per encoding, estimator reuse, warm throughput on prose/JSON/logs/code/
+  multilingual input, large inputs up to 4 MiB, per-encoding speed, root-import isolation, and
+  optimizer token-estimation overhead.
+- **Durable storage scalability benchmark and finding.** `benchmark/storage-scalability.bench.ts`
+  and `test/storage-scalability.test.ts` measure latency, reopen time, index size, storage size,
+  and memory at 100, 1,000, and 10,000 entries. The single `index.json` grows at ~214 B/entry
+  and remains adequate at the default 1,000-entry cap; index redesign is not justified by the
+  measurements (ADR 0003 addendum).
+- **Documentation.** ADR 0002, ADR 0003 (with scalability addendum), ADR 0004,
+  `docs/benchmarks.md` (methodology and measured results), updated ARCHITECTURE, ROADMAP, and
+  README.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. The reversible optimization and durable storage work above is complete and
-  validated on the branch, pending review and merge.
+- Nothing open. The token-intelligence work above is complete and validated on the branch,
+  pending review and merge.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Index scaling for large durable stores.** The durable index is rewritten atomically on
-   every mutation, which is the dominant write cost. Measure at higher entry counts and
-   consider a segmented or log-structured index if profiling shows it matters.
-2. **Log-compaction coverage.** Additional fixtures (JSON-formatted logs, multi-line stack
-   traces, CRLF line endings, very large inputs) and a documented normalization policy.
-   Consider collapsing across non-adjacent-safe windows only if it can be proven non-reordering.
-3. **Real token estimator(s).** Evaluate a tokenizer with evidence about coverage, accuracy,
-   license, and maintenance before shipping a default. Until then, keep bytes and tokens
-   strictly separate in all reporting.
+1. **Additional optimization strategies with measured token results.** The benchmark harness can
+   evaluate new strategies directly (for example HTML-to-text or source-code whitespace
+   handling); any information-dropping strategy must be reversible via retention.
+2. **Framework middleware and session scoping** built on `createSkimroom` and the durable
+   store, so retained originals and references have a defined lifecycle across a session.
+3. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
+   as the data source for the future dashboard and cache inspection; keep provider pricing out
+   of it.
+4. **Provider token counting as opt-in remote integrations.** Design separate, explicit,
+   asynchronous integrations for Anthropic `messages.count_tokens` and Google Gemini
+   `countTokens` only if users need them, with per-request or per-session consent, provider
+   credentials, and clear scope metadata. The local core never calls a provider.
+5. **Revisit durable storage at very large entry counts** only if a concrete use case requires
+   tens of thousands of live entries with low write/recency-read latency; measurements at
+   100–10,000 entries do not justify a segmented or log-structured index today.
 
 ---
 
