@@ -625,6 +625,46 @@ describe("DurableContentStore: delete and clear", () => {
   });
 });
 
+describe("DurableContentStore: statistics", () => {
+  it("reports live entries and bytes from one index snapshot", async () => {
+    const clock = fixedClock();
+    const store = openStore(makeDirectory(), { now: clock.now });
+    expect(await store.statistics()).toEqual({ entries: 0, bytes: 0 });
+
+    const first = await store.put("hello");
+    const second = await store.put("héllo 🌍");
+    await store.put("hello");
+    const expiring = await store.put("gone soon", { ttlMs: 10 });
+    const expected = {
+      entries: 3,
+      bytes: first.bytes + second.bytes + expiring.bytes,
+    };
+    expect(await store.statistics()).toEqual(expected);
+    expect(await store.size()).toBe(3);
+    expect(await store.bytes()).toBe(expected.bytes);
+
+    clock.advance(10);
+    expect(await store.statistics()).toEqual({
+      entries: 2,
+      bytes: first.bytes + second.bytes,
+    });
+    // Statistics are read-only and do not prune expired entries.
+    expect(await store.size()).toBe(2);
+    expect(await store.bytes()).toBe(first.bytes + second.bytes);
+  });
+
+  it("sees entries written by another store instance for the same directory", async () => {
+    const directory = makeDirectory();
+    const first = openStore(directory);
+    const second = openStore(directory);
+    const retained = await first.put("shared durable content");
+    expect(await second.statistics()).toEqual({
+      entries: 1,
+      bytes: retained.bytes,
+    });
+  });
+});
+
 describe("DurableContentStore: concurrency and interrupted writes", () => {
   it("serializes many concurrent puts and reads on one instance", async () => {
     const store = openStore(makeDirectory());

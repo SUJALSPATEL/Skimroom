@@ -8,6 +8,7 @@ import {
   contentReferenceFromDigest,
   type ContentReference,
   type ContentStore,
+  type ContentStoreStatistics,
   type RetainOptions,
   type RetainedContent,
   type StoredContent,
@@ -183,6 +184,12 @@ export class InMemoryContentStore implements ContentStore {
   get bytes(): number {
     this.pruneExpired();
     return this.totalBytes;
+  }
+
+  /** Read-only live entry count and total UTF-8 bytes. */
+  statistics(): ContentStoreStatistics {
+    this.pruneExpired();
+    return { entries: this.entries.size, bytes: this.totalBytes };
   }
 
   private lookup(reference: ContentReference): Entry {

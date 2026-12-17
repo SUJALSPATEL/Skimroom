@@ -342,6 +342,41 @@ describe("InMemoryContentStore: integrity", () => {
   });
 });
 
+describe("InMemoryContentStore: statistics", () => {
+  it("reports live entry count and byte total, excluding expired entries", () => {
+    const clock = fixedClock();
+    const store = new InMemoryContentStore({ now: clock.now });
+    expect(store.statistics()).toEqual({ entries: 0, bytes: 0 });
+
+    const first = store.put("hello");
+    const second = store.put("héllo 🌍");
+    store.put("hello"); // duplicate content is not a second entry
+    const expiring = store.put("gone soon", { ttlMs: 10 });
+    expect(store.statistics()).toEqual({
+      entries: 3,
+      bytes: first.bytes + second.bytes + expiring.bytes,
+    });
+
+    clock.advance(10);
+    expect(store.statistics()).toEqual({
+      entries: 2,
+      bytes: first.bytes + second.bytes,
+    });
+    expect(store.size).toBe(2);
+    expect(store.bytes).toBe(first.bytes + second.bytes);
+  });
+
+  it("does not mutate content or recency while reporting statistics", () => {
+    const store = new InMemoryContentStore({ maxEntries: 2 });
+    const first = store.put("first");
+    store.put("second");
+    expect(store.statistics()).toEqual({ entries: 2, bytes: 11 });
+
+    store.put("third"); // evicts the least-recently used entry, "first"
+    expect(store.has(first.reference)).toBe(false);
+  });
+});
+
 describe("InMemoryContentStore: asynchronous store compatibility", () => {
   it("works through the ContentStore contract via an async wrapper", async () => {
     const sync = new InMemoryContentStore();
