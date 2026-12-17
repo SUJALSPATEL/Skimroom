@@ -41,7 +41,8 @@ export interface OptimizationOptions {
   readonly strategies?: readonly string[];
   /**
    * Optional token estimator. When supplied, the engine reports token counts
-   * for the original and optimized content.
+   * for the original and optimized content. Overrides the estimator the
+   * optimizer was created with.
    */
   readonly tokenEstimator?: TokenEstimator;
   /**
@@ -58,11 +59,23 @@ export interface OptimizationOptions {
 }
 
 /**
+ * What a token estimator counts.
+ *
+ * `plain-text` means tokens produced by tokenizing the supplied string alone.
+ * It excludes chat framing, roles, system instructions, tool schemas, images,
+ * and any other provider-specific request overhead: a plain-text token count
+ * is not a full API-request usage count.
+ */
+export type TokenCountingScope = "plain-text";
+
+/**
  * Token estimation is provider-dependent and therefore pluggable.
  *
  * The engine ships no default implementation: byte reduction is not token
- * reduction, and a estimator must be chosen with evidence about coverage,
- * accuracy, licensing, and maintenance.
+ * reduction, and an estimator must be chosen with evidence about coverage,
+ * accuracy, licensing, and maintenance. Model-aware estimators are available
+ * from dedicated package entries (for example `skimroom/tokenizers/openai`)
+ * so tokenizer resources are only loaded when an application uses them.
  */
 export interface TokenEstimator {
   /** Short identifier for the estimator, recorded in results. */
@@ -71,13 +84,102 @@ export interface TokenEstimator {
   estimate(content: string): number;
 }
 
-/** Token counts for a single optimization call. */
+/**
+ * Static identity of a token estimator, recorded alongside its measurements.
+ *
+ * An estimator may expose this as an optional `metadata` property. The engine
+ * reads it when present and copies the fields into `TokenEstimateResult`;
+ * estimators without metadata remain fully supported and simply report fewer
+ * identity fields.
+ */
+export interface TokenEstimatorMetadata {
+  /** Tokenizer implementation, for example `"js-tiktoken"`. */
+  readonly tokenizer: string;
+  /** Version of the tokenizer implementation or its encoding data. */
+  readonly tokenizerVersion: string;
+  /** Encoding used to tokenize text, for example `"o200k_base"`. */
+  readonly encoding?: string;
+  /** Model the encoding was mapped from, when configured with one. */
+  readonly model?: string;
+  /** What the estimator counts; see {@link TokenCountingScope}. */
+  readonly scope: TokenCountingScope;
+}
+
+/** Optional shape for estimators that publish their identity metadata. */
+export interface TokenEstimatorWithMetadata extends TokenEstimator {
+  readonly metadata: TokenEstimatorMetadata;
+}
+
+function isTokenEstimatorMetadata(value: unknown): value is TokenEstimatorMetadata {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record["tokenizer"] !== "string" ||
+    typeof record["tokenizerVersion"] !== "string" ||
+    record["scope"] !== "plain-text"
+  ) {
+    return false;
+  }
+  if (record["encoding"] !== undefined && typeof record["encoding"] !== "string") {
+    return false;
+  }
+  if (record["model"] !== undefined && typeof record["model"] !== "string") {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Reads validated identity metadata from an estimator, if it publishes any.
+ *
+ * Malformed metadata is ignored rather than trusted, so a broken optional
+ * property cannot corrupt a result.
+ */
+export function readTokenEstimatorMetadata(
+  estimator: TokenEstimator,
+): TokenEstimatorMetadata | undefined {
+  if (!("metadata" in estimator)) {
+    return undefined;
+  }
+  const candidate: unknown = estimator.metadata;
+  return isTokenEstimatorMetadata(candidate) ? candidate : undefined;
+}
+
+/**
+ * Token counts for a single optimization call.
+ *
+ * Counts are produced by the supplied estimator for the original and optimized
+ * strings. They describe plain-text tokenization according to the estimator's
+ * declared scope, not full provider request usage.
+ */
 export interface TokenEstimateResult {
   /** Name of the estimator that produced these values. */
   readonly estimator: string;
+  /** Model the estimator was configured for, when known. */
+  readonly model?: string;
+  /** Encoding used for tokenization, when known. */
+  readonly encoding?: string;
+  /** Tokenizer implementation, when the estimator publishes metadata. */
+  readonly tokenizer?: string;
+  /** Tokenizer version, when the estimator publishes metadata. */
+  readonly tokenizerVersion?: string;
+  /** What was counted, when the estimator publishes metadata. */
+  readonly scope?: TokenCountingScope;
   readonly originalTokens: number;
   readonly optimizedTokens: number;
+  /**
+   * Signed token difference: `originalTokens - optimizedTokens`.
+   * Negative when optimization produced more tokens than the original.
+   */
   readonly tokensSaved: number;
+  /**
+   * Signed reduction ratio `(originalTokens - optimizedTokens) / originalTokens`.
+   * Negative when optimization produced more tokens; `0` when the original had
+   * zero tokens. Never clamped.
+   */
+  readonly tokenReductionRatio: number;
 }
 
 /**
