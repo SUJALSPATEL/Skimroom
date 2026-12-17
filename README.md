@@ -15,12 +15,17 @@ planned and are **not** available yet.
 - `json-compaction`: removes insignificant whitespace from JSON. Values are preserved exactly
   as the JSON parser and serializer represent them. The transform is lossless in JSON
   semantics but is **not** byte-for-byte reversible, and the metadata says so.
-- `log-compaction`: collapses runs of structurally identical log lines (it masks volatile
-  ids/timings, keeps the first and last line of each run, and never touches diagnostic lines).
-  It is reversible: the original is retained and retrievable.
+- `log-compaction`: collapses runs of structurally identical log lines using conservative,
+  field-aware normalization of volatile fields only (timestamps, timing keys, correlation ids,
+  addresses). Severity, status codes, exit codes, counters, and diagnostic lines are preserved,
+  the first and last line of each run are kept, and the exact original is retained and
+  retrievable.
 - Content-addressed retention of original content behind opaque `skimroom://v1/<sha256>`
-  references, with in-memory storage (LRU + TTL), integrity checks, and typed retrieval errors.
-- `createSkimroom`: a convenience API that optimizes and retrieves originals from one instance.
+  references, with integrity checks and typed retrieval errors. Two stores implement the same
+  interface: an in-memory store (LRU + TTL) and a durable filesystem store that survives
+  process restarts.
+- `createSkimroom`: a convenience API that optimizes and retrieves originals from one instance,
+  with explicit storage configuration (including a durable directory).
 - Accurate UTF-8 byte statistics for every call.
 - An optional token-estimation interface. No tokenizer ships by default, because byte
   reductions are not token reductions and a tokenizer should be chosen with evidence.
@@ -78,6 +83,55 @@ If no store is configured, reversible strategies are **skipped** (with a `storag
 skip reason) rather than allowed to discard information. `options.retainOriginal: true` keeps
 the exact input even when no strategy requires it.
 
+### Durable storage across restarts
+
+Original content is only persisted when you explicitly ask for it. Pass a durable storage
+configuration to `createSkimroom` (or construct `DurableContentStore` yourself):
+
+```ts
+import { createSkimroom } from "skimroom";
+
+const skim = createSkimroom({
+  storage: { durable: { directory: "./.skimroom" } },
+});
+const result = await skim.optimize({ content: bigLog, contentType: "log" });
+
+// In a later process, with the same directory:
+const restarted = createSkimroom({
+  storage: { durable: { directory: "./.skimroom" } },
+});
+const { content } = await restarted.retrieveOriginal(result.originalReference!);
+```
+
+Without a storage option, or with `new InMemoryContentStore()`, nothing is written to disk and
+originals do not survive process exit.
+
+**Durable store behaviour and caveats:**
+
+- **Layout.** Inside the configured directory: `blobs/<aa>/<sha256>` for content,
+  `index.json` for metadata (size, timestamps, expiry, LRU recency), `tmp/` for in-flight
+  writes, and `store.lock` while a writer holds the cross-process lock. The directory is
+  created on first use; construction performs no I/O.
+- **Durability.** Blobs and the index are written to a temporary file, flushed with `fsync`,
+  and atomically renamed into place, so a crash leaves either the old or the new state. Reads
+  verify the SHA-256 digest of the bytes against the reference.
+- **Concurrency.** Writers serialize through a lock file with a heartbeat and stale-lock
+  recovery; readers are lock-free and update recency best-effort. Two instances, or two
+  processes, can share one directory.
+- **Retention and deletion.** Configure `maxEntries`, `maxBytes`, `maxEntryBytes`, and
+  `defaultTtlMs`; LRU eviction and TTL expiry are persisted. Expired or orphaned data is
+  removed lazily on access and explicitly via `store.prune()`; `store.clear()` deletes
+  everything in the store.
+- **Sensitive content.** The durable store writes original content to plain files on the local
+  filesystem (mode `0600` for files it creates). Point it at a dedicated directory, not a
+  shared or synced folder, and treat that directory as sensitive data: back it up or delete it
+  like any other local data store. It never sends content to a hosted service.
+- **Safety.** Managed subdirectories and blob paths refuse symbolic links and non-regular
+  files; the store is confined to the configured directory.
+- **Incompatible configuration.** Invalid limits (for example `maxEntryBytes` larger than an
+  enabled `maxBytes`) throw `ContentStoreConfigurationError` at construction. Storage failures
+  surface as `ContentStorageError` (retrieval: `storage-failure`).
+
 ### Retrieval errors
 
 `retrieveOriginal` throws `OriginalRetrievalError` with a stable `code`:
@@ -102,8 +156,12 @@ What it does not claim:
   and treat them as estimates.
 - JSON compaction is not reversible; original whitespace is not recoverable. Strategies that
   are reversible say so in their metadata, and their originals are retained.
-- The built-in store is in-memory and process-local. Original content does not survive process
-  exit or TTL/LRU eviction. Durable stores are planned.
+- Persistence is opt-in. Nothing is written to disk unless you configure a durable store.
+  With the in-memory store, original content does not survive process exit. With a durable
+  store, originals remain until TTL, LRU eviction, explicit deletion, `clear()`, or `prune()`
+  removes them — or until the directory is deleted externally.
+- The durable store is local-filesystem only, single-host, and not encrypted. It does not
+  protect originals from someone who can read the directory.
 
 ## CLI
 
@@ -122,7 +180,7 @@ npm run typecheck   # tsc --noEmit over src, test, and benchmark
 npm run lint        # ESLint (type-aware)
 npm run format:check
 npm test            # Vitest
-npm run benchmark   # byte-reduction benchmark (no token claims)
+npm run benchmark   # byte reduction + storage latency/dedup benchmarks (no token claims)
 npm run build       # emit dist/
 npm run check       # all of the above except benchmark
 ```

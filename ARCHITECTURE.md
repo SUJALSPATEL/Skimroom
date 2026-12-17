@@ -11,11 +11,11 @@ reduce avoidable LLM-visible tokens while keeping optimization decisions determi
 inspectable, and measurable. Skimroom is an optimization engine with interfaces - not merely
 a text compressor, an HTML-to-Markdown converter, a proxy, or a cache.
 
-M1 established the runtime foundation: the package, typed contracts, the engine, and one real
-strategy. The **reversible context optimization** work (this revision) makes the engine
-asynchronous, adds a content store, and adds log compaction as the first reversible strategy,
-so information-dropping optimizations are safe. Every other surface described here is
-**PLANNED**.
+The runtime foundation includes the package, typed contracts, the engine, and one real strategy.
+**Reversible context optimization** made the engine asynchronous, added a content store, and added
+log compaction as the first reversible strategy so information-dropping optimizations are safe.
+**Durable content storage** adds a filesystem-backed store so retained originals survive process
+restarts (ADR 0003). Every other surface described here is **PLANNED**.
 
 ---
 
@@ -82,17 +82,28 @@ concrete store.
 ### C. Content Storage and Retrieval - IMPLEMENTED
 
 Original content is retained behind opaque, content-addressed references so information-dropping
-strategies stay reversible. `InMemoryContentStore` is the default (process-local, bounded,
-LRU-evicted, optionally TTL-expiring); retrieval decodes and verifies references and reports
-typed errors. Durable adapters (filesystem, SQLite) are **PLANNED** behind the same interface.
-See [ADR 0002](docs/adr/0002-reversible-optimization.md).
+strategies stay reversible. Two adapters implement the same `ContentStore` interface:
 
-**Status: IMPLEMENTED (in-memory) / PLANNED (durable adapters)**
+- `InMemoryContentStore` — process-local, bounded, LRU-evicted, optionally TTL-expiring.
+  The default when a store is passed explicitly; nothing is persisted.
+- `DurableContentStore` — filesystem content-addressed store under an explicit directory, with
+  atomic blob and index publication, a cross-process lock, persisted TTL and LRU recency, digest
+  verification on read, symlink refusal inside the store, and an explicit `prune()` maintenance
+  pass. Originals survive restarts while configured limits and TTL allow.
+
+Retrieval decodes and verifies references and reports typed errors through either adapter. A
+SQLite adapter is not implemented and is not planned while the filesystem adapter meets the
+requirements. See [ADR 0002](docs/adr/0002-reversible-optimization.md) and
+[ADR 0003](docs/adr/0003-durable-content-storage.md).
+
+**Status: IMPLEMENTED (in-memory and durable filesystem adapters)**
 
 ### D. SDK - IMPLEMENTED (in-process convenience API)
 
 `createSkimroom` exposes one instance that optimizes and retrieves originals with a coherent
-strategy list and store. Middleware for agent frameworks and session scoping remain **PLANNED**.
+strategy list and store. Storage is configured explicitly, either as a `ContentStore` instance
+or as `{ durable: DurableContentStoreOptions }`; without a storage option nothing is persisted.
+Middleware for agent frameworks and session scoping remain **PLANNED**.
 
 **Status: IMPLEMENTED (convenience API) / PLANNED (framework middleware)**
 
@@ -136,7 +147,10 @@ skimroom/
 │   │   └── statistics.ts      # byte and character measurement helpers
 │   ├── storage/
 │   │   ├── content-store.ts   # ContentStore contract, references, typed errors
+│   │   ├── capacity.ts        # shared capacity/limit validation and effective limits
+│   │   ├── encoding.ts        # Unicode well-formedness and digest/byte helpers
 │   │   ├── memory-content-store.ts # in-memory, LRU/TTL content-addressed store
+│   │   ├── durable-content-store.ts # filesystem content-addressed store with index and lock
 │   │   └── retrieval.ts       # retrieveOriginal / hasOriginal with typed errors
 │   ├── strategies/
 │   │   ├── strategy.ts        # OptimizationStrategy interface and retention context
@@ -148,15 +162,20 @@ skimroom/
 │   ├── engine.test.ts
 │   ├── json-compaction.test.ts
 │   ├── storage.test.ts
+│   ├── durable-storage.test.ts
+│   ├── restart-storage.test.ts
 │   ├── retention.test.ts
 │   ├── retrieval.test.ts
 │   ├── log-compaction.test.ts
-│   └── skimroom.test.ts
+│   ├── skimroom.test.ts
+│   ├── cli.test.ts
+│   └── helpers/restart-worker.ts # separate-process scenario runner for restart tests
 ├── benchmark/
-│   └── reversible.bench.ts    # byte-reduction benchmark, no token claims
+│   └── reversible.bench.ts    # byte reduction and storage latency benchmarks
 ├── docs/
 │   ├── adr/0001-typescript-first-runtime.md
-│   └── adr/0002-reversible-optimization.md
+│   ├── adr/0002-reversible-optimization.md
+│   └── adr/0003-durable-content-storage.md
 ├── .github/workflows/ci.yml
 ├── package.json
 ├── tsconfig.json
@@ -238,8 +257,21 @@ All public types live in `src/types.ts` and are exported from the package root.
 - `InMemoryContentStore`: content-addressed deduplication, LRU eviction bounded by entry count
   and total bytes, per-entry and default TTL, integrity verification on read, and a
   non-mutating `has()`.
+- `DurableContentStore`: the same retention semantics persisted under an explicit directory —
+  `blobs/<aa>/<sha256>` files written via synced temp file + atomic rename, a versioned
+  `index.json` holding bytes/timestamps/expiry/recency, a `store.lock` with heartbeat and
+  stale-lock recovery for cross-process serialization, and a `tmp/` directory for in-flight
+  writes. Extra operations: `initialize()`, `prune()`, `size()`, `bytes()`, and a `directory`
+  getter. Construction performs no I/O; the directory is created on first use.
+- Capacity limits for both stores share one validation module: `maxEntries` (positive),
+  `maxBytes` (`0` disables the cap), `maxEntryBytes` (must not exceed `maxBytes` when the cap
+  is enabled), and `defaultTtlMs`. A write larger than the effective per-entry limit is rejected
+  with `ContentLimitError` before any mutation; aggregate capacity is respected by LRU eviction
+  that always protects the entry being written.
 - `ContentStoreError` and subclasses carry a stable `code`: `invalid-reference`,
-  `invalid-encoding`, `not-found`, `expired`, `integrity`, `limit-exceeded`.
+  `invalid-encoding`, `not-found`, `expired`, `integrity`, `limit-exceeded`,
+  `invalid-configuration`, and `storage-failure`. `ContentStorageError` wraps backend failures
+  (I/O, lock timeout, unsafe filesystem state) with the original error as `cause`.
 - `RetentionRecord`: `reference`, `bytes`, `scope` (`original` or `stage`), optional `strategy`.
 - `retrieveOriginal(store, reference)` returns `RetrievedOriginal` (`reference`, `content`,
   `bytes`, `digest`) or throws `OriginalRetrievalError` with code `invalid-reference`,
@@ -281,7 +313,7 @@ data preservation: the engine refuses to drop content it could not retain.
 
 Token counts depend on the provider's tokenizer. The engine therefore defines a
 `TokenEstimator` interface (`estimate(content: string): number`) rather than bundling a
-tokenizer. M1 ships no default estimator. Choosing one requires evidence about model
+tokenizer. No default estimator ships today. Choosing one requires evidence about model
 coverage, accuracy, license, and maintenance; byte reduction must never be reported as token
 savings.
 
@@ -331,24 +363,35 @@ reference in the output points at it. Full rationale in
 - **Retrieval.** `retrieveOriginal(store, reference)` returns the bytes or throws a typed
   `OriginalRetrievalError` for invalid, missing, expired, corrupt, or failed reads. Storage
   internals never leak into the public API.
-- **Scope today.** `InMemoryContentStore` is process-local with LRU and TTL bounds. Durable
-  adapters (filesystem, SQLite) are planned behind the same `ContentStore` interface.
+- **Scope today.** `InMemoryContentStore` is process-local with LRU and TTL bounds.
+  `DurableContentStore` persists the same content-addressed model on the local filesystem:
+  originals remain retrievable across process restarts until TTL, LRU eviction, explicit
+  deletion, `clear()`, or `prune()`. It uses no runtime dependencies and refuses symlinks
+  planted inside the store. Storage is explicit — the SDK persists nothing unless given a
+  durable configuration. See [ADR 0003](docs/adr/0003-durable-content-storage.md).
 
 ---
 
 ## 8. Second Strategy: Log Compaction
 
-`log-compaction` (version `1.0.0`) collapses runs of structurally identical log lines. It is
+`log-compaction` (version `1.1.0`) collapses runs of structurally identical log lines. It is
 the first reversible strategy and the reference shape for information-dropping transforms.
 
 - **Input contract:** `contentType: "log"`.
-- **Algorithm:** scan consecutive lines; mask volatile tokens (UUIDs, hex addresses, numbers)
-  to compare structure; a run of three or more matching lines becomes its first line, a count
-  marker, and its last line.
+- **Algorithm:** scan consecutive lines; compare them after a conservative, field-aware
+  normalization; a run of three or more matching lines becomes its first line, a count marker,
+  and its last line.
+- **Conservative normalization:** only explicitly volatile fields are masked — log timestamps,
+  timing keys (`latency`, `duration`, `took`, ...), ephemeral correlation identifiers in
+  UUID/hex shape under id keys (`trace_id`, `request_id`, ...), and memory addresses under
+  address keys. HTTP statuses, exit codes, severity values, counters, diagnostic identifiers,
+  and unknown field shapes are preserved verbatim, so lines that differ in those values are
+  never treated as equivalent. When equivalence cannot be established safely, the original line
+  is retained.
 - **Information preserved:** ordering is never rearranged; the first and last line of every
   run are kept, preserving the run's time span and boundary values; lines that look diagnostic
-  (`error`, `warn`, `panic`, tracebacks, stack frames, `assert`) are never collapsed and break
-  runs around them.
+  (`error`, `warn`, `panic`, tracebacks, stack frames, `assert`, failure statuses, non-zero exit
+  codes) are never collapsed and break runs around them.
 - **Reversibility:** the exact input is retained before returning and the output ends with a
   line naming the reference. `requiresStorage: true`; skipped without a store.
 - **No bloat:** if collapsing would not be smaller than the input (common for short logs where
@@ -359,21 +402,32 @@ the first reversible strategy and the reference shape for information-dropping t
 
 ## 9. Benchmarks
 
-`benchmark/reversible.bench.ts` measures byte reduction on deterministic, realistic fixtures.
-It reports **bytes only** and verifies correctness as it runs (JSON semantics preserved, the
-log original retrievable byte-for-byte). It makes no token claims: byte reduction is not token
-reduction, and tokens require a tokenizer chosen with evidence. Run it with
-`npm run benchmark`.
+`benchmark/reversible.bench.ts` measures byte reduction on deterministic, realistic fixtures
+and separately measures storage latency and deduplication. It reports **bytes and timings only**
+and verifies correctness as it runs (JSON semantics preserved, the log original retrievable
+byte-for-byte). It makes no token claims: byte reduction is not token reduction, and tokens
+require a tokenizer chosen with evidence. Run it with `npm run benchmark`.
 
-Representative output (one run, Node 22):
+Representative output (one run, Node 24, Windows 11; timings vary by machine and disk):
 
 | Input                     | Original B | Optimized B | Reduction | Reversible |
 | ------------------------- | ---------- | ----------- | --------- | ---------- |
 | pretty JSON (500 records) | 146,852    | 91,344      | 37.8%     | no         |
-| noisy log (5,000 lines)   | 390,124    | 21,141      | 94.6%     | yes        |
+| noisy log (5,000 lines)   | 516,124    | 23,941      | 95.4%     | yes        |
 
-The log result is dominated by repeated workers/heartbeats; a log with truly distinct lines
-will reduce far less, and the strategy completes near-linearly in input size.
+Storage (100 payloads of ~1.9 KB each, each put twice then read once):
+
+| Store                | put unique ms/op | put duplicate ms/op | get ms/op | Entries | Dedup puts | Bytes   |
+| -------------------- | ---------------- | ------------------- | --------- | ------- | ---------- | ------- |
+| in-memory            | 0.07             | 0.05                | 0.03      | 100     | 100        | 187,600 |
+| durable (filesystem) | 24.6             | 16.8                | 26.2      | 100     | 100        | 187,600 |
+
+Durable writes include a temp-file write, `fsync`, atomic rename, and a full index rewrite;
+reads re-hash the stored bytes for integrity and persist LRU recency. The durable store is
+intentionally slower than the in-memory store — that is the cost of restart durability. Memory
+use is reported as an approximate heap delta in the benchmark output, not as a savings claim.
+The log result is dominated by repeated workers/heartbeats; a log whose semantic fields vary
+line to line will reduce far less, and the strategy completes near-linearly in input size.
 
 ---
 
@@ -409,8 +463,10 @@ is a development-only runner.
   strategies are added.
 - Whether CPU-bound strategies need `worker_threads` offload - measure first.
 - When, if ever, a Rust Node-API addon is justified by profiling.
-- Durable content-store representation (filesystem, SQLite) and retention/eviction policy;
-  the `ContentStore` interface is fixed, the adapters are not.
+- Content-store limits and retention policy are implemented (`maxEntries`, `maxBytes`,
+  `maxEntryBytes`, `defaultTtlMs`, LRU eviction, TTL expiry, `prune()`). The index format is
+  an implicit implementation detail rather than a public contract; a segmented index would be
+  an internal change if entry counts grow large.
 - Proxy provider protocol contract and fail-safe policy details.
 - MCP transport and installation conventions.
 - Dashboard framework and distribution.
@@ -422,23 +478,22 @@ is a development-only runner.
 
 Everything below is **PLANNED** and absent from the codebase:
 
-| Component                                   | Status                              |
-| ------------------------------------------- | ----------------------------------- |
-| Local proxy (provider-compatible)           | PLANNED                             |
-| Framework middleware / session scoping      | PLANNED                             |
-| MCP server                                  | PLANNED                             |
-| Dashboard                                   | PLANNED                             |
-| Agent wrappers (`wrap`/`unwrap`)            | PLANNED                             |
-| Web crawling / webpage extraction           | PLANNED                             |
-| Persistent caching                          | PLANNED                             |
-| Exact and semantic deduplication            | PLANNED                             |
-| Session-aware context reuse                 | PLANNED                             |
-| Provider prompt-cache awareness             | PLANNED                             |
-| Durable content stores (filesystem, SQLite) | PLANNED                             |
-| Additional strategies (HTML, source code)   | PLANNED                             |
-| Rust extensions                             | PLANNED (only if profiling demands) |
-| Python runtime                              | DEFERRED                            |
-| Hosted infrastructure, auth, multi-user     | DEFERRED                            |
+| Component                                 | Status                              |
+| ----------------------------------------- | ----------------------------------- |
+| Local proxy (provider-compatible)         | PLANNED                             |
+| Framework middleware / session scoping    | PLANNED                             |
+| MCP server                                | PLANNED                             |
+| Dashboard                                 | PLANNED                             |
+| Agent wrappers (`wrap`/`unwrap`)          | PLANNED                             |
+| Web crawling / webpage extraction         | PLANNED                             |
+| Persistent caching                        | PLANNED                             |
+| Exact and semantic deduplication          | PLANNED                             |
+| Session-aware context reuse               | PLANNED                             |
+| Provider prompt-cache awareness           | PLANNED                             |
+| Additional strategies (HTML, source code) | PLANNED                             |
+| Rust extensions                           | PLANNED (only if profiling demands) |
+| Python runtime                            | DEFERRED                            |
+| Hosted infrastructure, auth, multi-user   | DEFERRED                            |
 
 ---
 
@@ -456,7 +511,7 @@ Everything below is **PLANNED** and absent from the codebase:
 
 ### Document update rules
 
-1. Update this document in the same milestone that changes architecture.
+1. Update this document in the same change that modifies architecture.
 2. Reflect actual code rather than intent; link status to real files and tests.
 3. Record decisions with their reasoning (and an ADR for significant ones).
 4. Keep unresolved decisions explicit.
