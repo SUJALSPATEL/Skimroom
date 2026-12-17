@@ -1,0 +1,1146 @@
+/**
+ * Loopback-only local HTTP proxy transport.
+ *
+ * Built on Node's native `node:http`/`node:https` modules: no runtime
+ * dependencies are needed for forwarding, streaming, backpressure, timeouts,
+ * or lifecycle management. The proxy is provider-independent and delegates
+ * provider-specific behavior to a {@link ProviderAdapter}.
+ */
+import { randomUUID } from "node:crypto";
+import {
+  createServer,
+  request as httpRequest,
+  type ClientRequest,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP, type Socket } from "node:net";
+import { performance } from "node:perf_hooks";
+
+import { anthropicAdapter } from "../providers/anthropic.js";
+import {
+  sanitizeDownstreamResponseHeaders,
+  type OutgoingHeaders,
+} from "../providers/headers.js";
+import type {
+  ProviderAdapter,
+  ProviderErrorResponse,
+  ProviderRequestMetadata,
+  ValidatedProviderRequest,
+} from "../providers/provider.js";
+import { VERSION } from "../version.js";
+import { ProxyConfigurationError, ProxyStartupError } from "./errors.js";
+import { createProxyObservability, type ProxyObservability } from "./observability.js";
+import {
+  defaultOptimizationMiddleware,
+  type ProxyOptimizationMiddleware,
+} from "./optimization.js";
+import type {
+  ProxyAddress,
+  ProxyErrorCategory,
+  ProxyMode,
+  ProxyObservabilityOptions,
+  ProxyRequestRecord,
+  ProxyRequestStatus,
+  ProxyStatus,
+} from "./types.js";
+
+const DEFAULT_HOST = "127.0.0.1";
+const DEFAULT_PORT = 8787;
+const DEFAULT_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
+const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 600_000;
+const DEFAULT_SHUTDOWN_GRACE_MS = 5_000;
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** Internal, loopback-only diagnostic status route. */
+export const PROXY_STATUS_PATH = "/__skimroom/status";
+
+export type { ProxyMode } from "./types.js";
+
+/** Configuration for a {@link LocalProxy} instance. */
+export interface LocalProxyOptions {
+  /** Loopback bind host. Defaults to `127.0.0.1`; non-loopback hosts are rejected. */
+  readonly host?: string;
+  /** TCP port. Defaults to `8787`; `0` requests an ephemeral port. */
+  readonly port?: number;
+  /** Provider adapter. Defaults to the Anthropic adapter. */
+  readonly provider?: ProviderAdapter;
+  /**
+   * Trusted upstream base URL. Defaults to the provider's official base URL.
+   * Must be an `http:` or `https:` origin with no credentials, path, query, or
+   * fragment. Client input can never change this destination.
+   */
+  readonly upstreamBaseUrl?: string;
+  /** Maximum accepted request body size in bytes. Defaults to 32 MiB. */
+  readonly maxRequestBytes?: number;
+  /** Maximum time to receive a client request body. Defaults to 5 minutes. */
+  readonly requestTimeoutMs?: number;
+  /**
+   * Upstream socket inactivity timeout, including waiting for response headers
+   * and gaps during streaming. Defaults to 10 minutes. No automatic retries.
+   */
+  readonly upstreamTimeoutMs?: number;
+  /** Grace period for in-flight requests during `stop()`. Defaults to 5 seconds. */
+  readonly shutdownGraceMs?: number;
+  readonly observability?: ProxyObservabilityOptions;
+  /** Observe-only optimization middleware. Defaults to the built-in observer. */
+  readonly optimization?: ProxyOptimizationMiddleware;
+}
+
+interface ResolvedConfig {
+  readonly host: string;
+  readonly port: number;
+  readonly provider: ProviderAdapter;
+  readonly upstreamBaseUrl: URL;
+  readonly maxRequestBytes: number;
+  readonly requestTimeoutMs: number;
+  readonly upstreamTimeoutMs: number;
+  readonly shutdownGraceMs: number;
+  readonly optimization: ProxyOptimizationMiddleware;
+}
+
+interface RequestState {
+  readonly requestId: string;
+  readonly method: string;
+  readonly startedAt: string;
+  endpoint: string;
+  supportedEndpoint: boolean;
+  readonly provider: string;
+  model?: string;
+  streaming: boolean;
+  requestBytes: number;
+  responseBytes: number;
+  responseStatus?: number;
+  firstByteAt?: number;
+  requestStatus: ProxyRequestStatus;
+  errorCategory?: ProxyErrorCategory;
+  optimizationCandidates: readonly string[];
+  finalized: boolean;
+}
+
+type BodyReadResult =
+  | { readonly kind: "ok"; readonly body: Buffer; readonly bytesRead: number }
+  | { readonly kind: "too-large"; readonly bytesRead: number }
+  | { readonly kind: "timeout"; readonly bytesRead: number }
+  | { readonly kind: "aborted"; readonly bytesRead: number };
+
+function isLoopbackHost(host: string): boolean {
+  if (host === "localhost" || host === "::1") {
+    return true;
+  }
+  return isIP(host) === 4 && host.startsWith("127.");
+}
+
+function readIntegerOption(
+  value: number | undefined,
+  fallback: number,
+  name: string,
+  minimum: number,
+  maximum: number,
+  code: ProxyConfigurationError["code"],
+): number {
+  const resolved = value ?? fallback;
+  if (!Number.isSafeInteger(resolved) || resolved < minimum || resolved > maximum) {
+    throw new ProxyConfigurationError(
+      code,
+      `${name} must be an integer between ${String(minimum)} and ${String(maximum)}`,
+    );
+  }
+  return resolved;
+}
+
+function resolveUpstreamBaseUrl(provider: ProviderAdapter, override?: string): URL {
+  const raw = override ?? provider.defaultBaseUrl;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ProxyConfigurationError(
+      "invalid-upstream-url",
+      "upstreamBaseUrl must be a valid http(s) URL",
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ProxyConfigurationError(
+      "invalid-upstream-url",
+      "upstreamBaseUrl must use http: or https:",
+    );
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new ProxyConfigurationError(
+      "invalid-upstream-url",
+      "upstreamBaseUrl must not include credentials",
+    );
+  }
+  if (
+    (parsed.pathname !== "/" && parsed.pathname !== "") ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  ) {
+    throw new ProxyConfigurationError(
+      "invalid-upstream-url",
+      "upstreamBaseUrl must be an origin without a path, query, or fragment",
+    );
+  }
+  return new URL(parsed.origin);
+}
+
+function resolveOptimization(
+  middleware: ProxyOptimizationMiddleware | undefined,
+): ProxyOptimizationMiddleware {
+  if (middleware === undefined) {
+    return defaultOptimizationMiddleware;
+  }
+  const candidate: unknown = middleware;
+  if (typeof candidate !== "object" || candidate === null) {
+    throw new ProxyConfigurationError(
+      "invalid-optimization",
+      "optimization middleware must implement the observe-only contract",
+    );
+  }
+  const record = candidate as Record<string, unknown>;
+  if (
+    record["mode"] !== "observe-only" ||
+    typeof record["name"] !== "string" ||
+    typeof record["observe"] !== "function"
+  ) {
+    throw new ProxyConfigurationError(
+      "invalid-optimization",
+      "optimization middleware must implement the observe-only contract",
+    );
+  }
+  return middleware;
+}
+
+function readOptimizationCandidates(observation: unknown): readonly string[] {
+  if (typeof observation !== "object" || observation === null) {
+    return [];
+  }
+  const record = observation as Record<string, unknown>;
+  if (record["mode"] !== "observe-only" || !Array.isArray(record["candidates"])) {
+    return [];
+  }
+  return record["candidates"]
+    .filter((candidate): candidate is string => typeof candidate === "string")
+    .slice(0, 16);
+}
+
+function hasDotSegments(rawTarget: string): boolean {
+  const pathEnd = rawTarget.indexOf("?");
+  const rawPath = pathEnd === -1 ? rawTarget : rawTarget.slice(0, pathEnd);
+  for (const segment of rawPath.split("/")) {
+    if (segment === "." || segment === "..") {
+      return true;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return true;
+    }
+    if (
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("/") ||
+      decoded.includes("\\")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseRequestTarget(
+  rawUrl: string,
+): { readonly pathname: string; readonly search: string } | undefined {
+  if (
+    !rawUrl.startsWith("/") ||
+    rawUrl.startsWith("//") ||
+    rawUrl.includes("\\") ||
+    rawUrl.includes("#") ||
+    hasDotSegments(rawUrl)
+  ) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(rawUrl, "http://127.0.0.1");
+    return { pathname: parsed.pathname, search: parsed.search };
+  } catch {
+    return undefined;
+  }
+}
+
+function readRequestBody(
+  req: IncomingMessage,
+  maxBytes: number,
+  timeoutMs: number,
+): Promise<BodyReadResult> {
+  return new Promise((resolve) => {
+    const contentLength = req.headers["content-length"];
+    if (typeof contentLength === "string" && /^\d+$/.test(contentLength)) {
+      const declared = Number(contentLength);
+      if (Number.isSafeInteger(declared) && declared > maxBytes) {
+        req.pause();
+        resolve({ kind: "too-large", bytesRead: 0 });
+        return;
+      }
+    }
+
+    const chunks: Buffer[] = [];
+    let bytesRead = 0;
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+
+    const cleanup = (): void => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("aborted", onAborted);
+      req.off("error", onError);
+      req.off("close", onClose);
+    };
+
+    const finish = (result: BodyReadResult): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const onData = (chunk: Buffer): void => {
+      bytesRead += chunk.length;
+      if (bytesRead > maxBytes) {
+        req.pause();
+        finish({ kind: "too-large", bytesRead });
+        return;
+      }
+      chunks.push(chunk);
+    };
+    const onEnd = (): void => {
+      finish({ kind: "ok", body: Buffer.concat(chunks, bytesRead), bytesRead });
+    };
+    const onAborted = (): void => {
+      finish({ kind: "aborted", bytesRead });
+    };
+    const onError = (): void => {
+      finish({ kind: "aborted", bytesRead });
+    };
+    const onClose = (): void => {
+      if (!req.complete) {
+        finish({ kind: "aborted", bytesRead });
+      }
+    };
+
+    timer = setTimeout(() => {
+      req.pause();
+      finish({ kind: "timeout", bytesRead });
+    }, timeoutMs);
+    timer.unref();
+
+    req.on("data", onData);
+    req.once("end", onEnd);
+    req.once("aborted", onAborted);
+    req.once("error", onError);
+    req.once("close", onClose);
+  });
+}
+
+function sendErrorResponse(
+  res: ServerResponse,
+  response: ProviderErrorResponse,
+  requestId: string,
+  closeConnection = false,
+): number {
+  if (res.headersSent || res.destroyed) {
+    return 0;
+  }
+  const body = Buffer.from(response.body, "utf8");
+  const headers: OutgoingHttpHeaders = {
+    ...response.headers,
+    "content-length": String(body.length),
+    "x-skimroom-request-id": requestId,
+  };
+  if (closeConnection) {
+    headers["connection"] = "close";
+    res.shouldKeepAlive = false;
+  }
+  res.writeHead(response.statusCode, headers);
+  res.end(body);
+  return body.length;
+}
+
+/**
+ * A running or stoppable local proxy.
+ *
+ * The proxy listens on loopback only, forwards a provider's supported routes
+ * through a trusted upstream adapter, and never rewrites request or response
+ * payloads. Streaming responses are piped with backpressure and without
+ * parsing or buffering complete events.
+ */
+export class LocalProxy {
+  private readonly config: ResolvedConfig;
+  private readonly observability: ProxyObservability;
+  private server: Server | undefined;
+  private listening: ProxyAddress | undefined;
+  private startedAtMs = 0;
+  private stopping = false;
+  private readonly sockets = new Set<Socket>();
+  private readonly upstreamRequests = new Set<ClientRequest>();
+
+  constructor(options: LocalProxyOptions = {}) {
+    const provider = options.provider ?? anthropicAdapter;
+
+    const host = options.host ?? DEFAULT_HOST;
+    if (!isLoopbackHost(host)) {
+      throw new ProxyConfigurationError(
+        "invalid-host",
+        "Proxy host must be a loopback address (127.0.0.1, ::1, or localhost)",
+      );
+    }
+
+    const port = readIntegerOption(
+      options.port,
+      DEFAULT_PORT,
+      "port",
+      0,
+      65_535,
+      "invalid-port",
+    );
+    const maxRequestBytes = readIntegerOption(
+      options.maxRequestBytes,
+      DEFAULT_MAX_REQUEST_BYTES,
+      "maxRequestBytes",
+      1,
+      Number.MAX_SAFE_INTEGER,
+      "invalid-request-limit",
+    );
+    const requestTimeoutMs = readIntegerOption(
+      options.requestTimeoutMs,
+      DEFAULT_REQUEST_TIMEOUT_MS,
+      "requestTimeoutMs",
+      1,
+      MAX_TIMER_MS,
+      "invalid-timeout",
+    );
+    const upstreamTimeoutMs = readIntegerOption(
+      options.upstreamTimeoutMs,
+      DEFAULT_UPSTREAM_TIMEOUT_MS,
+      "upstreamTimeoutMs",
+      1,
+      MAX_TIMER_MS,
+      "invalid-timeout",
+    );
+    const shutdownGraceMs = readIntegerOption(
+      options.shutdownGraceMs,
+      DEFAULT_SHUTDOWN_GRACE_MS,
+      "shutdownGraceMs",
+      0,
+      MAX_TIMER_MS,
+      "invalid-timeout",
+    );
+    const upstreamBaseUrl = resolveUpstreamBaseUrl(provider, options.upstreamBaseUrl);
+    const optimization = resolveOptimization(options.optimization);
+    this.observability = createProxyObservability(options.observability ?? {});
+    this.config = {
+      host,
+      port,
+      provider,
+      upstreamBaseUrl,
+      maxRequestBytes,
+      requestTimeoutMs,
+      upstreamTimeoutMs,
+      shutdownGraceMs,
+      optimization,
+    };
+  }
+
+  /** Provider adapter used by this proxy. */
+  get provider(): ProviderAdapter {
+    return this.config.provider;
+  }
+
+  /** Current proxy mode. This foundation is always observe-only. */
+  get mode(): ProxyMode {
+    return "observe-only";
+  }
+
+  /** Actual listening address, or `undefined` when stopped. */
+  get address(): ProxyAddress | undefined {
+    return this.listening;
+  }
+
+  /** Snapshot of retained content-free observability records. */
+  get records(): readonly ProxyRequestRecord[] {
+    return this.observability.records();
+  }
+
+  /** Diagnostic status for the running proxy, or `undefined` when stopped. */
+  status(): ProxyStatus | undefined {
+    if (this.listening === undefined) {
+      return undefined;
+    }
+    return {
+      name: "skimroom",
+      version: VERSION,
+      status: "running",
+      provider: this.config.provider.id,
+      providerName: this.config.provider.displayName,
+      address: this.listening.url,
+      mode: "observe-only",
+      optimization: "none",
+      uptimeMs: Date.now() - this.startedAtMs,
+    };
+  }
+
+  /** Starts listening on the configured loopback address. */
+  async start(): Promise<ProxyAddress> {
+    if (this.server !== undefined) {
+      throw new ProxyStartupError(
+        "already-started",
+        "Skimroom Local Proxy is already running",
+      );
+    }
+
+    const server = createServer((req, res) => {
+      void this.handleRequest(req, res);
+    });
+    server.on("connection", (socket: Socket) => {
+      this.sockets.add(socket);
+      socket.on("close", () => {
+        this.sockets.delete(socket);
+      });
+    });
+    server.on("clientError", (_error, socket: Socket) => {
+      if (socket.writable && !socket.destroyed) {
+        socket.end(
+          "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        );
+      } else {
+        socket.destroy();
+      }
+    });
+    server.headersTimeout = Math.min(60_000, this.config.requestTimeoutMs);
+    server.requestTimeout = 0;
+    server.keepAliveTimeout = 5_000;
+    server.maxHeadersCount = 200;
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error): void => {
+          server.off("listening", onListening);
+          reject(this.toStartupError(error));
+        };
+        const onListening = (): void => {
+          server.off("error", onError);
+          resolve();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen({
+          host: this.config.host,
+          port: this.config.port,
+          exclusive: true,
+        });
+      });
+    } catch (error) {
+      server.on("error", () => undefined);
+      throw error;
+    }
+
+    server.on("error", () => undefined);
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      server.close();
+      throw new ProxyStartupError(
+        "listen-failed",
+        "Skimroom Local Proxy did not expose a TCP listening address",
+      );
+    }
+
+    const hostForUrl = address.address.includes(":")
+      ? `[${address.address}]`
+      : address.address;
+    this.listening = {
+      host: address.address,
+      port: address.port,
+      url: `http://${hostForUrl}:${String(address.port)}`,
+    };
+    this.server = server;
+    this.startedAtMs = Date.now();
+    this.stopping = false;
+    return this.listening;
+  }
+
+  /**
+   * Stops listening and drains in-flight requests up to `shutdownGraceMs`.
+   * Remaining connections and upstream requests are destroyed after the grace
+   * period; resources and listeners are always released.
+   */
+  async stop(): Promise<void> {
+    const server = this.server;
+    if (server === undefined) {
+      return;
+    }
+    this.stopping = true;
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        for (const upstream of this.upstreamRequests) {
+          if (!upstream.destroyed) {
+            upstream.destroy();
+          }
+        }
+        server.closeAllConnections();
+        for (const socket of this.sockets) {
+          if (!socket.destroyed) {
+            socket.destroy();
+          }
+        }
+        this.sockets.clear();
+        done();
+      }, this.config.shutdownGraceMs);
+      timer.unref();
+      server.close(() => {
+        clearTimeout(timer);
+        done();
+      });
+      server.closeIdleConnections();
+    });
+
+    this.stopping = false;
+    this.server = undefined;
+    this.listening = undefined;
+  }
+
+  private toStartupError(error: Error): ProxyStartupError {
+    const code = (error as NodeJS.ErrnoException).code;
+    const target = `${this.config.host}:${String(this.config.port)}`;
+    if (code === "EADDRINUSE") {
+      return new ProxyStartupError(
+        "address-in-use",
+        `Address ${target} is already in use`,
+        error,
+      );
+    }
+    if (code === "EACCES") {
+      return new ProxyStartupError(
+        "permission-denied",
+        `Permission denied when binding ${target}`,
+        error,
+      );
+    }
+    if (code === "EADDRNOTAVAIL") {
+      return new ProxyStartupError(
+        "address-unavailable",
+        `Address ${target} is not available on this machine`,
+        error,
+      );
+    }
+    return new ProxyStartupError("listen-failed", `Unable to listen on ${target}`, error);
+  }
+
+  private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const startedAt = performance.now();
+    const requestId = `req_${randomUUID()}`;
+    const method = (req.method ?? "GET").toUpperCase();
+    const state: RequestState = {
+      requestId,
+      method,
+      startedAt: new Date().toISOString(),
+      endpoint: "/",
+      supportedEndpoint: false,
+      provider: this.config.provider.id,
+      streaming: false,
+      requestBytes: 0,
+      responseBytes: 0,
+      requestStatus: "completed",
+      optimizationCandidates: [],
+      finalized: false,
+    };
+
+    // Keep connection-level errors from surfacing as uncaught exceptions.
+    req.on("error", () => undefined);
+    res.on("error", () => undefined);
+    res.on("finish", () => {
+      if (this.stopping) {
+        res.socket?.end();
+      }
+    });
+
+    try {
+      await this.processRequest(req, res, state, startedAt);
+    } catch {
+      if (state.finalized) {
+        return;
+      }
+      state.requestStatus = "failed";
+      state.errorCategory = "proxy-error";
+      if (!res.headersSent && !res.destroyed) {
+        const response = this.config.provider.createErrorResponse({
+          statusCode: 500,
+          errorType: "api_error",
+          message: "Local proxy encountered an unexpected error",
+          requestId,
+        });
+        const bytes = sendErrorResponse(res, response, requestId, true);
+        state.responseStatus = 500;
+        state.responseBytes = bytes;
+      } else if (!res.destroyed) {
+        res.destroy();
+      }
+      this.finalize(state, startedAt);
+    }
+  }
+
+  private async processRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    state: RequestState,
+    startedAt: number,
+  ): Promise<void> {
+    const target = parseRequestTarget(req.url ?? "/");
+    if (target === undefined) {
+      this.rejectRequest(
+        res,
+        state,
+        startedAt,
+        400,
+        "invalid_request_error",
+        "Invalid request target",
+        "invalid-request",
+        true,
+      );
+      req.resume();
+      return;
+    }
+    state.endpoint = target.pathname;
+
+    if (target.pathname === PROXY_STATUS_PATH) {
+      this.handleStatusRequest(req, res, state.requestId);
+      return;
+    }
+
+    const adapter = this.config.provider;
+    const route = adapter.matchRoute(state.method, target.pathname);
+    if (route === undefined) {
+      const matchingRoute = adapter.routes.find(
+        (candidate) => candidate.path === target.pathname,
+      );
+      if (matchingRoute !== undefined) {
+        this.rejectRequest(
+          res,
+          state,
+          startedAt,
+          405,
+          "invalid_request_error",
+          "Method not allowed",
+          "method-not-allowed",
+          true,
+          { allow: matchingRoute.method },
+        );
+      } else {
+        this.rejectRequest(
+          res,
+          state,
+          startedAt,
+          404,
+          "not_found_error",
+          "Unsupported endpoint",
+          "not-found",
+          true,
+        );
+      }
+      req.resume();
+      return;
+    }
+
+    state.supportedEndpoint = true;
+    const read = await readRequestBody(
+      req,
+      this.config.maxRequestBytes,
+      this.config.requestTimeoutMs,
+    );
+    state.requestBytes = read.bytesRead;
+
+    if (read.kind === "aborted") {
+      state.requestStatus = "aborted";
+      state.errorCategory = "client-disconnected";
+      this.finalize(state, startedAt);
+      if (!res.destroyed) {
+        res.destroy();
+      }
+      return;
+    }
+
+    if (read.kind !== "ok") {
+      const tooLarge = read.kind === "too-large";
+      const statusCode = tooLarge ? 413 : 408;
+      state.requestStatus = tooLarge ? "rejected" : "failed";
+      state.errorCategory = tooLarge ? "request-too-large" : "request-timeout";
+      const response = adapter.createErrorResponse({
+        statusCode,
+        errorType: tooLarge ? "request_too_large" : "invalid_request_error",
+        message: tooLarge
+          ? "Request body exceeds the configured size limit"
+          : "Timed out while reading the request body",
+        requestId: state.requestId,
+      });
+      state.responseStatus = statusCode;
+      state.responseBytes = sendErrorResponse(res, response, state.requestId, true);
+      if (res.writableFinished) {
+        req.destroy();
+      } else {
+        res.once("finish", () => {
+          req.destroy();
+        });
+      }
+      this.finalize(state, startedAt);
+      return;
+    }
+
+    const validation = adapter.validateRequest({
+      route,
+      method: state.method,
+      pathname: target.pathname,
+      search: target.search,
+      headers: req.headers,
+      body: read.body,
+      requestId: state.requestId,
+    });
+
+    if (!validation.ok) {
+      state.requestStatus = "rejected";
+      state.responseStatus = validation.response.statusCode;
+      state.errorCategory = adapter.errorCategory(validation.response.statusCode);
+      state.responseBytes = sendErrorResponse(res, validation.response, state.requestId);
+      this.finalize(state, startedAt);
+      return;
+    }
+
+    const validated = validation.request;
+    if (validated.metadata.model !== undefined) {
+      state.model = validated.metadata.model;
+    }
+    state.streaming = validated.metadata.streaming;
+
+    await this.observeOptimization(state, validated.route.id, validated.metadata);
+
+    this.forwardToUpstream(res, state, startedAt, validated);
+  }
+
+  private handleStatusRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    requestId: string,
+  ): void {
+    if ((req.method ?? "GET").toUpperCase() !== "GET") {
+      const response = this.config.provider.createErrorResponse({
+        statusCode: 405,
+        errorType: "invalid_request_error",
+        message: "Method not allowed",
+        requestId,
+        headers: { allow: "GET" },
+      });
+      sendErrorResponse(res, response, requestId, true);
+      req.resume();
+      return;
+    }
+    const status = this.status();
+    if (status === undefined) {
+      const response = this.config.provider.createErrorResponse({
+        statusCode: 503,
+        errorType: "api_error",
+        message: "Local proxy is not running",
+        requestId,
+      });
+      sendErrorResponse(res, response, requestId, true);
+      return;
+    }
+    const body = Buffer.from(JSON.stringify(status), "utf8");
+    res.writeHead(200, {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": String(body.length),
+      "cache-control": "no-store",
+      "x-skimroom-request-id": requestId,
+    });
+    res.end(body);
+    req.resume();
+  }
+
+  private rejectRequest(
+    res: ServerResponse,
+    state: RequestState,
+    startedAt: number,
+    statusCode: number,
+    errorType: string,
+    message: string,
+    category: ProxyErrorCategory,
+    closeConnection: boolean,
+    extraHeaders?: Readonly<Record<string, string>>,
+  ): void {
+    state.requestStatus = "rejected";
+    state.errorCategory = category;
+    state.responseStatus = statusCode;
+    const response = this.config.provider.createErrorResponse({
+      statusCode,
+      errorType,
+      message,
+      requestId: state.requestId,
+      ...(extraHeaders === undefined ? {} : { headers: extraHeaders }),
+    });
+    state.responseBytes = sendErrorResponse(
+      res,
+      response,
+      state.requestId,
+      closeConnection,
+    );
+    this.finalize(state, startedAt);
+  }
+
+  private async observeOptimization(
+    state: RequestState,
+    routeId: string,
+    metadata: ProviderRequestMetadata,
+  ): Promise<void> {
+    try {
+      const observation: unknown = await this.config.optimization.observe({
+        requestId: state.requestId,
+        provider: state.provider,
+        routeId,
+        method: state.method,
+        requestBytes: state.requestBytes,
+        metadata,
+      });
+      state.optimizationCandidates = readOptimizationCandidates(observation);
+    } catch {
+      // Observation is best-effort and must never block forwarding.
+    }
+  }
+
+  private forwardToUpstream(
+    res: ServerResponse,
+    state: RequestState,
+    startedAt: number,
+    validated: ValidatedProviderRequest,
+  ): void {
+    const adapter = this.config.provider;
+    const target = new URL(validated.upstreamPath, this.config.upstreamBaseUrl);
+    const headers: OutgoingHeaders = {
+      ...validated.headers,
+      "content-length": String(validated.body.length),
+    };
+    const requestOptions = {
+      method: validated.route.method,
+      headers,
+      agent: false,
+      timeout: this.config.upstreamTimeoutMs,
+    };
+
+    let responseStarted = false;
+    let timedOut = false;
+    let upstreamResponse: IncomingMessage | undefined;
+
+    const onUpstreamResponse = (response: IncomingMessage): void => {
+      if (state.finalized || res.destroyed) {
+        response.destroy();
+        return;
+      }
+      responseStarted = true;
+      upstreamResponse = response;
+      const statusCode = response.statusCode ?? 502;
+      state.responseStatus = statusCode;
+      if (statusCode >= 400) {
+        state.errorCategory = adapter.errorCategory(statusCode);
+      }
+      const contentType = response.headers["content-type"];
+      if (
+        typeof contentType === "string" &&
+        contentType.toLowerCase().startsWith("text/event-stream")
+      ) {
+        state.streaming = true;
+      }
+
+      const responseHeaders = sanitizeDownstreamResponseHeaders(response.headers);
+      responseHeaders["x-skimroom-request-id"] = state.requestId;
+      if (this.stopping) {
+        responseHeaders["connection"] = "close";
+        res.shouldKeepAlive = false;
+      }
+
+      res.writeHead(statusCode, responseHeaders);
+      res.flushHeaders();
+      res.socket?.setNoDelay(true);
+
+      response.on("data", (chunk: Buffer) => {
+        if (state.firstByteAt === undefined) {
+          state.firstByteAt = performance.now();
+        }
+        state.responseBytes += chunk.length;
+      });
+
+      const failUpstreamStream = (): void => {
+        if (state.finalized) {
+          return;
+        }
+        // Finalize before destroying the downstream response so re-entrant
+        // close/error events cannot overwrite the recorded category.
+        this.upstreamRequests.delete(upstreamReq);
+        state.requestStatus = "failed";
+        state.errorCategory = timedOut ? "upstream-timeout" : "response-aborted";
+        this.finalize(state, startedAt);
+        if (!res.destroyed) {
+          res.destroy();
+        }
+      };
+
+      response.on("aborted", failUpstreamStream);
+      response.on("error", failUpstreamStream);
+      response.on("close", () => {
+        if (response.complete) {
+          return;
+        }
+        failUpstreamStream();
+      });
+
+      res.on("finish", () => {
+        if (state.finalized) {
+          return;
+        }
+        this.upstreamRequests.delete(upstreamReq);
+        if (state.firstByteAt === undefined) {
+          state.firstByteAt = performance.now();
+        }
+        state.requestStatus = "completed";
+        this.finalize(state, startedAt);
+      });
+
+      // Piping preserves backpressure and never parses or re-serializes bytes.
+      response.pipe(res);
+    };
+
+    const upstreamReq =
+      target.protocol === "https:"
+        ? httpsRequest(target, requestOptions, onUpstreamResponse)
+        : httpRequest(target, requestOptions, onUpstreamResponse);
+
+    this.upstreamRequests.add(upstreamReq);
+    upstreamReq.on("close", () => {
+      this.upstreamRequests.delete(upstreamReq);
+    });
+    upstreamReq.on("timeout", () => {
+      timedOut = true;
+      upstreamReq.destroy(new Error("Upstream request timed out"));
+    });
+
+    upstreamReq.on("error", (error: Error) => {
+      if (state.finalized) {
+        return;
+      }
+      state.requestStatus = "failed";
+      if (!responseStarted) {
+        const isTimeout =
+          timedOut || (error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+        state.errorCategory = isTimeout ? "upstream-timeout" : "upstream-unavailable";
+        const statusCode = isTimeout ? 504 : 502;
+        const response = adapter.createErrorResponse({
+          statusCode,
+          errorType: "api_error",
+          message: isTimeout
+            ? "Upstream provider timed out"
+            : "Upstream provider is unavailable",
+          requestId: state.requestId,
+        });
+        if (!res.headersSent && !res.destroyed) {
+          state.responseStatus = statusCode;
+          state.responseBytes = sendErrorResponse(res, response, state.requestId, true);
+        }
+      } else {
+        state.errorCategory = timedOut ? "upstream-timeout" : "response-aborted";
+      }
+      this.upstreamRequests.delete(upstreamReq);
+      this.finalize(state, startedAt);
+      if (responseStarted && !res.destroyed) {
+        res.destroy();
+      }
+    });
+
+    res.on("close", () => {
+      if (state.finalized || res.writableFinished) {
+        return;
+      }
+      // Record the client-side cancellation before tearing down upstream
+      // objects, which may synchronously emit error/close events.
+      this.upstreamRequests.delete(upstreamReq);
+      state.requestStatus = "aborted";
+      state.errorCategory = "client-disconnected";
+      this.finalize(state, startedAt);
+      if (upstreamResponse !== undefined && !upstreamResponse.destroyed) {
+        upstreamResponse.destroy();
+      }
+      if (!upstreamReq.destroyed) {
+        upstreamReq.destroy();
+      }
+    });
+
+    upstreamReq.end(validated.body);
+  }
+
+  private finalize(state: RequestState, startedAt: number): void {
+    if (state.finalized) {
+      return;
+    }
+    state.finalized = true;
+    const durationMs = Math.max(0, performance.now() - startedAt);
+    const timeToFirstByteMs =
+      state.firstByteAt === undefined
+        ? undefined
+        : Math.max(0, state.firstByteAt - startedAt);
+    const record: ProxyRequestRecord = {
+      requestId: state.requestId,
+      provider: state.provider,
+      method: state.method,
+      endpoint: state.endpoint,
+      supportedEndpoint: state.supportedEndpoint,
+      requestStatus: state.requestStatus,
+      requestBytes: state.requestBytes,
+      responseBytes: state.responseBytes,
+      durationMs,
+      streaming: state.streaming,
+      optimizationMode: "observe-only",
+      transformed: false,
+      optimizationCandidates: state.optimizationCandidates,
+      startedAt: state.startedAt,
+      ...(state.model === undefined ? {} : { model: state.model }),
+      ...(state.responseStatus === undefined
+        ? {}
+        : { responseStatus: state.responseStatus }),
+      ...(timeToFirstByteMs === undefined ? {} : { timeToFirstByteMs }),
+      ...(state.errorCategory === undefined
+        ? {}
+        : { errorCategory: state.errorCategory }),
+    };
+    this.observability.record(record);
+  }
+}
+
+/** Creates a local proxy with validated configuration. */
+export function createLocalProxy(options: LocalProxyOptions = {}): LocalProxy {
+  return new LocalProxy(options);
+}
