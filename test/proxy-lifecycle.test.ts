@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 describe("LocalProxy: configuration validation", () => {
-  it.each(["0.0.0.0", "192.168.1.5", "example.com", "", "127.0.0.1:80"])(
+  it.each(["0.0.0.0", "192.168.1.5", "example.com", "", "127.0.0.1:80", "[127.0.0.1]"])(
     "rejects non-loopback host %j",
     (host) => {
       expect(() => new LocalProxy({ host })).toThrow(ProxyConfigurationError);
@@ -72,6 +72,7 @@ describe("LocalProxy: configuration validation", () => {
     expect(() => new LocalProxy({ host: "127.0.0.2" })).not.toThrow();
     expect(() => new LocalProxy({ host: "localhost" })).not.toThrow();
     expect(() => new LocalProxy({ host: "::1" })).not.toThrow();
+    expect(() => new LocalProxy({ host: "[::1]" })).not.toThrow();
     expect(
       () => new LocalProxy({ upstreamBaseUrl: "https://api.anthropic.com" }),
     ).not.toThrow();
@@ -274,6 +275,23 @@ describe("LocalProxy: lifecycle", () => {
     const stopping = proxy.stop();
     const address = await starting;
     await stopping;
+    expect(proxy.address).toBeUndefined();
+    await expect(
+      proxyRequest(address.url, { path: "/__skimroom/status" }),
+    ).rejects.toThrow();
+  });
+
+  it("handles a stop-start-stop sequence without leaving a listener running", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const proxy = new LocalProxy({ port: 0, upstreamBaseUrl: upstream.url });
+    proxies.push(proxy);
+
+    const firstStop = proxy.stop();
+    const restarting = proxy.start();
+    const secondStop = proxy.stop();
+    const address = await restarting;
+    await Promise.all([firstStop, secondStop]);
     expect(proxy.address).toBeUndefined();
     await expect(
       proxyRequest(address.url, { path: "/__skimroom/status" }),

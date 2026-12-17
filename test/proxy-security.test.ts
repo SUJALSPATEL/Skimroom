@@ -266,6 +266,10 @@ describe("LocalProxy: security", () => {
       "192.168.1.5:8787",
       "localhost.evil.example",
       "[::1]evil",
+      "[::1]:99999",
+      "localhost:",
+      "127.0.0.1:",
+      "[127.0.0.1]",
       "127.0.0.1:99999",
     ]) {
       const response = await proxyRequest(url, {

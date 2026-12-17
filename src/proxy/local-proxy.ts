@@ -133,18 +133,31 @@ type BodyReadResult =
   | { readonly kind: "timeout"; readonly bytesRead: number }
   | { readonly kind: "aborted"; readonly bytesRead: number };
 
+function unwrapIpv6Host(host: string): string {
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const inner = host.slice(1, -1);
+    if (inner.includes(":")) {
+      return inner;
+    }
+  }
+  return host;
+}
+
 /**
  * Returns whether `host` is a loopback hostname or address. Brackets around
  * IPv6 literals are accepted.
  */
 export function isLoopbackHost(host: string): boolean {
-  const normalized =
-    host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  const normalized = unwrapIpv6Host(host);
   const lowered = normalized.toLowerCase();
   if (lowered === "localhost" || lowered === "::1") {
     return true;
   }
   return isIP(lowered) === 4 && lowered.startsWith("127.");
+}
+
+function isValidHostPort(port: string): boolean {
+  return /^\d{1,5}$/.test(port) && Number(port) <= 65_535;
 }
 
 function isLoopbackHostHeader(value: string | undefined): boolean {
@@ -161,23 +174,21 @@ function isLoopbackHostHeader(value: string | undefined): boolean {
       return false;
     }
     const rest = trimmed.slice(closing + 1);
-    return (
-      (rest === "" || /^:\d{1,5}$/.test(rest)) &&
-      isLoopbackHost(trimmed.slice(0, closing + 1))
-    );
-  }
-  const colon = trimmed.indexOf(":");
-  if (colon !== -1 && trimmed.indexOf(":", colon + 1) !== -1) {
-    return false;
-  }
-  const hostname = colon === -1 ? trimmed : trimmed.slice(0, colon);
-  const portPart = colon === -1 ? "" : trimmed.slice(colon + 1);
-  if (portPart !== "") {
-    if (!/^\d{1,5}$/.test(portPart) || Number(portPart) > 65_535) {
+    if (rest !== "" && !(rest.startsWith(":") && isValidHostPort(rest.slice(1)))) {
       return false;
     }
+    return isLoopbackHost(trimmed.slice(0, closing + 1));
   }
-  return isLoopbackHost(hostname);
+  const colon = trimmed.indexOf(":");
+  if (colon === -1) {
+    return isLoopbackHost(trimmed);
+  }
+  if (trimmed.indexOf(":", colon + 1) !== -1) {
+    return false;
+  }
+  return (
+    isValidHostPort(trimmed.slice(colon + 1)) && isLoopbackHost(trimmed.slice(0, colon))
+  );
 }
 
 function readIntegerOption(
@@ -324,6 +335,7 @@ function readRequestBody(
   req: IncomingMessage,
   maxBytes: number,
   timeoutMs: number,
+  onBytes?: (bytesRead: number) => void,
 ): Promise<BodyReadResult> {
   return new Promise((resolve) => {
     const contentLength = req.headers["content-length"];
@@ -364,6 +376,7 @@ function readRequestBody(
 
     const onData = (chunk: Buffer): void => {
       bytesRead += chunk.length;
+      onBytes?.(bytesRead);
       if (bytesRead > maxBytes) {
         req.pause();
         finish({ kind: "too-large", bytesRead });
@@ -448,13 +461,14 @@ export class LocalProxy {
   constructor(options: LocalProxyOptions = {}) {
     const provider = options.provider ?? anthropicAdapter;
 
-    const host = options.host ?? DEFAULT_HOST;
-    if (!isLoopbackHost(host)) {
+    const rawHost = options.host ?? DEFAULT_HOST;
+    if (!isLoopbackHost(rawHost)) {
       throw new ProxyConfigurationError(
         "invalid-host",
         "Proxy host must be a loopback address (127.0.0.1, ::1, or localhost)",
       );
     }
+    const host = unwrapIpv6Host(rawHost);
 
     const port = readIntegerOption(
       options.port,
@@ -649,7 +663,12 @@ export class LocalProxy {
    */
   stop(): Promise<void> {
     if (this.stopPromise !== undefined) {
-      return this.stopPromise;
+      const pendingStop = this.stopPromise;
+      if (this.startPromise === undefined) {
+        return pendingStop;
+      }
+      // A new start began before the cached stop settled; stop it as well.
+      return pendingStop.then(() => this.stop());
     }
     const operation = this.performStop();
     this.stopPromise = operation;
@@ -909,6 +928,9 @@ export class LocalProxy {
       req,
       this.config.maxRequestBytes,
       this.config.requestTimeoutMs,
+      (bytesRead) => {
+        state.requestBytes = bytesRead;
+      },
     );
     state.requestBytes = read.bytesRead;
 
