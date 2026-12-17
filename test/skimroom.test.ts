@@ -110,4 +110,23 @@ describe("Skimroom SDK", () => {
     expect(result.originalRetained).toBe(false);
     expect(result.appliedStrategies.map((s) => s.name)).not.toContain("log-compaction");
   });
+
+  it("accepts a durable storage configuration object", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "skimroom-sdk-durable-"));
+    try {
+      const content = sampleLog();
+      let reference: string;
+      {
+        const skim = createSkimroom({ storage: { durable: { directory } } });
+        expect(skim.storage).toBeInstanceOf(DurableContentStore);
+        const result = await skim.optimize({ content, contentType: "log" });
+        expect(result.originalRetained).toBe(true);
+        reference = result.originalReference ?? "";
+      }
+      const restarted = createSkimroom({ storage: { durable: { directory } } });
+      expect((await restarted.retrieveOriginal(reference)).content).toBe(content);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });

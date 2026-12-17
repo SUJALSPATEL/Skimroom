@@ -16,6 +16,7 @@ export {
   createSkimroom,
   type Skimroom,
   type SkimroomOptions,
+  type SkimroomStorageOptions,
 } from "./skimroom.js";
 
 const defaultSkimroom = createSkimroom();

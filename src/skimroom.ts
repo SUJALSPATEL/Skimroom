@@ -4,6 +4,10 @@ import { jsonCompactionStrategy } from "./strategies/json-compaction.js";
 import type { OptimizationStrategy } from "./strategies/strategy.js";
 import type { ContentStore } from "./storage/content-store.js";
 import {
+  DurableContentStore,
+  type DurableContentStoreOptions,
+} from "./storage/durable-content-store.js";
+import {
   hasOriginal,
   retrieveOriginal,
   type RetrievedOriginal,
@@ -13,6 +17,13 @@ import type {
   OptimizationOptions,
   OptimizationResult,
 } from "./types.js";
+
+/** Durable storage configuration accepted by {@link createSkimroom}. */
+export type SkimroomStorageOptions =
+  | ContentStore
+  | {
+      readonly durable: DurableContentStoreOptions;
+    };
 
 /** Configuration for a {@link Skimroom} instance. */
 export interface SkimroomOptions {
@@ -26,10 +37,30 @@ export interface SkimroomOptions {
    * skipped when it is absent. Override per call with `options.storage`.
    *
    * Persistence is opt-in and explicit: nothing is written to disk unless you
-   * pass a `DurableContentStore` configured with a directory, e.g.
-   * `createSkimroom({ storage: new DurableContentStore({ directory }) })`.
+   * pass a durable configuration, e.g.
+   * `createSkimroom({ storage: { durable: { directory: "./.skimroom" } } })`
+   * (or construct `new DurableContentStore({ directory })` yourself).
    */
-  readonly storage?: ContentStore;
+  readonly storage?: SkimroomStorageOptions;
+}
+
+function isDurableStorageOptions(
+  storage: SkimroomStorageOptions,
+): storage is { readonly durable: DurableContentStoreOptions } {
+  return "durable" in storage;
+}
+
+/** Resolves a storage option to a concrete ContentStore (or undefined). */
+function resolveStorage(
+  storage: SkimroomStorageOptions | undefined,
+): ContentStore | undefined {
+  if (storage === undefined) {
+    return undefined;
+  }
+  if (isDurableStorageOptions(storage)) {
+    return new DurableContentStore(storage.durable);
+  }
+  return storage;
 }
 
 /**
@@ -77,7 +108,7 @@ export const builtinStrategies: readonly OptimizationStrategy[] = [
 /** Creates a configured Skimroom instance. */
 export function createSkimroom(options: SkimroomOptions = {}): Skimroom {
   const strategies = options.strategies ?? builtinStrategies;
-  const storage = options.storage;
+  const storage = resolveStorage(options.storage);
 
   const config: OptimizerConfig = storage === undefined ? {} : { storage };
   const optimizer = createOptimizer(strategies, config);
