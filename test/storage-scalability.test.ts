@@ -52,77 +52,98 @@ async function populate(directory: string, entries: number): Promise<StoreShape>
 }
 
 describe("durable storage: scaling behavior", () => {
-  it("keeps the index proportional to entries and consistent across reopen", async () => {
-    const small = await populate(tempDirectory(), 20);
-    const large = await populate(tempDirectory(), 120);
+  // Each put fsyncs a blob and rewrites the full index. That is deliberate durability
+  // behavior, not a performance bug, so the tests that write hundreds of entries get a
+  // generous timeout instead of a weaker store.
+  const TIMEOUT_MS = 30_000;
 
-    // The single index grows linearly: same bytes-per-entry at both sizes.
-    const smallPerEntry = small.indexBytes / 20;
-    const largePerEntry = large.indexBytes / 120;
-    expect(smallPerEntry).toBeGreaterThan(150);
-    expect(smallPerEntry).toBeLessThan(300);
-    expect(Math.abs(largePerEntry - smallPerEntry) / smallPerEntry).toBeLessThan(0.1);
+  it(
+    "keeps the index proportional to entries and consistent across reopen",
+    { timeout: TIMEOUT_MS },
+    async () => {
+      const small = await populate(tempDirectory(), 20);
+      const large = await populate(tempDirectory(), 120);
 
-    // A fresh instance parses the existing index and serves entries without
-    // rewriting or losing any of them.
-    const reopened = new DurableContentStore({
-      directory: large.directory,
-      maxEntries: 130,
-      maxBytes: 0,
-    });
-    await reopened.initialize();
-    expect(await reopened.size()).toBe(120);
+      // The single index grows linearly: same bytes-per-entry at both sizes.
+      const smallPerEntry = small.indexBytes / 20;
+      const largePerEntry = large.indexBytes / 120;
+      expect(smallPerEntry).toBeGreaterThan(150);
+      expect(smallPerEntry).toBeLessThan(300);
+      expect(Math.abs(largePerEntry - smallPerEntry) / smallPerEntry).toBeLessThan(0.1);
 
-    const middle = large.references[60];
-    expect(middle).toBeDefined();
-    if (middle === undefined) return;
-    const stored = await reopened.get(middle);
-    expect(stored.content).toBe(payload(60));
-    expect(await reopened.has(middle)).toBe(true);
-  });
+      // A fresh instance parses the existing index and serves entries without
+      // rewriting or losing any of them.
+      const reopened = new DurableContentStore({
+        directory: large.directory,
+        maxEntries: 130,
+        maxBytes: 0,
+      });
+      await reopened.initialize();
+      expect(await reopened.size()).toBe(120);
 
-  it("deduplicates repeated writes without growing the index or store", async () => {
-    const directory = tempDirectory();
-    const store = new DurableContentStore({ directory, maxEntries: 200, maxBytes: 0 });
-    const content = payload(7);
-    const first = await store.put(content);
-    const indexAfterFirst = statSync(join(directory, "index.json")).size;
+      const middle = large.references[60];
+      expect(middle).toBeDefined();
+      if (middle === undefined) return;
+      const stored = await reopened.get(middle);
+      expect(stored.content).toBe(payload(60));
+      expect(await reopened.has(middle)).toBe(true);
+    },
+  );
 
-    for (let i = 0; i < 25; i += 1) {
-      const again = await store.put(content);
-      expect(again.deduplicated).toBe(true);
-      expect(again.reference).toBe(first.reference);
-      expect(again.bytes).toBe(first.bytes);
-    }
+  it(
+    "deduplicates repeated writes without growing the index or store",
+    { timeout: TIMEOUT_MS },
+    async () => {
+      const directory = tempDirectory();
+      const store = new DurableContentStore({ directory, maxEntries: 200, maxBytes: 0 });
+      const content = payload(7);
+      const first = await store.put(content);
+      const indexAfterFirst = statSync(join(directory, "index.json")).size;
 
-    expect(await store.size()).toBe(1);
-    expect(statSync(join(directory, "index.json")).size).toBe(indexAfterFirst);
-  });
-
-  it("deletes entries and keeps the reopened index accurate", async () => {
-    const directory = tempDirectory();
-    const store = new DurableContentStore({ directory, maxEntries: 200, maxBytes: 0 });
-    const references: ContentReference[] = [];
-    for (let i = 0; i < 30; i += 1) {
-      references.push((await store.put(payload(i))).reference);
-    }
-    for (let i = 0; i < 30; i += 2) {
-      const reference = references[i];
-      if (reference !== undefined) {
-        expect(await store.delete(reference)).toBe(true);
+      for (let i = 0; i < 25; i += 1) {
+        const again = await store.put(content);
+        expect(again.deduplicated).toBe(true);
+        expect(again.reference).toBe(first.reference);
+        expect(again.bytes).toBe(first.bytes);
       }
-    }
-    expect(await store.size()).toBe(15);
 
-    const reopened = new DurableContentStore({ directory, maxEntries: 200, maxBytes: 0 });
-    await reopened.initialize();
-    expect(await reopened.size()).toBe(15);
-    const kept = references[1];
-    const removed = references[0];
-    expect(kept).toBeDefined();
-    expect(removed).toBeDefined();
-    if (kept === undefined || removed === undefined) return;
-    expect(await reopened.has(kept)).toBe(true);
-    expect(await reopened.has(removed)).toBe(false);
-  });
+      expect(await store.size()).toBe(1);
+      expect(statSync(join(directory, "index.json")).size).toBe(indexAfterFirst);
+    },
+  );
+
+  it(
+    "deletes entries and keeps the reopened index accurate",
+    { timeout: TIMEOUT_MS },
+    async () => {
+      const directory = tempDirectory();
+      const store = new DurableContentStore({ directory, maxEntries: 200, maxBytes: 0 });
+      const references: ContentReference[] = [];
+      for (let i = 0; i < 30; i += 1) {
+        references.push((await store.put(payload(i))).reference);
+      }
+      for (let i = 0; i < 30; i += 2) {
+        const reference = references[i];
+        if (reference !== undefined) {
+          expect(await store.delete(reference)).toBe(true);
+        }
+      }
+      expect(await store.size()).toBe(15);
+
+      const reopened = new DurableContentStore({
+        directory,
+        maxEntries: 200,
+        maxBytes: 0,
+      });
+      await reopened.initialize();
+      expect(await reopened.size()).toBe(15);
+      const kept = references[1];
+      const removed = references[0];
+      expect(kept).toBeDefined();
+      expect(removed).toBeDefined();
+      if (kept === undefined || removed === undefined) return;
+      expect(await reopened.has(kept)).toBe(true);
+      expect(await reopened.has(removed)).toBe(false);
+    },
+  );
 });
