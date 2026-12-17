@@ -68,15 +68,17 @@ exit; performance numbers are never reported from a failed run. Per fixture the 
   `JSON.parse(original)`.
 - **Log retrieval:** for changed log fixtures, the original was retained (`originalRetained`),
   a reference exists, and the retrieved content is byte-for-byte identical to the original.
-- **Preserved lines:** where a fixture declares `preservedPatterns`, every pattern is present in
-  the optimized output (warnings, errors, failure statuses, assertion failures, boundary ids).
+- **Preserved lines:** where a fixture declares `preservedPatterns`, every original line matched
+  by a pattern must appear verbatim in the optimized output with the same occurrence count
+  (warnings, errors, failure statuses, assertion failures, boundary ids). A different line that
+  merely matches the pattern does not satisfy the check.
 - **Unchanged contract:** fixtures expected to be unchanged must have `changed === false`, zero
   byte and token savings, no retention, and the expected skip reason where one is declared.
 - **No false token savings:** the token estimate's original/optimized counts must equal the
   estimator's counts on the actual strings, the scope must be `plain-text`, bytes are consistent
   with UTF-8 lengths, and the signed token delta equals `originalTokens - optimizedTokens`.
-- **Determinism:** optimization runs more than once and must produce identical output on the
-  same fixture.
+- **Determinism:** optimization runs more than once and must produce identical
+  `optimizedContent` (as well as the same `changed` flag and measurements) on the same fixture.
 
 Timing and token accounting:
 
@@ -155,7 +157,9 @@ The table shows both ratios side by side; they move together in direction but no
 ## Tokenizer performance benchmark
 
 Run on **Node v24.16.0 (win32/x64)**, `gpt-tokenizer@4.1.2`, 10 timed passes per measurement
-(median), source run via `tsx`. Cold initialization runs each encoding in a fresh child process.
+(median), source run via `tsx`. The 1 MiB and 4 MiB large-input rows use
+`min(passes, 3)` timed passes (3 at the default of 10) to bound runtime. Cold initialization runs
+each encoding in a fresh child process.
 
 ### Isolation of the root import
 
@@ -208,7 +212,8 @@ estimator itself.
 
 Tokenization throughput drops as inputs grow (per-input caches become less effective) and
 settles around ~8 MiB/s for multi-megabyte text. A 4 MiB input costs roughly half a second on
-the benchmark machine.
+the benchmark machine. The 1 MiB and 4 MiB rows use `min(passes, 3)` timed passes (3 at the
+default of 10), and the benchmark header reports that effective pass count.
 
 ### Per-encoding speed on one 105 KB mixed sample
 

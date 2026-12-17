@@ -69,7 +69,7 @@ const FAILURE_HTTP_LINE = /\bHTTP\/\d(?:\.\d)?\s+[45]\d{2}\b/i;
  * exit code is not a failure; a code starting with `0` (`04`) is not matched.
  */
 const FAILURE_EXIT =
-  /\bexit(?:\s*[_-]?\s*(?:code|status))?["']?\s*(?:[:=]\s*|\s+)["']?[1-9]\d*\b/i;
+  /\bexit(?:(?:\s+|[_-])?(?:code|status))?["']?(?:\s+(?:[:=]\s*)?|[:=]\s*)["']?[1-9]\d*\b/i;
 
 /** Timestamp forms that occur as log prefixes or in timestamp fields. */
 const ISO_TIMESTAMP =
@@ -87,11 +87,14 @@ const LEADING_TIME_ONLY = /^(\s*\[?)(\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)(\]?)/;
  * Field assignment in common log formats: `key=value`, `key: value`,
  * `"key":"value"`, and quoted values. Group 1 is the boundary, group 2 the
  * key quote, group 3 the key, group 4 the separator, group 5 the value quote,
- * group 6 the raw value, and group 7 the closing value quote. Closing
- * brackets are valid boundaries so fields in nested JSON objects are reached.
+ * group 6 the raw value, and group 7 the closing value quote. Closing brackets
+ * are not boundaries, so brackets inside a message value cannot start a field
+ * match. Opening braces are excluded from value captures so fields in nested
+ * JSON objects are still reached; other brackets stay in the value so the
+ * complete token is validated before masking.
  */
 const FIELD =
-  /(^|[\s,;{}[\]()])(["']?)(@?[A-Za-z_][A-Za-z0-9_.-]*)\2(\s*[:=]\s*)(["']?)([^\s,;'"\]}){[]+)(\5)/g;
+  /(^|[\s,;{[(])(["']?)(@?[A-Za-z_][A-Za-z0-9_.-]*)\2(\s*[:=]\s*)(["']?)([^\s,;'"{}]+)(\5)/g;
 
 /** Keys whose value is a timestamp, not payload data. */
 const TIMESTAMP_KEYS = new Set([

@@ -933,6 +933,32 @@ describe("log-compaction: volatile-field normalization", () => {
     expect((await optimize({ content: nonHex, contentType: "log" })).changed).toBe(false);
   });
 
+  it("leaves bracket-suffixed timing values intact instead of masking a prefix", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = linesOf(
+      20,
+      (i) => `${isoSecond(i)} request done latency=${String(10 + (i % 2) * 10)}[queued]`,
+    );
+    const result = await optimize({ content, contentType: "log" });
+
+    expect(result.changed).toBe(false);
+    expect(result.optimizedContent).toBe(content);
+  });
+
+  it("does not start a field match at a closing bracket inside a message value", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = linesOf(
+      20,
+      (i) => `${isoSecond(i)} note=done]latency=${String(10 + i)}ms worker finished`,
+    );
+    const result = await optimize({ content, contentType: "log" });
+
+    expect(result.changed).toBe(false);
+    expect(result.optimizedContent).toBe(content);
+  });
+
   it("does not mask date-only or unrecognized timestamp values", async () => {
     const store = new InMemoryContentStore();
     const optimize = createOptimizer([logCompactionStrategy], { storage: store });

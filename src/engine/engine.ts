@@ -29,6 +29,7 @@ import {
   type StrategyTiming,
   type TokenEstimateResult,
   type TokenEstimator,
+  type TokenEstimatorMetadata,
 } from "../types.js";
 
 /** Static configuration for an optimizer. */
@@ -179,6 +180,43 @@ function recordTokenEstimatorFailure(
 }
 
 /**
+ * Formats an untrusted value for a warning message. Coercion itself can throw
+ * (for example on objects with a hostile `toString`), so it is contained.
+ */
+function formatUntrustedValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return "<unprintable value>";
+  }
+}
+
+/**
+ * Copies validated estimator metadata into a plain snapshot so later property
+ * reads cannot throw. Any failure while reading, validating, or copying the
+ * optional metadata omits it without failing the estimate.
+ */
+function copyEstimatorMetadata(
+  estimator: TokenEstimator,
+): TokenEstimatorMetadata | undefined {
+  try {
+    const metadata = readTokenEstimatorMetadata(estimator);
+    if (metadata === undefined) {
+      return undefined;
+    }
+    return {
+      tokenizer: metadata.tokenizer,
+      tokenizerVersion: metadata.tokenizerVersion,
+      scope: metadata.scope,
+      ...(metadata.encoding === undefined ? {} : { encoding: metadata.encoding }),
+      ...(metadata.model === undefined ? {} : { model: metadata.model }),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Computes token measurements when an estimator is configured.
  *
  * Estimator failures are contained: the call itself still succeeds, the
@@ -210,7 +248,7 @@ function computeTokenEstimate(
   if (!isValidTokenCount(originalTokens)) {
     recordTokenEstimatorFailure(
       estimator,
-      `returned an invalid original token count (${String(originalTokens)}); expected a finite, non-negative integer`,
+      `returned an invalid original token count (${formatUntrustedValue(originalTokens)}); expected a finite, non-negative integer`,
       warnings,
     );
     return undefined;
@@ -218,13 +256,13 @@ function computeTokenEstimate(
   if (!isValidTokenCount(optimizedTokens)) {
     recordTokenEstimatorFailure(
       estimator,
-      `returned an invalid optimized token count (${String(optimizedTokens)}); expected a finite, non-negative integer`,
+      `returned an invalid optimized token count (${formatUntrustedValue(optimizedTokens)}); expected a finite, non-negative integer`,
       warnings,
     );
     return undefined;
   }
 
-  const metadata = readTokenEstimatorMetadata(estimator);
+  const metadata = copyEstimatorMetadata(estimator);
   const tokensSaved = originalTokens - optimizedTokens;
   const tokenReductionRatio =
     originalTokens === 0 ? 0 : (originalTokens - optimizedTokens) / originalTokens;

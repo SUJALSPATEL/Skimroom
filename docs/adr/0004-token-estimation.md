@@ -115,12 +115,13 @@ dependency** (and a dev dependency for tests and benchmarks).
 
 - `createOpenAITokenEstimator({ model } | { encoding })` requires exactly one of `model` or
   `encoding` (a `TypeError` otherwise). Passing neither, or both, is a configuration error.
-- The module loads `gpt-tokenizer/encoding/<encoding>` lazily with `createRequire(import.meta.url)`
-  on first use of an encoding, caches the loaded encoder module per encoding in a module-level
-  `Map`, and caches the installed `gpt-tokenizer` version read from its `package.json`. The
-  `TokenEstimator` interface stays synchronous; creating an estimator does not load tables until
-  first use, and repeated `createOpenAITokenEstimator` calls with the same encoding reuse the
-  cached encoder (measured at ~1 µs per call).
+- Importing the module loads no encoding tables. The first `createOpenAITokenEstimator` call
+  for an encoding synchronously loads `gpt-tokenizer/encoding/<encoding>` with
+  `createRequire(import.meta.url)` (before `estimate()` is called), caches the loaded encoder
+  module per encoding in a module-level `Map`, and caches the installed `gpt-tokenizer` version
+  read from its `package.json`. The `TokenEstimator` interface stays synchronous, and later
+  `createOpenAITokenEstimator` calls for the same encoding reuse the cached encoder (measured at
+  ~1 µs per call).
 - If `gpt-tokenizer` is not installed, or an encoding module cannot be loaded, the factory throws
   `TokenizerUnavailableError` with the tokenizer name and the underlying error as `cause`. There
   is **no fallback** to character heuristics, approximate encodings, or the network.
@@ -195,8 +196,8 @@ originalTokens`, `0` when the original has zero tokens). Negative savings are re
   and verified against the reference implementation. Unsupported models fail loudly instead of
   silently producing plausible-looking wrong counts.
 - **Positive:** the engine's `TokenEstimator` interface and synchronous `estimate` contract are
-  unchanged. The asynchronous boundary is not introduced at all: lazy loading uses
-  `createRequire` at construction/first use.
+  unchanged. The asynchronous boundary is not introduced at all: loading uses `createRequire` at
+  first estimator construction.
 - **Cost:** `gpt-tokenizer` is ~31 MB in `node_modules`, and the first load of the popular
   `o200k_base` encoding costs ~420 ms and ~33 MB of heap (measured on Node 24, Windows 11). Both
   are one-time per process; estimators are meant to be created once and reused, and the engine
