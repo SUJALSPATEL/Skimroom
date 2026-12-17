@@ -5,7 +5,8 @@ send to LLM providers. Its job is to reduce avoidable LLM-visible input without 
 the content means, and to report measurements instead of claims.
 
 Skimroom is at an early stage. The current release implements the core optimization engine, two
-strategies, and reversible retention of original content. The proxy, MCP server, dashboard,
+strategies, reversible retention of original content, durable storage, and token measurement
+with an optional model-aware OpenAI-compatible token estimator. The proxy, MCP server, dashboard,
 framework middleware, and agent wrappers described in [ARCHITECTURE.md](ARCHITECTURE.md) are
 planned and are **not** available yet.
 
@@ -17,23 +18,36 @@ planned and are **not** available yet.
   semantics but is **not** byte-for-byte reversible, and the metadata says so.
 - `log-compaction`: collapses runs of structurally identical log lines using conservative,
   field-aware normalization of volatile fields only (timestamps, timing keys, correlation ids,
-  addresses). Severity, status codes, exit codes, counters, and diagnostic lines are preserved,
-  the first and last line of each run are kept, and the exact original is retained and
-  retrievable.
+  addresses). Severity, status codes, exit codes, counters, diagnostic lines, exception classes,
+  and stack frames are preserved, the first and last line of each run are kept, and the exact
+  original is retained and retrievable.
 - Content-addressed retention of original content behind opaque `skimroom://v1/<sha256>`
   references, with integrity checks and typed retrieval errors. Two stores implement the same
   interface: an in-memory store (LRU + TTL) and a durable filesystem store that survives
   process restarts.
 - `createSkimroom`: a convenience API that optimizes and retrieves originals from one instance,
-  with explicit storage configuration (including a durable directory).
+  with explicit storage configuration (including a durable directory) and an optional reusable
+  `tokenEstimator`.
 - Accurate UTF-8 byte statistics for every call.
-- An optional token-estimation interface. No tokenizer ships by default, because byte
-  reductions are not token reductions and a tokenizer should be chosen with evidence.
+- Token measurement when you supply a `TokenEstimator`: estimator identity (tokenizer,
+  version, model, encoding), counting scope, original/optimized counts, and signed token
+  savings (negative savings are reported, not clamped). A broken estimator becomes a warning
+  and never fails the optimization.
+- An optional, local, model-aware **OpenAI-compatible token estimator**
+  (`skimroom/tokenizers/openai`, backed by the pure-JavaScript `gpt-tokenizer` package). It
+  covers 131 verified OpenAI model IDs across 7 encodings, rejects unverified models with
+  `UnsupportedModelError`, runs fully offline, and is **not** loaded by the root import.
+- Repeatable benchmarks: byte reduction and storage latency (`npm run benchmark`), token-aware
+  optimization results, tokenizer initialization/throughput/overhead, and durable storage
+  scalability at 100–10,000 entries. Methodology and measured results are in
+  [docs/benchmarks.md](docs/benchmarks.md).
 - A minimal `skimroom` executable that prints version and help.
 
 ## Requirements
 
 - Node.js 22 LTS or 24 LTS.
+- For token measurement only: the optional peer dependency `gpt-tokenizer` `^4.1.2`.
+  Everything else uses Node.js built-ins and needs no runtime dependencies.
 
 ## Install
 
@@ -42,6 +56,12 @@ npm install skimroom
 ```
 
 The package is not yet published to the public registry.
+
+To measure tokens, also install the optional tokenizer dependency:
+
+```bash
+npm install gpt-tokenizer
+```
 
 ## Library usage
 
@@ -138,6 +158,75 @@ originals do not survive process exit.
 `invalid-reference`, `not-found`, `expired`, `integrity`, or `storage-failure`. Expiry and
 eviction are real; handle them rather than assuming the original is always present.
 
+### Token measurement (optional OpenAI-compatible estimator)
+
+Token measurement is opt-in and uses a separate package export, so the root import does not
+load tokenizer code or rank tables. Install the optional peer dependency `gpt-tokenizer` and
+create an estimator once; reuse it across calls.
+
+```ts
+import { createSkimroom } from "skimroom";
+import { createOpenAITokenEstimator } from "skimroom/tokenizers/openai";
+
+const estimator = createOpenAITokenEstimator({ model: "gpt-4o" });
+// estimator.name              -> "openai:gpt-4o"
+// estimator.metadata          -> { tokenizer: "gpt-tokenizer", tokenizerVersion: "4.1.2",
+//                                  encoding: "o200k_base", model: "gpt-4o", scope: "plain-text" }
+// estimator.estimate("hello") -> 1
+
+const skim = createSkimroom({ tokenEstimator: estimator });
+const result = await skim.optimize(
+  { content: prettyJson, contentType: "json" },
+  // or supply a per-call estimator: { tokenEstimator: estimator }
+);
+
+if (result.tokenEstimate) {
+  console.log(result.tokenEstimate.originalTokens); // e.g. 34
+  console.log(result.tokenEstimate.optimizedTokens); // e.g. 15
+  console.log(result.tokenEstimate.tokensSaved); // 19 (signed; negative if tokens grew)
+  console.log(result.tokenEstimate.tokenReductionRatio); // 0.5588...
+  console.log(result.tokenEstimate.tokenizer); // "gpt-tokenizer"
+  console.log(result.tokenEstimate.tokenizerVersion); // "4.1.2"
+  console.log(result.tokenEstimate.encoding); // "o200k_base"
+  console.log(result.tokenEstimate.model); // "gpt-4o"
+  console.log(result.tokenEstimate.scope); // "plain-text"
+}
+```
+
+- **Model or encoding, explicitly.** Pass exactly one of `model` or `encoding`. A verified
+  model is resolved through an explicit mapping table; an unknown model throws
+  `UnsupportedModelError` and an unknown encoding throws `UnsupportedEncodingError`. There is
+  no approximate mapping and no character-heuristic fallback.
+- **Supported models and encodings.** 131 verified OpenAI model IDs across 7 encodings:
+  `o200k_base` (70 models: `gpt-4o*`, `gpt-4.1*`, `gpt-4.5-preview*`, `gpt-5*`,
+  `o1*`, `o3*`, `o4-mini*`, `chatgpt-4o-latest`), `o200k_harmony` (2: `gpt-oss-120b`,
+  `gpt-oss-20b`), `cl100k_base` (29: `gpt-3.5*`, `gpt-4*`, embeddings, `babbage-002`,
+  `davinci-002`), `p50k_base` (8 legacy code/davinci models), `p50k_edit` (2),
+  `r50k_base` (18 legacy models), `gpt2` (2). `SUPPORTED_MODELS` and
+  `VERIFIED_MODEL_ENCODINGS` are exported from the tokenizer module. Newer models without a
+  verified reference mapping are rejected rather than guessed; choose `encoding` explicitly if
+  you know which applies.
+- **Counting scope is `plain-text`.** It counts the supplied string only — not chat framing,
+  roles, system instructions, tool schemas, images, reasoning tokens, or other provider-side
+  request overhead. It is **not** a full API-request token count.
+- **What is not supported.** There is no local tokenizer or verified mapping for Anthropic
+  Claude or Google Gemini, and no provider API is called. Remote counting APIs
+  (Anthropic `messages.count_tokens`, Gemini `countTokens`) are potential future opt-in
+  integrations only. Do not substitute an OpenAI encoding for a Claude or Gemini count.
+- **Behaviour.** Deterministic, fully offline, safe on Unicode and multilingual text, code, and
+  JSON; special-token-looking strings such as `<|endoftext|>` are counted as ordinary text.
+  Encoders load lazily once per encoding per process and are cached (~420 ms and ~33 MB of heap
+  for the first `o200k_base` load on the benchmark machine; ~1 µs to create additional
+  estimators for the same encoding).
+- **Failures are contained.** If an estimator throws or returns a non-integer, negative, or
+  non-finite count, `result.tokenEstimate` is omitted and a `token-estimator-error` warning
+  explains why; the optimization result and optimized content are still returned. If
+  `gpt-tokenizer` is not installed, creating an estimator throws `TokenizerUnavailableError`.
+- **Bytes and tokens stay separate.** Byte statistics never change meaning when a token
+  estimator is supplied. There are no pricing or monetary claims anywhere in the package.
+  Rationale and measurements: [docs/adr/0004-token-estimation.md](docs/adr/0004-token-estimation.md)
+  and [docs/benchmarks.md](docs/benchmarks.md).
+
 What the engine guarantees:
 
 - Content type is always declared by the caller. Skimroom never guesses.
@@ -153,7 +242,10 @@ What the engine guarantees:
 What it does not claim:
 
 - Byte reduction is not token reduction. Supply a `tokenEstimator` if you want token counts,
-  and treat them as estimates.
+  and treat them as plain-text counts for that tokenizer and encoding — not as full API-request
+  token counts, and not as interchangeable across tokenizers.
+- No claim is made about Anthropic Claude or Google Gemini token counts. No monetary savings or
+  provider pricing is reported.
 - JSON compaction is not reversible; original whitespace is not recoverable. Strategies that
   are reversible say so in their metadata, and their originals are retained.
 - Persistence is opt-in. Nothing is written to disk unless you configure a durable store.
@@ -180,13 +272,24 @@ npm run typecheck   # tsc --noEmit over src, test, and benchmark
 npm run lint        # ESLint (type-aware)
 npm run format:check
 npm test            # Vitest
-npm run benchmark   # byte reduction + storage latency/dedup benchmarks (no token claims)
+npm run benchmark   # byte reduction + storage latency/dedup (no token claims)
 npm run build       # emit dist/
-npm run check       # all of the above except benchmark
+npm run check       # typecheck, lint, format check, test, build (not benchmarks)
 ```
 
+Additional benchmarks (run directly with the development-only `tsx` runner; see
+[docs/benchmarks.md](docs/benchmarks.md) for methodology and measured results):
+
+```bash
+npx tsx benchmark/optimization.bench.ts            # bytes + tokens per fixture (--model gpt-4o default)
+npx tsx benchmark/tokenizer.bench.ts               # cold init, warm throughput, large inputs, overhead
+npx tsx benchmark/storage-scalability.bench.ts     # durable store at 100 / 1,000 / 10,000 entries
+```
+
+The optimization benchmark requires the dev dependency `gpt-tokenizer` (installed by `npm ci`).
 See [CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records.
+[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0004
+in [docs/adr/](docs/adr/)).
 
 ## License
 

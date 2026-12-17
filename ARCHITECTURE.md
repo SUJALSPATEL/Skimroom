@@ -15,7 +15,10 @@ The runtime foundation includes the package, typed contracts, the engine, and on
 **Reversible context optimization** made the engine asynchronous, added a content store, and added
 log compaction as the first reversible strategy so information-dropping optimizations are safe.
 **Durable content storage** adds a filesystem-backed store so retained originals survive process
-restarts (ADR 0003). Every other surface described here is **PLANNED**.
+restarts (ADR 0003). **Token intelligence** adds hardened token-measurement contracts, an
+optional model-aware OpenAI-compatible token estimator behind a dedicated package export
+(ADR 0004), a repeatable token-aware optimization benchmark harness, and measured tokenizer and
+durable-storage scalability benchmarks. Every other surface described here is **PLANNED**.
 
 ---
 
@@ -140,10 +143,10 @@ there are no placeholder modules for future features.
 skimroom/
 ├── src/
 │   ├── cli.ts                 # minimal skimroom executable
-│   ├── index.ts               # public package exports
+│   ├── index.ts               # public package exports (loads no tokenizer code)
 │   ├── skimroom.ts            # createSkimroom convenience API
 │   ├── engine/
-│   │   ├── engine.ts          # strategy selection, eligibility, execution, retention
+│   │   ├── engine.ts          # strategy selection, eligibility, execution, retention, token measurement
 │   │   └── statistics.ts      # byte and character measurement helpers
 │   ├── storage/
 │   │   ├── content-store.ts   # ContentStore contract, references, typed errors
@@ -156,6 +159,8 @@ skimroom/
 │   │   ├── strategy.ts        # OptimizationStrategy interface and retention context
 │   │   ├── json-compaction.ts # lossless-in-semantics strategy
 │   │   └── log-compaction.ts  # reversible log strategy
+│   ├── tokenizers/
+│   │   └── openai.ts          # optional OpenAI-compatible model-aware estimator (separate export)
 │   ├── types.ts               # public contracts
 │   └── version.ts             # package version constant
 ├── test/
@@ -169,13 +174,23 @@ skimroom/
 │   ├── log-compaction.test.ts
 │   ├── skimroom.test.ts
 │   ├── cli.test.ts
+│   ├── tokenizer.test.ts      # model mappings, counts, errors, lazy loading, determinism
+│   ├── benchmark.test.ts      # harness correctness gates over the full fixture set
+│   ├── storage-scalability.test.ts # index growth and consistency across reopen
 │   └── helpers/restart-worker.ts # separate-process scenario runner for restart tests
 ├── benchmark/
-│   └── reversible.bench.ts    # byte reduction and storage latency benchmarks
+│   ├── reversible.bench.ts    # byte reduction and storage latency benchmarks
+│   ├── fixtures.ts            # 23 deterministic JSON and log fixtures
+│   ├── harness.ts             # token-aware benchmark runner with correctness gates
+│   ├── optimization.bench.ts  # per-fixture bytes, tokens, latency, retrieval
+│   ├── tokenizer.bench.ts     # cold init, warm throughput, large inputs, overhead
+│   └── storage-scalability.bench.ts # durable store latency and footprint by entry count
 ├── docs/
 │   ├── adr/0001-typescript-first-runtime.md
 │   ├── adr/0002-reversible-optimization.md
-│   └── adr/0003-durable-content-storage.md
+│   ├── adr/0003-durable-content-storage.md
+│   ├── adr/0004-token-estimation.md
+│   └── benchmarks.md          # methodology and measured results
 ├── .github/workflows/ci.yml
 ├── package.json
 ├── tsconfig.json
@@ -311,11 +326,35 @@ data preservation: the engine refuses to drop content it could not retain.
 
 ### Token estimation
 
-Token counts depend on the provider's tokenizer. The engine therefore defines a
-`TokenEstimator` interface (`estimate(content: string): number`) rather than bundling a
-tokenizer. No default estimator ships today. Choosing one requires evidence about model
-coverage, accuracy, license, and maintenance; byte reduction must never be reported as token
-savings.
+Token counts depend on the provider's tokenizer. The engine defines a synchronous
+`TokenEstimator` interface (`readonly name: string` and `estimate(content: string): number`) and
+never bundles or loads a tokenizer itself. The optional `TokenEstimatorMetadata` attached to an
+estimator reports `tokenizer`, `tokenizerVersion`, optional `encoding` and `model`, and the
+counting `scope`; `readTokenEstimatorMetadata` validates it. The only counting scope defined
+today is `plain-text`: a count of the supplied string, not a full API-request token count (chat
+framing, roles, system instructions, tool schemas, images, reasoning tokens, and provider
+overhead are out of scope).
+
+When a `tokenEstimator` is supplied, `OptimizationResult.tokenEstimate` reports `estimator`,
+`model?`, `encoding?`, `tokenizer?`, `tokenizerVersion?`, `scope?`, `originalTokens`,
+`optimizedTokens`, signed `tokensSaved` (`originalTokens - optimizedTokens`), and signed
+`tokenReductionRatio` (`tokensSaved / originalTokens`, `0` when the original has zero tokens).
+Savings are never clamped: an optimization that increases tokens reports a negative saving.
+Estimator output is validated as a finite, non-negative safe integer. If an estimator throws or
+returns an invalid count, the optimization result is still returned with the optimized content;
+the failure is contained as a `token-estimator-error` warning and `tokenEstimate` is omitted.
+Byte statistics and token statistics are separate fields and are never substituted for one
+another.
+
+The first real estimator ships as an optional integration in `src/tokenizers/openai.ts`, exported
+only from `skimroom/tokenizers/openai` (never from the root import), using the pure-JavaScript
+`gpt-tokenizer` package as an optional peer dependency (ADR 0004). It resolves a verified,
+explicit list of OpenAI model IDs (131 models across 7 encodings) to an encoding, supports an
+explicit encoding override, rejects unknown models with `UnsupportedModelError` (no silent
+approximate mapping), treats special-token-looking text as plain text, caches loaded encoders
+per process, runs fully offline, and has no character-heuristic fallback. There is no local
+tokenizer or verified mapping for Anthropic Claude or Google Gemini: their remote counting APIs
+are documented as potential future opt-in integrations only, and are not called by this package.
 
 ---
 
@@ -432,32 +471,66 @@ the first reversible strategy and the reference shape for information-dropping t
 
 ## 9. Benchmarks
 
-`benchmark/reversible.bench.ts` measures byte reduction on deterministic, realistic fixtures
-and separately measures storage latency and deduplication. It reports **bytes and timings only**
-and verifies correctness as it runs (JSON semantics preserved, the log original retrievable
-byte-for-byte). It makes no token claims: byte reduction is not token reduction, and tokens
-require a tokenizer chosen with evidence. Run it with `npm run benchmark`.
+Methodology and full measured results live in [docs/benchmarks.md](docs/benchmarks.md). Four
+scripts are committed; each is a plain TypeScript file run with the development-only `tsx`
+runner.
 
-Representative output (one run, Node 24, Windows 11; timings vary by machine and disk):
+- **`benchmark/reversible.bench.ts`** (`npm run benchmark`) measures byte reduction on
+  deterministic, realistic fixtures and separately measures storage latency and deduplication.
+  It reports **bytes and timings only** and verifies correctness as it runs (JSON semantics
+  preserved, the log original retrievable byte-for-byte). It makes no token claims. Example run
+  (Node 24, Windows 11):
 
-| Input                     | Original B | Optimized B | Reduction | Reversible |
-| ------------------------- | ---------- | ----------- | --------- | ---------- |
-| pretty JSON (500 records) | 146,852    | 91,344      | 37.8%     | no         |
-| noisy log (5,000 lines)   | 516,124    | 23,941      | 95.4%     | yes        |
+  | Input                     | Original B | Optimized B | Reduction | Reversible |
+  | ------------------------- | ---------- | ----------- | --------- | ---------- |
+  | pretty JSON (500 records) | 146,852    | 91,344      | 37.8%     | no         |
+  | noisy log (5,000 lines)   | 516,124    | 23,941      | 95.4%     | yes        |
 
-Storage (100 payloads of ~1.9 KB each, each put twice then read once):
+  Storage (100 payloads of ~1.9 KB each, each put twice then read once):
 
-| Store                | put unique ms/op | put duplicate ms/op | get ms/op | Entries | Dedup puts | Bytes   |
-| -------------------- | ---------------- | ------------------- | --------- | ------- | ---------- | ------- |
-| in-memory            | 0.07             | 0.05                | 0.03      | 100     | 100        | 187,600 |
-| durable (filesystem) | 24.6             | 16.8                | 26.2      | 100     | 100        | 187,600 |
+  | Store                | put unique ms/op | put duplicate ms/op | get ms/op | Entries | Dedup puts | Bytes   |
+  | -------------------- | ---------------- | ------------------- | --------- | ------- | ---------- | ------- |
+  | in-memory            | 0.07             | 0.05                | 0.03      | 100     | 100        | 187,600 |
+  | durable (filesystem) | 24.6             | 16.8                | 26.2      | 100     | 100        | 187,600 |
+
+- **`benchmark/optimization.bench.ts`** runs the 23 deterministic fixtures (11 JSON, 12 log)
+  through the engine with a real token estimator and reports per case: original/optimized UTF-8
+  bytes, bytes saved, byte reduction, original/optimized plain-text tokens, signed token
+  difference, token reduction percentage, optimization latency (median of timed passes),
+  retrieval overhead where relevant, whether the original was retained, and the correctness
+  result. The run header names the tokenizer, version, model, encoding, and counting scope.
+  Correctness is a hard gate: JSON parsed-value equivalence, byte-exact log retrieval, declared
+  preserved lines, the unchanged contract (no retention, no false savings), token accounting
+  consistency, and determinism. A correctness failure throws `BenchmarkCorrectnessError` and
+  aborts the run with a non-zero exit; no performance numbers are reported from a failed run.
+  Counts from different tokenizers are never compared. No pricing or monetary claims are made.
+  Representative summary (Node 24, `gpt-tokenizer@4.1.2`, model `gpt-4o`, encoding `o200k_base`,
+  plain-text scope): 14 changed fixtures totalled 666,462 → 171,757 bytes (74.2% byte
+  reduction) and 271,565 → 59,583 tokens (78.1% token reduction); 9 unchanged fixtures showed
+  zero savings and zero retention; all 23 correctness checks passed. Token reduction tracks
+  byte reduction closely for log compaction and exceeds it for JSON compaction, where removing
+  whitespace and `\uXXXX` escapes eliminates a larger share of tokens than bytes.
+- **`benchmark/tokenizer.bench.ts`** measures cold initialization per encoding in fresh child
+  processes (module import, first encoder load, cached creation, heap/RSS), estimator reuse,
+  warm throughput on prose/JSON/logs/code/multilingual samples, large inputs from 10 KiB to
+  4 MiB, per-encoding speed, and the marginal overhead of token estimation inside the optimizer.
+  On the benchmark machine the first `o200k_base` encoder load cost ~420 ms and ~33 MB of heap
+  once per process, cached estimator creation ~1 µs, and warm counting ran at roughly
+  8–24 MiB/s depending on content. Importing the root entry point loaded zero tokenizer
+  modules.
+- **`benchmark/storage-scalability.bench.ts`** measures the single-index `DurableContentStore`
+  at 100, 1,000, and 10,000 entries: unique and duplicate write latency, `get`/`has` latency,
+  reopen time, index size, blob and total storage size, and memory delta. The index grows
+  linearly at ~214 B/entry; the full index rewrite is the dominant cost and reaches tens to
+  ~140 ms per operation at 10,000 entries, while at the default 1,000-entry cap operations cost
+  9–37 ms. Based on these measurements a segmented or log-structured index is **not**
+  implemented; see the addendum in [ADR 0003](docs/adr/0003-durable-content-storage.md).
 
 Durable writes include a temp-file write, `fsync`, atomic rename, and a full index rewrite;
 reads re-hash the stored bytes for integrity and persist LRU recency. The durable store is
 intentionally slower than the in-memory store — that is the cost of restart durability. Memory
-use is reported as an approximate heap delta in the benchmark output, not as a savings claim.
-The log result is dominated by repeated workers/heartbeats; a log whose semantic fields vary
-line to line will reduce far less, and the strategy completes near-linearly in input size.
+use is reported as an approximate heap delta in benchmark output, not as a savings claim. All
+timings vary by machine, filesystem, and Node version.
 
 ---
 
@@ -477,7 +550,14 @@ line to line will reduce far less, and the strategy completes near-linearly in i
 | Benchmark runner | `tsx` (dev dependency)                        | Runs the TS benchmark directly without adding a bundler to the library. |
 
 No runtime dependencies are used. Everything is built on the Node.js standard library; `tsx`
-is a development-only runner.
+is a development-only runner. The optional OpenAI-compatible token estimator is the one
+exception to the zero-dependency footprint, and it is not a core dependency: `gpt-tokenizer`
+`^4.1.2` is declared as an **optional peer dependency** (with `peerDependenciesMeta.optional:
+true`, plus a dev dependency for tests and benchmarks), loaded lazily with `createRequire` only
+inside the separate `skimroom/tokenizers/openai` export. Installing Skimroom without
+`gpt-tokenizer` still works; the root import loads no tokenizer module. The dependency decision,
+including install size (~31 MB unpacked) and first-load cost, is recorded in
+[ADR 0004](docs/adr/0004-token-estimation.md).
 
 ---
 
@@ -486,17 +566,30 @@ is a development-only runner.
 - Node.js minimum version to support publicly (baseline is 22; floor may be lowered only if a
   concrete consumer needs it).
 - npm package name (`skimroom` vs a scope) and publication readiness checklist.
-- Token estimator selection (provider/model coverage, accuracy, license, maintenance).
+- Token estimator selection is decided for OpenAI-compatible models — `gpt-tokenizer` as an
+  optional peer dependency behind `skimroom/tokenizers/openai`, with an explicit verified
+  mapping table (ADR 0004). Open questions for later: whether additional local provider
+  tokenizers with verified mappings become available; and whether opt-in remote counting
+  integrations for Anthropic (`messages.count_tokens`) or Google Gemini (`countTokens`) are
+  worth designing. Any remote integration needs an asynchronous contract, explicit per-request
+  or per-session consent, provider credentials, and privacy review; none is implemented and the
+  local core never calls a provider.
 - Content detection design: implicit detection is deliberately unsupported; if added it
   must report confidence and never guess when uncertain.
 - Strategy pipeline composition (ordering, budgets, provider-cache boundaries) as more
   strategies are added.
-- Whether CPU-bound strategies need `worker_threads` offload - measure first.
+- Whether CPU-bound strategies need `worker_threads` offload - measure first. Tokenization is
+  currently single-threaded JavaScript on the caller's thread; measured at roughly 8–24 MiB/s
+  warm (docs/benchmarks.md). Offload remains an open question only if a concrete workload makes
+  it a hotspot.
 - When, if ever, a Rust Node-API addon is justified by profiling.
 - Content-store limits and retention policy are implemented (`maxEntries`, `maxBytes`,
   `maxEntryBytes`, `defaultTtlMs`, LRU eviction, TTL expiry, `prune()`). The index format is
-  an implicit implementation detail rather than a public contract; a segmented index would be
-  an internal change if entry counts grow large.
+  an implicit implementation detail rather than a public contract. Scalability was measured at
+  100–10,000 entries (docs/benchmarks.md, ADR 0003 addendum): the single `index.json` grows at
+  ~214 B/entry and its full rewrite dominates cost only well above the default 1,000-entry cap,
+  so a segmented or log-structured index is not justified today and remains an internal option
+  behind the unchanged interface.
 - Proxy provider protocol contract and fail-safe policy details.
 - MCP transport and installation conventions.
 - Dashboard framework and distribution.
