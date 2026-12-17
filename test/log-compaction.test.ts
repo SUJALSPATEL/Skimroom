@@ -151,21 +151,138 @@ describe("log-compaction: behaviour", () => {
   });
 });
 
-describe("log-compaction: structural masking", () => {
-  it("collapses lines that differ only by volatile numbers", async () => {
+describe("log-compaction: conservative normalization", () => {
+  it("collapses lines that differ only in timestamps and timing fields", async () => {
     const store = new InMemoryContentStore();
     const optimize = createOptimizer([logCompactionStrategy], { storage: store });
     const content = Array.from(
       { length: 20 },
       (_, i) =>
-        `req id=${String(i)} method=GET path=/api/latency status=200 latency=${String(10 + i)}ms bytes=1024`,
+        `2026-01-01T00:00:${String(i).padStart(2, "0")}Z worker polled queue depth=0 latency=${String(10 + i)}ms`,
     ).join("\n");
     const result = await optimize({ content, contentType: "log" });
     expect(result.changed).toBe(true);
     expect(result.originalRetained).toBe(true);
   });
 
-  it("keeps distinct structural lines separate", async () => {
+  it("collapses lines that differ only in ephemeral request ids", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = Array.from(
+      { length: 20 },
+      (_, i) =>
+        `2026-01-01T00:00:${String(i).padStart(2, "0")}Z request_id=550e8400-e29b-41d4-a716-4466554400${String(i).padStart(2, "0")} handled by the gateway`,
+    ).join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    expect(result.changed).toBe(true);
+    expect(result.originalRetained).toBe(true);
+  });
+
+  it("leaves unrecognized identifier shapes intact", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = Array.from(
+      { length: 20 },
+      (_, i) =>
+        `2026-01-01T00:00:${String(i).padStart(2, "0")}Z request_id=req-${String(i).padStart(4, "0")} handled by the gateway`,
+    ).join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    expect(result.changed).toBe(false);
+    expect(result.originalRetained).toBe(false);
+  });
+
+  it("never treats different severity values as equivalent", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = [
+      "2026-01-01T00:00:00Z INFO request finished path=/health",
+      "2026-01-01T00:00:01Z DEBUG request finished path=/health",
+      "2026-01-01T00:00:02Z INFO request finished path=/health",
+      "2026-01-01T00:00:03Z INFO request finished path=/health",
+      "2026-01-01T00:00:04Z INFO request finished path=/health",
+    ].join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    expect(result.optimizedContent).toContain("DEBUG request finished path=/health");
+  });
+
+  it("never treats different HTTP status codes as equivalent", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = [
+      "GET /checkout status=200 latency=12ms",
+      "GET /checkout status=500 latency=900ms",
+      "GET /checkout status=200 latency=13ms",
+      "GET /checkout status=200 latency=14ms",
+      "GET /checkout status=200 latency=15ms",
+    ].join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    expect(result.changed).toBe(false);
+    expect(result.optimizedContent).toBe(content);
+  });
+
+  it("never treats different counters as equivalent", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = Array.from(
+      { length: 10 },
+      (_, i) =>
+        `2026-01-01T00:00:${String(i).padStart(2, "0")}Z worker retries=${String(i)} depth=${String(i)}`,
+    ).join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    expect(result.changed).toBe(false);
+    expect(result.optimizedContent).toBe(content);
+  });
+
+  it("never treats different exit codes as equivalent", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = [
+      "2026-01-01T00:00:00Z child process exit code 0 finished",
+      "2026-01-01T00:00:01Z child process exit code 2 finished",
+      "2026-01-01T00:00:02Z child process exit code 0 finished",
+      "2026-01-01T00:00:03Z child process exit code 0 finished",
+      "2026-01-01T00:00:04Z child process exit code 0 finished",
+    ].join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    // Exit code 2 is a non-zero exit, which is diagnostic and must survive.
+    expect(result.optimizedContent).toContain("exit code 2 finished");
+  });
+
+  it("never collapses diagnostic or error lines", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = [
+      ...Array.from(
+        { length: 4 },
+        (_, i) => `2026-01-01T00:00:0${String(i)}Z INFO request finished status=500`,
+      ),
+      ...Array.from(
+        { length: 4 },
+        (_, i) => `2026-01-01T00:00:0${String(i)}Z ERROR request failed reason=timeout`,
+      ),
+    ].join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    expect(result.changed).toBe(false);
+    expect(result.optimizedContent).toBe(content);
+  });
+
+  it("does not collapse differing stack frames", async () => {
+    const store = new InMemoryContentStore();
+    const optimize = createOptimizer([logCompactionStrategy], { storage: store });
+    const content = [
+      "2026-01-01T00:00:00Z INFO request started",
+      "    at handler (/app/server.js:10:5)",
+      "    at handler (/app/server.js:11:5)",
+      "    at handler (/app/server.js:12:5)",
+      "    at handler (/app/server.js:13:5)",
+    ].join("\n");
+    const result = await optimize({ content, contentType: "log" });
+    // Stack frames are diagnostic and preserved verbatim.
+    expect(result.optimizedContent).toContain("at handler (/app/server.js:10:5)");
+    expect(result.optimizedContent).toContain("at handler (/app/server.js:13:5)");
+  });
+
+  it("keeps structurally distinct lines separate", async () => {
     const store = new InMemoryContentStore();
     const optimize = createOptimizer([logCompactionStrategy], { storage: store });
     const steady =

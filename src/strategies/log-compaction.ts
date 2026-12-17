@@ -12,15 +12,22 @@ import {
  *
  * Behaviour:
  * - Only *consecutive* lines are considered, so ordering is never rearranged.
- * - Lines are compared after masking volatile tokens (UUIDs, hex addresses,
- *   numbers) so a busy loop that differs only in ids or timings is recognised
- *   as one repeated event.
+ * - Lines are compared after a conservative, format-aware normalization that
+ *   masks only tokens in explicitly volatile fields: log timestamps, timing
+ *   fields (`latency`, `took`, `duration`, ...), explicitly ephemeral
+ *   correlation identifiers (`trace_id`, `request_id`, ...), and memory
+ *   addresses in address fields. Semantically important values such as HTTP
+ *   statuses, exit codes, severity values, counters, and diagnostic identifiers
+ *   are never masked, so lines that differ in those values are never treated
+ *   as equivalent. When equivalence cannot be established safely, the original
+ *   line is retained.
  * - A run of at least `minRun` (default 3) matching lines is replaced by its
  *   first line, a one-line marker carrying the repetition count, and its last
  *   line. Keeping the first and last preserves the temporal extent of the run
  *   and its boundary values.
  * - Lines that signal diagnostics — errors, warnings, panics, tracebacks,
- *   stack frames — are never collapsed, and break runs around them.
+ *   stack frames, failure statuses or non-zero exit codes — are never
+ *   collapsed, and break runs around them.
  * - The emitted text is lossy, so the strategy declares `requiresStorage` and
  *   retains the exact input before returning. The output ends with a line
  *   naming the retained reference; nothing is silently lost.
@@ -29,16 +36,96 @@ import {
  *   left unchanged and nothing is retained.
  */
 
-const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const HEX = /0x[0-9a-f]+/gi;
-const NUMBER = /\d+(?:\.\d+)?/g;
-
 const MARKER_PREFIX = "[skimroom:";
 
 /** Lines carrying diagnostic weight are preserved verbatim. */
 const DIAGNOSTIC =
   /\b(?:error|errors|fatal|panic|critical|emerg|alert|traceback|exception|failed|failure|warn|warning|assert)\b/i;
-const STACK_FRAME = /^\s+(?:at\s|File\s+"|\.\.\.)/;
+const STACK_FRAME = /^\s*(?:at\s|File\s+"|\.\.\.|Caused by:)/;
+const FAILURE_STATUS =
+  /\b(?:status|status[_-]?code|http[_-]?status)\s*[:=]\s*["']?[45]\d{2}\b/i;
+const FAILURE_HTTP_LINE = /\bHTTP\/\d(?:\.\d)?\s+[45]\d{2}\b/i;
+const FAILURE_EXIT = /\bexit(?:[_-]?(?:code|status))?\s*(?:[:=]\s*|\s+)["']?[1-9]\d*\b/i;
+
+/** Timestamp forms that occur as log prefixes or in timestamp fields. */
+const ISO_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+const TIME_ONLY = /^\d{2}:\d{2}:\d{2}(?:[.,]\d+)?$/;
+const EPOCH = /^\d{10}(?:\d{3})?$/;
+
+/** Standard log prefix timestamp, optionally wrapped in brackets. */
+const LEADING_TIMESTAMP =
+  /^(\s*\[?)(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)(\]?)/;
+const LEADING_TIME_ONLY = /^(\s*\[?)(\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)(\]?)/;
+
+/**
+ * Field assignment in common log formats: `key=value`, `key: value`,
+ * `"key":"value"`, and quoted values. Group 1 is the boundary, group 2 the
+ * key quote, group 3 the key, group 4 the separator, group 5 the value quote,
+ * group 6 the raw value, and group 7 the closing value quote.
+ */
+const FIELD =
+  /(^|[\s,;{[(])(["']?)(@?[A-Za-z_][A-Za-z0-9_.-]*)\2(\s*[:=]\s*)(["']?)([^\s,;'"\]})]+)(\5)/g;
+
+/** Keys whose value is a timestamp, not payload data. */
+const TIMESTAMP_KEYS = new Set([
+  "ts",
+  "time",
+  "timestamp",
+  "datetime",
+  "date",
+  "event_time",
+  "logged_at",
+  "created_at",
+  "@timestamp",
+]);
+
+/** Keys whose value is a measured duration and varies between equivalent events. */
+const TIMING_KEYS = new Set([
+  "latency",
+  "latency_ms",
+  "duration",
+  "duration_ms",
+  "elapsed",
+  "elapsed_ms",
+  "took",
+  "took_ms",
+  "time_ms",
+  "response_time",
+  "response_time_ms",
+  "processing_time",
+  "processing_time_ms",
+  "cost_ms",
+]);
+
+/** Keys whose value identifies one occurrence rather than the event's meaning. */
+const EPHEMERAL_ID_KEYS = new Set([
+  "trace_id",
+  "traceid",
+  "trace.id",
+  "request_id",
+  "requestid",
+  "request.id",
+  "req_id",
+  "reqid",
+  "span_id",
+  "spanid",
+  "span.id",
+  "session_id",
+  "sessionid",
+  "session.id",
+  "correlation_id",
+  "correlationid",
+  "correlation.id",
+]);
+
+/** Keys whose value is a process memory address. */
+const ADDRESS_KEYS = new Set(["addr", "address", "ptr", "pointer"]);
+
+const DURATION_VALUE = /^\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h)?$/;
+const UUID_OR_HEX_VALUE =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8,})$/i;
+const HEX_ADDRESS_VALUE = /^0x[0-9a-f]+$/i;
 
 const DEFAULT_MIN_RUN = 3;
 
@@ -47,13 +134,78 @@ const REFERENCE_PLACEHOLDER = `skimroom://v1/${"0".repeat(64)}`;
 
 const utf8 = (value: string): number => Buffer.byteLength(value, "utf8");
 
-/** Masks values that vary between otherwise identical log lines. */
-function mask(line: string): string {
-  return line.replace(UUID, "<uuid>").replace(HEX, "<hex>").replace(NUMBER, "<n>");
+function maskedFieldValue(key: string, rawValue: string): string {
+  const normalizedKey = key.toLowerCase();
+
+  if (TIMESTAMP_KEYS.has(normalizedKey)) {
+    if (
+      ISO_TIMESTAMP.test(rawValue) ||
+      TIME_ONLY.test(rawValue) ||
+      EPOCH.test(rawValue)
+    ) {
+      return "<timestamp>";
+    }
+    return rawValue;
+  }
+
+  if (TIMING_KEYS.has(normalizedKey) && DURATION_VALUE.test(rawValue)) {
+    return "<duration>";
+  }
+
+  if (EPHEMERAL_ID_KEYS.has(normalizedKey) && UUID_OR_HEX_VALUE.test(rawValue)) {
+    return "<id>";
+  }
+
+  if (ADDRESS_KEYS.has(normalizedKey) && HEX_ADDRESS_VALUE.test(rawValue)) {
+    return "<address>";
+  }
+
+  return rawValue;
+}
+
+/**
+ * Normalizes only explicitly volatile portions of a log line.
+ *
+ * Unknown fields and unrecognized value shapes are left exactly as written, so
+ * two lines are treated as equivalent only when every remaining token matches.
+ */
+function normalize(line: string): string {
+  let normalized = line.replace(LEADING_TIMESTAMP, "$1<timestamp>$3");
+  if (normalized === line) {
+    normalized = line.replace(LEADING_TIME_ONLY, "$1<time>$3");
+  }
+
+  normalized = normalized.replace(
+    FIELD,
+    (
+      match,
+      boundary: string,
+      keyQuote: string,
+      key: string,
+      separator: string,
+      valueQuote: string,
+      rawValue: string,
+      closingQuote: string,
+    ) => {
+      const masked = maskedFieldValue(key, rawValue);
+      if (masked === rawValue) {
+        return match;
+      }
+      return `${boundary}${keyQuote}${key}${keyQuote}${separator}${valueQuote}${masked}${closingQuote}`;
+    },
+  );
+
+  return normalized;
 }
 
 function isDiagnostic(line: string): boolean {
-  return DIAGNOSTIC.test(line) || STACK_FRAME.test(line);
+  return (
+    DIAGNOSTIC.test(line) ||
+    STACK_FRAME.test(line) ||
+    FAILURE_STATUS.test(line) ||
+    FAILURE_HTTP_LINE.test(line) ||
+    FAILURE_EXIT.test(line)
+  );
 }
 
 function isMarker(line: string): boolean {
@@ -82,17 +234,18 @@ interface CollapseResult {
  */
 function collapse(content: string, minRun: number): CollapseResult {
   const lines = content.split(/\r?\n/);
+  const normalized = lines.map(normalize);
   const out: string[] = [];
   let omitted = 0;
 
   let i = 0;
   while (i < lines.length) {
     const current = lines[i] ?? "";
-    const template = mask(current);
+    const template = normalized[i] ?? "";
     let j = i;
     while (j + 1 < lines.length) {
       const next = lines[j + 1] ?? "";
-      if (mask(next) !== template || isDiagnostic(next) || isMarker(next)) {
+      if (normalized[j + 1] !== template || isDiagnostic(next) || isMarker(next)) {
         break;
       }
       j += 1;
@@ -169,7 +322,7 @@ export function createLogCompactionStrategy(
   return {
     metadata: defineStrategy({
       name: "log-compaction",
-      version: "1.0.0",
+      version: "1.1.0",
       description:
         "Collapses consecutive structurally identical log lines, retaining the original.",
       supportedContentTypes: ["log"],
