@@ -8,6 +8,7 @@ import { jsonCompactionStrategy } from "../src/strategies/json-compaction.js";
 import { DurableContentStore } from "../src/storage/durable-content-store.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import { createSkimroom } from "../src/skimroom.js";
+import { createOpenAITokenEstimator } from "../src/tokenizers/openai.js";
 
 function sampleLog(): string {
   const lines: string[] = [];
@@ -128,5 +129,44 @@ describe("Skimroom SDK", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it("accepts a configured token estimator and reuses it across calls", async () => {
+    const estimator = createOpenAITokenEstimator({ model: "gpt-4o" });
+    const skim = createSkimroom({
+      strategies: [jsonCompactionStrategy],
+      tokenEstimator: estimator,
+    });
+    expect(skim.tokenEstimator).toBe(estimator);
+    const first = await skim.optimize({ content: '{ "a": 1 }', contentType: "json" });
+    const second = await skim.optimize({ content: '{ "a": 1 }', contentType: "json" });
+    expect(first.tokenEstimate).toMatchObject({
+      estimator: "openai:gpt-4o",
+      model: "gpt-4o",
+      encoding: "o200k_base",
+      tokenizer: "gpt-tokenizer",
+      scope: "plain-text",
+    });
+    expect(second.tokenEstimate).toEqual(first.tokenEstimate);
+  });
+
+  it("lets a per-call estimator override the configured one", async () => {
+    const skim = createSkimroom({
+      strategies: [jsonCompactionStrategy],
+      tokenEstimator: createOpenAITokenEstimator({ model: "gpt-4o" }),
+    });
+    const result = await skim.optimize(
+      { content: '{ "a": 1 }', contentType: "json" },
+      { tokenEstimator: { name: "custom", estimate: () => 7 } },
+    );
+    expect(result.tokenEstimate?.estimator).toBe("custom");
+    expect(result.tokenEstimate?.originalTokens).toBe(7);
+  });
+
+  it("has no token estimator by default", async () => {
+    const skim = createSkimroom();
+    expect(skim.tokenEstimator).toBeUndefined();
+    const result = await skim.optimize({ content: '{ "a": 1 }', contentType: "json" });
+    expect(result).not.toHaveProperty("tokenEstimate");
   });
 });
