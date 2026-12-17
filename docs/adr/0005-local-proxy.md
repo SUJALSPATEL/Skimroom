@@ -52,10 +52,12 @@ is forwarded byte-for-byte with a recomputed `Content-Length`; the request path 
 string are preserved; provider headers (`x-api-key`, `Authorization`, `anthropic-version`,
 `anthropic-beta`, workspace/user headers, and end-to-end headers) are forwarded verbatim.
 Hop-by-hop headers, headers listed in `Connection`, `Host`, `Forwarded`, `Via`,
-`X-Forwarded-*`, `X-Real-IP`, and similar forwarding headers are stripped. The upstream origin
-comes only from the trusted `upstreamBaseUrl` option (or the adapter's official default);
-client request targets must be origin-form paths, and absolute-form, scheme-relative,
-backslash, and dot-segment targets are rejected.
+`X-Forwarded-*`, `X-Real-IP`, and similar forwarding headers are stripped. Incoming requests
+must carry a loopback `Host` header (loopback host or `127.0.0.0/8`, optional port); others are
+rejected locally as a DNS-rebinding hardening measure. The upstream origin comes only from the
+trusted `upstreamBaseUrl` option (or the adapter's official default); client request targets
+must be origin-form paths, and absolute-form, scheme-relative, backslash, and dot-segment
+targets are rejected.
 
 ### Observe-only optimization integration
 
@@ -64,31 +66,38 @@ request size, model, streaming flag, message count, system/tool presence). It de
 not receive the request body or headers, so it cannot silently rewrite a provider request. The
 default middleware reports candidate areas (`system`, `messages`, `tools`) and marks
 `transformed: false`. A Skimroom engine may be attached for future stages, but it is never
-invoked in observe-only mode. Any future transformation needs its own explicit, validated stage
-with retention and provider-specific guarantees rather than changes to this path.
+invoked in observe-only mode. An asynchronous observer is raced against client disconnect and
+shutdown cancellation; once cancelled, a late observer result cannot forward a request. Any
+future transformation needs its own explicit, validated stage with retention and
+provider-specific guarantees rather than changes to this path.
 
 ### Streaming and failures
 
-Upstream responses are piped to the client without parsing or re-serializing them. SSE bytes,
-including fragmented chunks and empty writes, arrive unchanged. Backpressure is inherited from
-Node stream piping. Client disconnects destroy the upstream response and request; upstream
-failures mid-stream destroy the downstream response. Request bodies have a size limit and a
-receive timeout; upstream sockets have an inactivity timeout. Incoming and upstream requests
-are never automatically retried because LLM requests are non-idempotent and a provider may
-have already processed them. Provider error responses (status, body, `request-id`,
-`retry-after`, rate-limit headers) are propagated unchanged when they reach the proxy.
+Upstream responses are piped to the client without parsing or re-serializing them. SSE byte
+content (including data written across fragmented chunks or empty writes), comments, pings,
+and whitespace arrive unchanged; data is forwarded incrementally, and transport-level TCP/HTTP
+chunk boundaries are not promised. Backpressure is inherited from Node stream piping. Client
+disconnects destroy the upstream response and request; upstream failures mid-stream destroy the
+downstream response. Request bodies have a size limit and a receive timeout; upstream sockets
+have an inactivity timeout. Concurrent `start()` calls are serialized so only one listener can
+exist, and forced shutdown cancels pending observers before destroying sockets. Incoming and
+upstream requests are never automatically retried because LLM requests are non-idempotent and
+a provider may have already processed them. Provider error responses (status, body,
+`request-id`, `retry-after`, rate-limit headers) are propagated unchanged when they reach the
+proxy.
 
 ### Observability and privacy
 
 Observability is a content-free, in-memory ring buffer (configurable bound and optional
-`onRecord` callback, or disabled). Records contain request ID, provider, model when available,
-method, pathname only, supported/not-supported status, request status, response status,
-request/response bytes, time to first byte, duration, streaming flag, error category,
-optimization mode, `transformed: false`, and candidate areas. They never contain prompts,
-responses, query strings, headers, credentials, or bodies. The internal status endpoint
-(`GET /__skimroom/status`) is loopback-only and returns runtime diagnostics. Local error
-responses use the Anthropic error envelope with a generic message and request ID; internal
-causes and upstream URLs are not exposed.
+`onRecord` callback, or disabled). Records contain request ID, provider, model when available
+(length-capped), method, the matched provider route path or a fixed placeholder for unsupported
+requests, supported/not-supported status, request status, response status, request/response
+bytes, time to first byte, duration, streaming flag, error category, optimization mode,
+`transformed: false`, and bounded candidate areas. They never contain prompts, responses,
+arbitrary request-path text, query strings, headers, credentials, or bodies. The internal
+status endpoint (`GET /__skimroom/status`) is loopback-only and returns runtime diagnostics.
+Local error responses use the Anthropic error envelope with a generic message and request ID;
+internal causes and upstream URLs are not exposed.
 
 ### CLI
 
@@ -108,6 +117,11 @@ intended for local development and tests; clients can never influence it.
 - There is no TLS termination, no authentication on the local port beyond binding to loopback,
   and no multi-user isolation. Other local processes can reach the proxy on the loopback port,
   just as they can reach other local services.
+- Request bodies are buffered in memory up to the configured limit and copied for validation
+  and forwarding; there is no separate concurrency cap. Compressed request bodies are rejected
+  by local JSON validation rather than decoded. An async observer's promise is detached rather
+  than force-cancelled on abort; late results and rejections are ignored. Forced-shutdown
+  cancellation is recorded as `aborted`/`client-disconnected`.
 - Durable observability, request inspection, configuration files, background daemons, and
   optimization transforms are intentionally out of scope for this milestone.
 - Streaming correctness is verified against local mock upstreams; no real provider credits are

@@ -143,27 +143,33 @@ optimization transforms or claim token savings.
   percent-encoded dot segments are rejected. Hop-by-hop headers (including those listed in
   `Connection`), `Host`, `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, and similar
   forwarding headers are stripped from requests; hop-by-hop headers are stripped from responses.
-  Unsupported routes and methods return local JSON errors without contacting upstream. Local
-  errors and records are content-free and redact upstream URLs, causes, credentials, and
-  prompts.
+  Incoming requests must carry a loopback `Host` header; non-loopback, malformed, or missing
+  values are rejected locally as a DNS-rebinding hardening measure. Unsupported routes and
+  methods return local JSON errors without contacting upstream. Local errors and records are
+  content-free and redact upstream URLs, causes, credentials, query strings, and arbitrary
+  request-path text.
 - **Streaming.** Upstream responses are piped to the client without parsing or re-serializing:
-  SSE bytes, fragmented chunks, empty chunks, comments, pings, and unusual whitespace arrive
-  unchanged. Backpressure is inherited from stream piping; client cancellation destroys the
-  upstream response/request; upstream interruption destroys the client response; provider error
-  bodies during streaming are preserved as-is.
+  SSE bytes (including fragmented chunks, empty writes), comments, pings, and unusual whitespace
+  arrive unchanged, and data is forwarded incrementally. Transport-level TCP/HTTP chunk
+  boundaries are not guaranteed. Backpressure is inherited from stream piping; client
+  cancellation destroys the upstream response/request; upstream interruption destroys the client
+  response; provider error bodies during streaming are preserved as-is.
 - **Observe-only optimization integration (`src/proxy/optimization.ts`).** A
   `ProxyOptimizationMiddleware` receives content-free request metadata only (never body or
   headers) and returns candidates and `transformed: false`. The default middleware reports
   candidate areas (`system`, `messages`, `tools`). A Skimroom engine may be attached but is
-  never invoked in this milestone. This is the extension point for a future explicit,
-  validated transformation stage.
+  never invoked in this milestone. Pending asynchronous observers are cancelled on client
+  disconnect or forced shutdown so late results cannot forward a request. This is the extension
+  point for a future explicit, validated transformation stage.
 - **Observability (`src/proxy/observability.ts`).** Content-free, in-memory, bounded ring
   buffer (or disabled; optional `onRecord` callback whose exceptions are swallowed). Records
-  carry request ID, provider, model when available, method, pathname, supported-endpoint flag,
-  request status, response status, request/response bytes, time to first byte, duration,
-  streaming flag, error category, optimization mode, `transformed: false`, and candidates. They
-  never contain bodies, headers, query strings, prompts, responses, or credentials. The local
-  status endpoint `GET /__skimroom/status` reports runtime diagnostics and is not recorded.
+  carry request ID, provider, model when available (length-capped), method, the matched provider
+  route path or a placeholder for unsupported requests, supported-endpoint flag, request status,
+  response status, request/response bytes, time to first byte, duration, streaming flag, error
+  category, optimization mode, `transformed: false`, and bounded candidate areas. They never
+  contain bodies, headers, query strings, prompts, responses, credentials, or arbitrary
+  request-path text. The local status endpoint `GET /__skimroom/status` reports runtime
+  diagnostics and is not recorded.
 
 ```
 Agent -> Skimroom Local Proxy (loopback) -> target parse -> route match -> body limits

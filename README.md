@@ -278,34 +278,47 @@ await proxy.stop();
   paths, query strings, headers (including `x-api-key`/`Authorization`,
   `anthropic-version`, `anthropic-beta`), and body bytes are forwarded unchanged, except that
   hop-by-hop headers and forwarding headers (`Host`, `Forwarded`, `Via`, `X-Forwarded-*`, and
-  similar) are stripped. Unsupported routes and methods receive local JSON errors without
+  similar) are stripped; requests whose incoming `Host` header is missing or not a loopback
+  host are rejected locally. Unsupported routes and methods receive local JSON errors without
   contacting upstream.
 - **Responses and streaming:** status codes, provider error bodies, and provider headers such
   as `request-id` and `retry-after` are preserved. Responses (including SSE) are piped without
-  parsing or re-serialization, so bytes, chunk boundaries, comments, pings, and whitespace
-  arrive as sent. Backpressure is preserved; client cancellation destroys the upstream request;
-  upstream interruption destroys the downstream response.
+  parsing or re-serialization, so bytes, SSE framing, comments, pings, and whitespace are
+  preserved and data is forwarded incrementally without full-response buffering. Transport-level
+  TCP/HTTP chunk boundaries are not guaranteed. Backpressure is preserved; client cancellation
+  destroys the upstream request; upstream interruption destroys the downstream response.
 - **Reliability:** loopback-only binding (`127.0.0.1` by default, port `0` for an ephemeral
   port), graceful drain and forced shutdown, 32 MiB default request limit, 5-minute request
   receive timeout, 10-minute upstream inactivity timeout, 5-second shutdown grace, and **no
   automatic retries** (LLM requests are not idempotent).
-- **Observability and privacy:** records contain request ID, provider, model when available,
-  method, pathname, request status, response status, byte counts, time to first byte, duration,
+- **Observability and privacy:** records contain request ID, provider, model when available
+  (length-capped), method, the matched provider route path (or a placeholder for unsupported
+  requests), request status, response status, byte counts, time to first byte, duration,
   streaming flag, error category, and candidate areas. They never contain prompts, responses,
-  headers, query strings, credentials, or bodies. Records live in a bounded in-memory buffer
-  (default 1,000, configurable or disabled) and are never persisted by the proxy. The internal
-  `GET /__skimroom/status` endpoint reports runtime diagnostics.
+  headers, query strings, arbitrary request-path text, credentials, or bodies. Records live in a
+  bounded in-memory buffer (default 1,000, configurable or disabled) and are never persisted by
+  the proxy. The internal `GET /__skimroom/status` endpoint reports runtime diagnostics.
 - **Optimization boundary:** `createObserveOnlyOptimizationMiddleware()` receives only
   content-free request metadata, reports candidate areas (`system`, `messages`, `tools`), and
   always sets `transformed: false`. An attached `Skimroom` engine is never invoked in this
-  mode. No live request transformation, JSON compaction, tool-schema compression, or SSE
-  rewriting happens in the proxy.
+  mode. An async observer is cancelled when the client disconnects or forced shutdown begins,
+  so it cannot trigger an upstream request after cancellation or shutdown. No live request
+  transformation, JSON compaction, tool-schema compression, or SSE rewriting happens in the
+  proxy.
 - **Security assumptions and limitations:** there is no TLS termination and no authentication
   on the local port beyond loopback binding — any process on the same machine that can reach
-  the port can use the proxy. It is not an open proxy: the upstream origin is fixed by trusted
-  configuration and request targets must be origin-form provider paths. Local errors and
-  records do not include credentials or upstream internals. Do not bind it to a non-loopback
-  address; the proxy rejects that configuration. See
+  the port can use the proxy. Loopback-only binding, loopback `Host` validation, origin-form
+  target checks, and no CORS headers limit browser DNS-rebinding abuse, but the local proxy is
+  not a sandbox or multi-user boundary. It is not an open proxy: the upstream origin is fixed
+  by trusted configuration and request targets must be origin-form provider paths. Local errors
+  and records do not include credentials or upstream internals. Do not bind it to a non-loopback
+  address; the proxy rejects that configuration. Request bodies are buffered in memory up to
+  the configured limit (default 32 MiB) and copied for validation and forwarding; size limits
+  and timeouts are enforced, but there is no separate concurrency limit. Compressed
+  (`Content-Encoding: gzip`) request bodies fail local JSON validation rather than being
+  decoded. An async observer's own promise is not force-cancelled; the proxy stops waiting and
+  ignores late results. Forced-shutdown cancellation is recorded as
+  `aborted`/`client-disconnected`. See
   [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md) for decisions and rationale.
 - **Not implemented:** request optimization transforms, OpenAI/Google adapters, daemon mode,
   configuration files, persistent observability, token counting, and agent wrappers (`wrap
