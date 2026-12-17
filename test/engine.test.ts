@@ -475,4 +475,86 @@ describe("engine: token estimation", () => {
     expect(result.warnings[0]?.message).toContain("nope");
     expect(result.warnings[0]?.code).toBe("token-estimator-error");
   });
+
+  it("contains invalid token counts whose string coercion throws", async () => {
+    const hostile = {
+      toString: () => {
+        throw new Error("cannot stringify");
+      },
+    };
+    let optimizedCalls = 0;
+    const cases: TokenEstimator[] = [
+      { name: "hostile-original", estimate: () => hostile as unknown as number },
+      {
+        name: "hostile-optimized",
+        estimate: () => {
+          optimizedCalls += 1;
+          return (optimizedCalls === 1 ? 4 : hostile) as unknown as number;
+        },
+      },
+    ];
+    for (const estimator of cases) {
+      const result = await createOptimizer([])(
+        { content: "{}", contentType: "json" },
+        { tokenEstimator: estimator },
+      );
+      expect(result, estimator.name).not.toHaveProperty("tokenEstimate");
+      expect(result.optimizedContent, estimator.name).toBe("{}");
+      expect(result.warnings, estimator.name).toContainEqual(
+        expect.objectContaining({ code: "token-estimator-error" }),
+      );
+    }
+  });
+
+  it("omits metadata when reading or copying estimator metadata throws", async () => {
+    let flakyReads = 0;
+    const estimators = [
+      {
+        name: "throwing-metadata",
+        estimate: (content: string) => content.length,
+        get metadata(): never {
+          throw new Error("metadata exploded");
+        },
+      },
+      {
+        name: "throwing-field",
+        estimate: (content: string) => content.length,
+        metadata: {
+          tokenizer: "example-tokenizer",
+          get tokenizerVersion(): string {
+            throw new Error("field exploded");
+          },
+          scope: "plain-text" as const,
+        },
+      },
+      {
+        name: "flaky-field",
+        estimate: (content: string) => content.length,
+        metadata: {
+          tokenizer: "example-tokenizer",
+          get tokenizerVersion(): string {
+            flakyReads += 1;
+            if (flakyReads > 1) {
+              throw new Error("second read exploded");
+            }
+            return "1.2.3";
+          },
+          scope: "plain-text" as const,
+        },
+      },
+    ];
+    for (const estimator of estimators) {
+      const result = await createOptimizer([])(
+        { content: "abcd", contentType: "json" },
+        { tokenEstimator: estimator },
+      );
+      expect(result.tokenEstimate, estimator.name).toEqual({
+        estimator: estimator.name,
+        originalTokens: 4,
+        optimizedTokens: 4,
+        tokensSaved: 0,
+        tokenReductionRatio: 0,
+      });
+    }
+  });
 });

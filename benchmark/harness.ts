@@ -242,14 +242,24 @@ export async function runBenchmarkCase(
       const optimizedLines = result.optimizedContent.split("\n");
       const originalLines = fixture.content.split(/\r?\n/);
       for (const pattern of fixture.preservedPatterns ?? []) {
-        if (!originalLines.some((line) => pattern.test(line))) {
+        const matchedLines = originalLines.filter((line) => pattern.test(line));
+        if (matchedLines.length === 0) {
           fail(fixture, `preserved pattern ${String(pattern)} matches no original line`);
         }
-        if (!optimizedLines.some((line) => pattern.test(line))) {
-          fail(
-            fixture,
-            `preserved pattern ${String(pattern)} was dropped from the output`,
-          );
+        const requiredCounts = new Map<string, number>();
+        for (const line of matchedLines) {
+          requiredCounts.set(line, (requiredCounts.get(line) ?? 0) + 1);
+        }
+        for (const [line, requiredCount] of requiredCounts) {
+          const optimizedCount = optimizedLines.filter(
+            (candidate) => candidate === line,
+          ).length;
+          if (optimizedCount !== requiredCount) {
+            fail(
+              fixture,
+              `preserved line ${JSON.stringify(line)} appears ${String(optimizedCount)} time(s) in the output, expected ${String(requiredCount)}`,
+            );
+          }
         }
       }
 
@@ -278,7 +288,10 @@ export async function runBenchmarkCase(
       contentType: fixture.contentType,
     });
     optimizationSamples.push(performance.now() - started);
-    if (timedResult.changed !== result.changed) {
+    if (
+      timedResult.changed !== result.changed ||
+      timedResult.optimizedContent !== result.optimizedContent
+    ) {
       fail(fixture, "non-deterministic optimization outcome across runs");
     }
     if (

@@ -485,6 +485,15 @@ interface LargeRow {
   readonly tokensPerKb: number;
 }
 
+const LARGE_INPUT_PASS_CAP = 3;
+const LARGE_INPUT_THRESHOLD_BYTES = 1024 * 1024;
+
+function timedPassesForSize(size: number, passes: number): number {
+  return size >= LARGE_INPUT_THRESHOLD_BYTES
+    ? Math.min(passes, LARGE_INPUT_PASS_CAP)
+    : passes;
+}
+
 function measureLargeInputs(estimator: OpenAITokenEstimator, passes: number): LargeRow[] {
   const block = mixedBlock();
   const sizes = [10 * 1024, 100 * 1024, 1024 * 1024, 4 * 1024 * 1024];
@@ -493,7 +502,7 @@ function measureLargeInputs(estimator: OpenAITokenEstimator, passes: number): La
   for (const size of sizes) {
     const content = repeatToBytes(block, size);
     const bytes = Buffer.byteLength(content, "utf8");
-    const repetitions = size >= 1024 * 1024 ? Math.min(passes, 3) : passes;
+    const repetitions = timedPassesForSize(size, passes);
     let tokens = estimator.estimate(content);
     const timings: number[] = [];
     for (let i = 0; i < repetitions; i += 1) {
@@ -870,8 +879,10 @@ async function main(): Promise<void> {
   const passes = parsePasses(values.passes);
   console.log("Skimroom tokenizer performance benchmark");
   console.log(`  node:   ${process.version} (${process.platform}/${process.arch})`);
+  const largeInputPasses = timedPassesForSize(LARGE_INPUT_THRESHOLD_BYTES, passes);
   console.log(
-    `  source: src/tokenizers/openai.ts via tsx; ${String(passes)} timed passes per measurement (median)`,
+    `  source: src/tokenizers/openai.ts via tsx; ${String(passes)} timed passes per measurement (median), ` +
+      `except 1 MiB and 4 MiB large inputs (${String(largeInputPasses)} timed passes)`,
   );
   console.log("");
 
@@ -946,7 +957,9 @@ async function main(): Promise<void> {
   );
   printTable(throughputRows, THROUGHPUT_COLUMNS);
   console.log("");
-  console.log("Large inputs (mixed prose, logs, JSON, code; o200k_base):");
+  console.log(
+    `Large inputs (mixed prose, logs, JSON, code; o200k_base; 1 MiB and 4 MiB use ${String(largeInputPasses)} timed passes):`,
+  );
   printTable(largeRows, LARGE_COLUMNS);
   console.log("");
   console.log(
