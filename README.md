@@ -5,8 +5,10 @@ send to LLM providers. Its job is to reduce avoidable LLM-visible input without 
 the content means, and to report measurements instead of claims.
 
 Skimroom is at an early stage. The current release implements the core optimization engine, two
-strategies, reversible retention of original content, durable storage, and token measurement
-with an optional model-aware OpenAI-compatible token estimator. The proxy, MCP server, dashboard,
+strategies, reversible retention of original content, durable storage, token measurement with an
+optional model-aware OpenAI-compatible token estimator, and a **local proxy foundation** for
+the Anthropic Messages API (loopback-only, observe-only, streaming-preserving). The proxy does
+not transform provider requests yet. Proxy optimization transforms, the MCP server, dashboard,
 framework middleware, and agent wrappers described in [ARCHITECTURE.md](ARCHITECTURE.md) are
 planned and are **not** available yet.
 
@@ -41,7 +43,13 @@ planned and are **not** available yet.
   optimization results, tokenizer initialization/throughput/overhead, and durable storage
   scalability at 100–10,000 entries. Methodology and measured results are in
   [docs/benchmarks.md](docs/benchmarks.md).
-- A minimal `skimroom` executable that prints version and help.
+- A **Skimroom Local Proxy** foundation for the Anthropic Messages API: loopback-only HTTP
+  proxy using native Node HTTP, transparent forwarding of original request bytes and headers
+  with sanitization, faithful streaming passthrough with backpressure and cancellation
+  propagation, provider-shaped errors, content-free in-memory observability, and an
+  observe-only optimization middleware extension point (no request transformations and no
+  token-savings claims).
+- A `skimroom` executable with `--version`, `--help`, `proxy start`, and `proxy status`.
 
 ## Requirements
 
@@ -227,6 +235,95 @@ if (result.tokenEstimate) {
   Rationale and measurements: [docs/adr/0004-token-estimation.md](docs/adr/0004-token-estimation.md)
   and [docs/benchmarks.md](docs/benchmarks.md).
 
+### Local proxy (observe-only foundation)
+
+The local proxy is an HTTP server that sits between an AI agent and an LLM provider. In this
+milestone it is a **transparent observe-only forwarder** for Anthropic's Messages API: it
+records content-free traffic metadata and exposes an extension point for future optimization
+stages, but it never rewrites provider requests or converts streaming responses. It makes no
+optimization or token-saving claim.
+
+```bash
+skimroom proxy start
+# Skimroom Local Proxy
+# Status: Running
+# Provider: Anthropic
+# Address: http://127.0.0.1:8787
+# Mode: Observe-only
+# Optimization: No request transformations
+
+# In another terminal:
+skimroom proxy status
+```
+
+Send Anthropic API requests (with your own API key and `anthropic-version` header, as usual) to
+the printed address instead of `https://api.anthropic.com`. The proxy forwards to the official
+Anthropic base URL unless the trusted local operator flag `--upstream-url <url>` is supplied
+(useful for local development and mock servers). Clients can never change the upstream
+destination through headers, paths, or query parameters.
+
+Or use the library API:
+
+```ts
+import { createLocalProxy } from "skimroom";
+
+const proxy = createLocalProxy({ port: 8787 });
+const address = await proxy.start(); // { host, port, url }
+console.log(address.url);
+console.log(proxy.records); // content-free metadata records
+await proxy.stop();
+```
+
+- **Supported routes:** `POST /v1/messages` and `POST /v1/messages/count_tokens`. Request
+  paths, query strings, headers (including `x-api-key`/`Authorization`,
+  `anthropic-version`, `anthropic-beta`), and body bytes are forwarded unchanged, except that
+  hop-by-hop headers and forwarding headers (`Host`, `Forwarded`, `Via`, `X-Forwarded-*`, and
+  similar) are stripped; requests whose incoming `Host` header is missing or not a loopback
+  host are rejected locally. Unsupported routes and methods receive local JSON errors without
+  contacting upstream.
+- **Responses and streaming:** status codes, provider error bodies, and provider headers such
+  as `request-id` and `retry-after` are preserved. Responses (including SSE) are piped without
+  parsing or re-serialization, so bytes, SSE framing, comments, pings, and whitespace are
+  preserved and data is forwarded incrementally without full-response buffering. Transport-level
+  TCP/HTTP chunk boundaries are not guaranteed. Backpressure is preserved; client cancellation
+  destroys the upstream request; upstream interruption destroys the downstream response.
+- **Reliability:** loopback-only binding (`127.0.0.1` by default, port `0` for an ephemeral
+  port), graceful drain and forced shutdown, 32 MiB default request limit, 5-minute request
+  receive timeout, 10-minute upstream inactivity timeout, 5-second shutdown grace, and **no
+  automatic retries** (LLM requests are not idempotent).
+- **Observability and privacy:** records contain request ID, provider, model when available
+  (length-capped), method, the matched provider route path (or a placeholder for unsupported
+  requests), request status, response status, byte counts, time to first byte, duration,
+  streaming flag, error category, and candidate areas. They never contain prompts, responses,
+  headers, query strings, arbitrary request-path text, credentials, or bodies. Records live in a
+  bounded in-memory buffer (default 1,000, configurable or disabled) and are never persisted by
+  the proxy. The internal `GET /__skimroom/status` endpoint reports runtime diagnostics.
+- **Optimization boundary:** `createObserveOnlyOptimizationMiddleware()` receives only
+  content-free request metadata, reports candidate areas (`system`, `messages`, `tools`), and
+  always sets `transformed: false`. An attached `Skimroom` engine is never invoked in this
+  mode. An async observer is cancelled when the client disconnects or forced shutdown begins,
+  so it cannot trigger an upstream request after cancellation or shutdown. No live request
+  transformation, JSON compaction, tool-schema compression, or SSE rewriting happens in the
+  proxy.
+- **Security assumptions and limitations:** there is no TLS termination and no authentication
+  on the local port beyond loopback binding — any process on the same machine that can reach
+  the port can use the proxy. Loopback-only binding, loopback `Host` validation, origin-form
+  target checks, and no CORS headers limit browser DNS-rebinding abuse, but the local proxy is
+  not a sandbox or multi-user boundary. It is not an open proxy: the upstream origin is fixed
+  by trusted configuration and request targets must be origin-form provider paths. Local errors
+  and records do not include credentials or upstream internals. Do not bind it to a non-loopback
+  address; the proxy rejects that configuration. Request bodies are buffered in memory up to
+  the configured limit (default 32 MiB) and copied for validation and forwarding; size limits
+  and timeouts are enforced, but there is no separate concurrency limit. Compressed
+  (`Content-Encoding: gzip`) request bodies fail local JSON validation rather than being
+  decoded. An async observer's own promise is not force-cancelled; the proxy stops waiting and
+  ignores late results. Forced-shutdown cancellation is recorded as
+  `aborted`/`client-disconnected`. See
+  [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md) for decisions and rationale.
+- **Not implemented:** request optimization transforms, OpenAI/Google adapters, daemon mode,
+  configuration files, persistent observability, token counting, and agent wrappers (`wrap
+claude`/`wrap codex`).
+
 What the engine guarantees:
 
 - Content type is always declared by the caller. Skimroom never guesses.
@@ -260,9 +357,14 @@ What it does not claim:
 ```bash
 skimroom --version
 skimroom --help
+skimroom proxy start [--host <loopback-host>] [--port <port>] [--upstream-url <url>]
+skimroom proxy status [--url <loopback-url>]
+skimroom proxy --help
 ```
 
-No other commands are implemented yet.
+`proxy start` runs in the foreground and stops gracefully on `SIGINT`/`SIGTERM`. `proxy status`
+probes a running proxy's loopback status endpoint (default `http://127.0.0.1:8787`) and exits
+non-zero if none is reachable. Other commands are not implemented yet.
 
 ## Development
 
@@ -288,7 +390,7 @@ npx tsx benchmark/storage-scalability.bench.ts     # durable store at 100 / 1,00
 
 The optimization benchmark requires the dev dependency `gpt-tokenizer` (installed by `npm ci`).
 See [CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0004
+[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0005
 in [docs/adr/](docs/adr/)).
 
 ## License

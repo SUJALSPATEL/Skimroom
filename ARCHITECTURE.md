@@ -18,7 +18,11 @@ log compaction as the first reversible strategy so information-dropping optimiza
 restarts (ADR 0003). **Token intelligence** adds hardened token-measurement contracts, an
 optional model-aware OpenAI-compatible token estimator behind a dedicated package export
 (ADR 0004), a repeatable token-aware optimization benchmark harness, and measured tokenizer and
-durable-storage scalability benchmarks. Every other surface described here is **PLANNED**.
+durable-storage scalability benchmarks. **Local proxy foundation** adds a loopback-only HTTP
+proxy with a provider adapter boundary, an Anthropic Messages API adapter, transparent
+streaming, observe-only optimization integration, content-free observability, and `proxy
+start`/`proxy status` CLI commands (ADR 0005). Proxy request transformations and every other
+surface described here are **PLANNED**.
 
 ---
 
@@ -62,16 +66,17 @@ repository. Earlier revisions of this document proposed them; that proposal is s
 
 ## 3. Product Surfaces and Status
 
-### A. CLI - IMPLEMENTED (minimal)
+### A. CLI - IMPLEMENTED
 
-The `skimroom` binary shares the engine with the library API. It currently supports version
-and help output only. It owns no optimization logic of its own; when commands are added they
-delegate to the engine.
+The `skimroom` binary shares the engine and proxy with the library API. It supports `--version`,
+`--help`, `proxy start` (foreground, graceful `SIGINT`/`SIGTERM` shutdown, loopback-only
+`--host`, `--port`, trusted `--upstream-url`), and `proxy status` (loopback-only status probe).
+It owns no optimization or transport logic of its own; commands delegate to the library.
 
-Planned commands: setup, `doctor`, `wrap`/`unwrap` agents, proxy lifecycle, dashboard,
+Planned commands: setup, `doctor`, `wrap`/`unwrap` agents, daemon lifecycle, dashboard,
 statistics, cache inspection, MCP installation, benchmarks, policy management.
 
-**Status: IMPLEMENTED (minimal) / PLANNED (commands)**
+**Status: IMPLEMENTED (version/help, `proxy start`, `proxy status`) / PLANNED (other commands)**
 
 ### B. Optimization Engine - IMPLEMENTED
 
@@ -110,13 +115,70 @@ Middleware for agent frameworks and session scoping remain **PLANNED**.
 
 **Status: IMPLEMENTED (convenience API) / PLANNED (framework middleware)**
 
-### E. Local Proxy - PLANNED
+### E. Local Proxy - IMPLEMENTED (observe-only foundation)
 
-A local, loopback-only HTTP proxy for provider-compatible requests that applies the engine to
-eligible content. Design must preserve provider metadata, streaming, tool calls, and
-authentication headers, and must fail safely rather than silently altering requests.
+A loopback-only local HTTP proxy for provider-compatible requests (ADR 0005). This milestone is
+a correctness-first foundation that forwards traffic transparently; it does **not** yet apply
+optimization transforms or claim token savings.
 
-**Status: PLANNED**
+- **Transport (`src/proxy/local-proxy.ts`).** Native `node:http`/`node:https`, no runtime
+  dependencies. `LocalProxy`/`createLocalProxy` bind to loopback only (`127.0.0.1` default;
+  `::1`, `localhost`, and other `127.0.0.0/8` accepted), support ephemeral ports (`port: 0`),
+  expose the actual listening address, reject occupied ports and invalid configuration with
+  typed errors (`ProxyConfigurationError`, `ProxyStartupError`), and stop gracefully by draining
+  in-flight requests up to a grace period before destroying remaining connections and upstream
+  requests. Request bodies have a size limit and receive timeout; upstream sockets have an
+  inactivity timeout. Requests are never retried automatically.
+- **Provider adapter boundary (`src/providers/provider.ts`, `src/providers/anthropic.ts`).**
+  Adapters declare supported routes, request validation, provider metadata extraction,
+  sanitized upstream headers, provider-shaped error responses, and status-to-error-category
+  mapping. The transport contains no provider paths or headers; adding another provider means
+  writing an adapter and registering it. The Anthropic adapter supports `POST /v1/messages` and
+  `POST /v1/messages/count_tokens`, preserves the original body bytes and query string, requires
+  `anthropic-version` plus `x-api-key` or `Authorization`, and propagates provider error status,
+  body, and headers unchanged.
+- **Security (`src/providers/headers.ts`, target parsing).** Upstream origin comes only from
+  trusted configuration (never `Host` or forwarding headers). Request targets must be
+  origin-form paths; absolute-form, scheme-relative, backslash, `#`, and literal or
+  percent-encoded dot segments are rejected. Hop-by-hop headers (including those listed in
+  `Connection`), `Host`, `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, and similar
+  forwarding headers are stripped from requests; hop-by-hop headers are stripped from responses.
+  Incoming requests must carry a loopback `Host` header; non-loopback, malformed, or missing
+  values are rejected locally as a DNS-rebinding hardening measure. Unsupported routes and
+  methods return local JSON errors without contacting upstream. Local errors and records are
+  content-free and redact upstream URLs, causes, credentials, query strings, and arbitrary
+  request-path text.
+- **Streaming.** Upstream responses are piped to the client without parsing or re-serializing:
+  SSE bytes (including fragmented chunks, empty writes), comments, pings, and unusual whitespace
+  arrive unchanged, and data is forwarded incrementally. Transport-level TCP/HTTP chunk
+  boundaries are not guaranteed. Backpressure is inherited from stream piping; client
+  cancellation destroys the upstream response/request; upstream interruption destroys the client
+  response; provider error bodies during streaming are preserved as-is.
+- **Observe-only optimization integration (`src/proxy/optimization.ts`).** A
+  `ProxyOptimizationMiddleware` receives content-free request metadata only (never body or
+  headers) and returns candidates and `transformed: false`. The default middleware reports
+  candidate areas (`system`, `messages`, `tools`). A Skimroom engine may be attached but is
+  never invoked in this milestone. Pending asynchronous observers are cancelled on client
+  disconnect or forced shutdown so late results cannot forward a request. This is the extension
+  point for a future explicit, validated transformation stage.
+- **Observability (`src/proxy/observability.ts`).** Content-free, in-memory, bounded ring
+  buffer (or disabled; optional `onRecord` callback whose exceptions are swallowed). Records
+  carry request ID, provider, model when available (length-capped), method, the matched provider
+  route path or a placeholder for unsupported requests, supported-endpoint flag, request status,
+  response status, request/response bytes, time to first byte, duration, streaming flag, error
+  category, optimization mode, `transformed: false`, and bounded candidate areas. They never
+  contain bodies, headers, query strings, prompts, responses, credentials, or arbitrary
+  request-path text. The local status endpoint `GET /__skimroom/status` reports runtime
+  diagnostics and is not recorded.
+
+```
+Agent -> Skimroom Local Proxy (loopback) -> target parse -> route match -> body limits
+      -> provider validation -> observe-only middleware -> upstream request (sanitized headers)
+      -> streamed response pipe -> content-free record
+```
+
+**Status: IMPLEMENTED (observe-only foundation, Anthropic) / PLANNED (transforms, other
+providers, daemon, wrappers)**
 
 ### F. MCP Server - PLANNED
 
@@ -142,9 +204,19 @@ there are no placeholder modules for future features.
 ```text
 skimroom/
 ├── src/
-│   ├── cli.ts                 # minimal skimroom executable
+│   ├── cli.ts                 # skimroom executable (version/help, proxy start/status)
 │   ├── index.ts               # public package exports (loads no tokenizer code)
 │   ├── skimroom.ts            # createSkimroom convenience API
+│   ├── providers/
+│   │   ├── provider.ts        # ProviderAdapter contract
+│   │   ├── anthropic.ts       # Anthropic Messages API adapter
+│   │   └── headers.ts         # header normalization and sanitization
+│   ├── proxy/
+│   │   ├── local-proxy.ts     # loopback HTTP proxy, forwarding, streaming, lifecycle
+│   │   ├── optimization.ts    # observe-only optimization middleware boundary
+│   │   ├── observability.ts   # content-free in-memory record collector
+│   │   ├── errors.ts          # typed configuration and startup errors
+│   │   └── types.ts           # proxy request records and status contracts
 │   ├── engine/
 │   │   ├── engine.ts          # strategy selection, eligibility, execution, retention, token measurement
 │   │   └── statistics.ts      # byte and character measurement helpers
@@ -174,10 +246,20 @@ skimroom/
 │   ├── log-compaction.test.ts
 │   ├── skimroom.test.ts
 │   ├── cli.test.ts
+│   ├── providers.test.ts      # Anthropic adapter validation, headers, errors
+│   ├── proxy-lifecycle.test.ts # config, start/stop, port conflict, drain
+│   ├── proxy-forwarding.test.ts # forwarding, errors, limits, concurrency
+│   ├── proxy-streaming.test.ts # SSE byte preservation, cancellation, backpressure
+│   ├── proxy-security.test.ts # header stripping, target rejection, redaction
+│   ├── proxy-observability.test.ts # content-free records and bounds
+│   ├── proxy-optimization.test.ts # observe-only boundary and candidates
+│   ├── proxy-cli.test.ts      # proxy start/status CLI behavior
 │   ├── tokenizer.test.ts      # model mappings, counts, errors, lazy loading, determinism
 │   ├── benchmark.test.ts      # harness correctness gates over the full fixture set
 │   ├── storage-scalability.test.ts # index growth and consistency across reopen
-│   └── helpers/restart-worker.ts # separate-process scenario runner for restart tests
+│   └── helpers/
+│       ├── restart-worker.ts  # separate-process scenario runner for restart tests
+│       └── proxy.ts           # mock upstream and test proxy helpers
 ├── benchmark/
 │   ├── reversible.bench.ts    # byte reduction and storage latency benchmarks
 │   ├── fixtures.ts            # 23 deterministic JSON and log fixtures
@@ -190,6 +272,7 @@ skimroom/
 │   ├── adr/0002-reversible-optimization.md
 │   ├── adr/0003-durable-content-storage.md
 │   ├── adr/0004-token-estimation.md
+│   ├── adr/0005-local-proxy.md
 │   └── benchmarks.md          # methodology and measured results
 ├── .github/workflows/ci.yml
 ├── package.json
@@ -590,7 +673,9 @@ including install size (~31 MB unpacked) and first-load cost, is recorded in
   ~214 B/entry and its full rewrite dominates cost only well above the default 1,000-entry cap,
   so a segmented or log-structured index is not justified today and remains an internal option
   behind the unchanged interface.
-- Proxy provider protocol contract and fail-safe policy details.
+- Proxy optimization transformation stages (validated, reversible/provider-safe changes behind
+  the observe-only boundary), additional provider adapters, daemon lifecycle if needed, and
+  local-port access policy beyond loopback binding.
 - MCP transport and installation conventions.
 - Dashboard framework and distribution.
 - Benchmark methodology for information preservation and answer quality.
@@ -601,22 +686,24 @@ including install size (~31 MB unpacked) and first-load cost, is recorded in
 
 Everything below is **PLANNED** and absent from the codebase:
 
-| Component                                 | Status                              |
-| ----------------------------------------- | ----------------------------------- |
-| Local proxy (provider-compatible)         | PLANNED                             |
-| Framework middleware / session scoping    | PLANNED                             |
-| MCP server                                | PLANNED                             |
-| Dashboard                                 | PLANNED                             |
-| Agent wrappers (`wrap`/`unwrap`)          | PLANNED                             |
-| Web crawling / webpage extraction         | PLANNED                             |
-| Persistent caching                        | PLANNED                             |
-| Exact and semantic deduplication          | PLANNED                             |
-| Session-aware context reuse               | PLANNED                             |
-| Provider prompt-cache awareness           | PLANNED                             |
-| Additional strategies (HTML, source code) | PLANNED                             |
-| Rust extensions                           | PLANNED (only if profiling demands) |
-| Python runtime                            | DEFERRED                            |
-| Hosted infrastructure, auth, multi-user   | DEFERRED                            |
+| Component                                        | Status                              |
+| ------------------------------------------------ | ----------------------------------- |
+| Local proxy foundation (Anthropic, observe-only) | IMPLEMENTED                         |
+| Proxy optimization transforms                    | PLANNED                             |
+| Additional provider adapters (OpenAI, Google)    | PLANNED                             |
+| Framework middleware / session scoping           | PLANNED                             |
+| MCP server                                       | PLANNED                             |
+| Dashboard                                        | PLANNED                             |
+| Agent wrappers (`wrap`/`unwrap`)                 | PLANNED                             |
+| Web crawling / webpage extraction                | PLANNED                             |
+| Persistent caching                               | PLANNED                             |
+| Exact and semantic deduplication                 | PLANNED                             |
+| Session-aware context reuse                      | PLANNED                             |
+| Provider prompt-cache awareness                  | PLANNED                             |
+| Additional strategies (HTML, source code)        | PLANNED                             |
+| Rust extensions                                  | PLANNED (only if profiling demands) |
+| Python runtime                                   | DEFERRED                            |
+| Hosted infrastructure, auth, multi-user          | DEFERRED                            |
 
 ---
 
