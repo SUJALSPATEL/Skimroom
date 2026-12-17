@@ -63,12 +63,19 @@ export {
   type InMemoryContentStoreOptions,
 } from "./storage/memory-content-store.js";
 export {
+  DurableContentStore,
+  type DurableContentStoreOptions,
+  type PruneOptions,
+  type PruneReport,
+} from "./storage/durable-content-store.js";
+export {
   CONTENT_REFERENCE_PREFIX,
   ContentEncodingError,
   ContentExpiredError,
   ContentIntegrityError,
   ContentLimitError,
   ContentNotFoundError,
+  ContentStorageError,
   ContentStoreConfigurationError,
   ContentStoreError,
   InvalidContentReferenceError,

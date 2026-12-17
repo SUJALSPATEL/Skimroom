@@ -1,6 +1,11 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { jsonCompactionStrategy } from "../src/strategies/json-compaction.js";
+import { DurableContentStore } from "../src/storage/durable-content-store.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import { createSkimroom } from "../src/skimroom.js";
 
@@ -65,5 +70,44 @@ describe("Skimroom SDK", () => {
     const result = await skim.optimize({ content: '{ "a": 1 }', contentType: "json" });
     expect(result.changed).toBe(true);
     expect(result.originalRetained).toBe(false);
+  });
+
+  it("persists originals with an explicitly configured durable store", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "skimroom-sdk-"));
+    try {
+      const content = sampleLog();
+      let reference: string;
+      let optimized: string | undefined;
+      {
+        const skim = createSkimroom({
+          storage: new DurableContentStore({ directory }),
+        });
+        const result = await skim.optimize({ content, contentType: "log" });
+        expect(result.originalRetained).toBe(true);
+        reference = result.originalReference ?? "";
+        optimized = result.optimizedContent;
+        expect((await skim.retrieveOriginal(reference)).content).toBe(content);
+      }
+      // A new SDK instance on the same directory still resolves the reference.
+      const restarted = createSkimroom({
+        storage: new DurableContentStore({ directory }),
+      });
+      const retrieved = await restarted.retrieveOriginal(reference);
+      expect(retrieved.content).toBe(content);
+      expect(await restarted.hasOriginal(reference)).toBe(true);
+      // The optimized output embeds a reference to the durable original.
+      expect(optimized).toContain(reference.replace("skimroom://v1/", ""));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not persist content unless a durable store is configured", async () => {
+    // No storage option: the SDK has no store and writes nothing anywhere.
+    const skim = createSkimroom();
+    expect(skim.storage).toBeUndefined();
+    const result = await skim.optimize({ content: sampleLog(), contentType: "log" });
+    expect(result.originalRetained).toBe(false);
+    expect(result.appliedStrategies.map((s) => s.name)).not.toContain("log-compaction");
   });
 });

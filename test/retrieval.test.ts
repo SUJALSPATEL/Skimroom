@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { DurableContentStore } from "../src/storage/durable-content-store.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import { hasOriginal, retrieveOriginal } from "../src/storage/retrieval.js";
 
@@ -67,5 +72,52 @@ describe("retrieval: original content", () => {
     expect(await hasOriginal(store, reference)).toBe(true);
     store.delete(reference);
     expect(await hasOriginal(store, reference)).toBe(false);
+  });
+});
+
+describe("retrieval: durable store integration", () => {
+  it("retrieves originals from a durable store through the same API", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "skimroom-retrieval-"));
+    try {
+      const store = new DurableContentStore({ directory });
+      const retained = await store.put("  durable \n bytes  ");
+      const result = await retrieveOriginal(store, retained.reference);
+      expect(result.content).toBe("  durable \n bytes  ");
+      expect(result.reference).toBe(retained.reference);
+      expect(result.bytes).toBe(Buffer.byteLength("  durable \n bytes  ", "utf8"));
+      expect(result.digest).toBe(retained.digest);
+      expect(await hasOriginal(store, retained.reference)).toBe(true);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("maps durable store failures to typed retrieval error codes", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "skimroom-retrieval-"));
+    try {
+      let now = 1_000;
+      const store = new DurableContentStore({ directory, now: () => now });
+      const expiring = await store.put("soon-gone", { ttlMs: 10 });
+      const tampered = await store.put("original");
+      const digest = tampered.digest;
+      const blob = join(directory, "blobs", digest.slice(0, 2), digest);
+      writeFileSync(blob, "tampered", "utf8");
+
+      await expect(retrieveOriginal(store, tampered.reference)).rejects.toMatchObject({
+        code: "integrity",
+      });
+      now = 2_000;
+      await expect(retrieveOriginal(store, expiring.reference)).rejects.toMatchObject({
+        code: "expired",
+      });
+
+      const missing = await store.put("delete me");
+      unlinkSync(join(directory, "blobs", missing.digest.slice(0, 2), missing.digest));
+      await expect(retrieveOriginal(store, missing.reference)).rejects.toMatchObject({
+        code: "not-found",
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
