@@ -152,3 +152,25 @@ defaultTtlMs?, now?, lockTimeoutMs?, staleLockMs? }`.
 - **Limitation:** the store is single-writer and local-filesystem only; network filesystems
   with weak rename/locking semantics are not supported. `prune()` after an index corruption
   reclaims orphaned blobs, but references issued before the corruption are lost.
+
+## Addendum: measured index scalability (2026-12-17)
+
+`benchmark/storage-scalability.bench.ts` measured the single-index design at 100, 1,000, and
+10,000 entries (2,400-byte deterministic payloads, default durability, Node 24 on Windows 11;
+full numbers in [docs/benchmarks.md](../benchmarks.md)). Summary:
+
+| Entries | Unique put ms/op | Dup put ms/op | Get ms/op | Has ms/op | Open ms | Reopen get ms | Index KB | Index B/entry |
+| ------: | ---------------: | ------------: | --------: | --------: | ------: | ------------: | -------: | ------------: |
+|     100 |             16.5 |          13.1 |      19.0 |       3.2 |     4.9 |          20.6 |     20.9 |         214.3 |
+|   1,000 |             21.1 |          20.8 |      32.2 |       8.1 |     9.4 |          36.6 |    209.0 |         214.0 |
+|  10,000 |             56.0 |          89.0 |     135.0 |      48.2 |    40.1 |         140.9 |  2,089.9 |         214.0 |
+
+The full index rewrite is the dominant cost, and it becomes clearly noticeable at 10,000
+entries (tens to ~140 ms per operation). At the default `maxEntries` cap of 1,000 entries the
+costs are modest (9–37 ms per operation, comparable to the blob `fsync` and rename already on
+the write path), and the index stays ~214 bytes per entry with linear growth.
+
+**Recommendation:** keep the single `index.json` design. A segmented or log-structured index is
+not justified by these measurements at the supported default scale; it remains an internal
+option behind the unchanged `ContentStore` interface if a concrete use case ever requires
+durable stores with tens of thousands of live entries and low write/read latency.
