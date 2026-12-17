@@ -374,29 +374,59 @@ reference in the output points at it. Full rationale in
 
 ## 8. Second Strategy: Log Compaction
 
-`log-compaction` (version `1.1.0`) collapses runs of structurally identical log lines. It is
+`log-compaction` (version `1.2.0`) collapses runs of structurally identical log lines. It is
 the first reversible strategy and the reference shape for information-dropping transforms.
 
 - **Input contract:** `contentType: "log"`.
 - **Algorithm:** scan consecutive lines; compare them after a conservative, field-aware
   normalization; a run of three or more matching lines becomes its first line, a count marker,
-  and its last line.
-- **Conservative normalization:** only explicitly volatile fields are masked — log timestamps,
-  timing keys (`latency`, `duration`, `took`, ...), ephemeral correlation identifiers in
-  UUID/hex shape under id keys (`trace_id`, `request_id`, ...), and memory addresses under
-  address keys. HTTP statuses, exit codes, severity values, counters, diagnostic identifiers,
-  and unknown field shapes are preserved verbatim, so lines that differ in those values are
-  never treated as equivalent. When equivalence cannot be established safely, the original line
-  is retained.
+  and its last line. Input may use LF, CRLF, or mixed line endings; the comparison split handles
+  all of them, and emitted lines are joined with LF. The original is retained byte-for-byte, so
+  CRLF line endings remain retrievable.
+- **Normalization policy:** only explicitly volatile fields are masked, and only when their
+  value has a recognized shape. Everything else is compared verbatim.
+
+  | Category            | Field keys                                                                                                                                                                                                                  | Value shapes masked                                                            | Masked as     |
+  | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------- |
+  | Timestamps (prefix) | leading ISO-8601 timestamp, optionally bracketed; leading `HH:MM:SS` time only                                                                                                                                              | `YYYY-MM-DD[ T]HH:MM:SS[.,fraction][Z\|offset]`, `HH:MM:SS[.,fraction]`        | `<timestamp>` |
+  | Timestamps (fields) | `ts`, `time`, `timestamp`, `datetime`, `date`, `event_time`, `logged_at`, `created_at`, `@timestamp`                                                                                                                        | ISO-8601 timestamp, time-only value, 10-digit epoch seconds, 13-digit epoch ms | `<timestamp>` |
+  | Timing              | `latency`, `latency_ms`, `duration`, `duration_ms`, `elapsed`, `elapsed_ms`, `took`, `took_ms`, `time_ms`, `response_time`, `response_time_ms`, `processing_time`, `processing_time_ms`, `cost_ms`                          | number with optional `ns`/`us`/`µs`/`ms`/`s`/`m`/`h` unit                      | `<duration>`  |
+  | Ephemeral ids       | `trace_id`, `traceid`, `trace.id`, `request_id`, `requestid`, `request.id`, `req_id`, `reqid`, `span_id`, `spanid`, `span.id`, `session_id`, `sessionid`, `session.id`, `correlation_id`, `correlationid`, `correlation.id` | UUID or lowercase/uppercase hex of at least 8 characters                       | `<id>`        |
+  | Addresses           | `addr`, `address`, `ptr`, `pointer`                                                                                                                                                                                         | `0x`-prefixed hex                                                              | `<address>`   |
+
+  Field matching is case-insensitive on the key, tolerates `key=value`, `key: value`,
+  `"key":"value"`, and quoted values, and applies inside nested JSON objects as well as plain
+  key/value lines. The policy is deliberately conservative: 11- and 12-digit `ts` values, a
+  date-only value under `date`, non-duration values under timing keys (`took=unknown`),
+  non-UUID/hex ids under id-keyed fields (`request_id=req-0001`), non-hex values under address
+  keys, and ephemeral-looking values under unknown keys (`user_id`, `order_id`,
+  `took_milliseconds`) are all left intact, so differing lines stay distinct.
+
+- **Never masked:** HTTP statuses (`status=`, `status_code=`, `http_status:`, quoted JSON
+  `"status":500`), exit codes (`exit code 2`, `exit=2`, `exit status 1`, `exit_status=137`,
+  `"exit_code":1`), severity values (`INFO`/`WARN`/`ERROR`/...), counters, numeric measurements,
+  diagnostic identifiers, and unknown field shapes are compared verbatim. Lines that differ in
+  any of those values are never treated as equivalent. When equivalence cannot be established
+  safely, the original line is retained.
 - **Information preserved:** ordering is never rearranged; the first and last line of every
-  run are kept, preserving the run's time span and boundary values; lines that look diagnostic
-  (`error`, `warn`, `panic`, tracebacks, stack frames, `assert`, failure statuses, non-zero exit
-  codes) are never collapsed and break runs around them.
+  run are kept, preserving the run's time span and boundary values. Lines that look diagnostic
+  are never collapsed and break runs around them: severity/diagnostic words (`error`, `warn`,
+  `fatal`, `critical`, `panic`, `traceback`, `exception`, `failed`, `failure`, `assert`),
+  named exception classes (`TypeError`, `AssertionError`, `ValueError`,
+  `NullPointerException`, ...), stack frames (`at ...`, `File "...`, `...`, `Caused by:`,
+  Ruby `from path:line:in`, Go `goroutine N [` and `path:line +0x...` frames), failure statuses
+  (`4xx`/`5xx` in key/value form including quoted JSON, or `HTTP/x.y 4xx|5xx`), and non-zero
+  exit codes. A zero exit code (`exit code 0`, `exit=0`, `"exit_code":0`) is not diagnostic.
+  Repeated JSON records, stack traces, and other diagnostic lines therefore survive unchanged.
 - **Reversibility:** the exact input is retained before returning and the output ends with a
   line naming the reference. `requiresStorage: true`; skipped without a store.
 - **No bloat:** if collapsing would not be smaller than the input (common for short logs where
   the marker and reference cost more than they save), the content is returned unchanged and
-  nothing is retained.
+  nothing is retained. Large inputs are handled in a single linear pass over lines.
+- **Test coverage:** `test/log-compaction.test.ts` covers structured JSON logs, JavaScript,
+  Python, Go, and Ruby stack traces, CRLF and mixed line endings, large inputs (10,000+ line
+  runs and multi-run logs), every masked and conservative non-masked field shape, diagnostic
+  preservation, and repeated entries with meaningful numerical differences.
 
 ---
 

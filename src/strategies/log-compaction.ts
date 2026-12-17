@@ -26,8 +26,8 @@ import {
  *   line. Keeping the first and last preserves the temporal extent of the run
  *   and its boundary values.
  * - Lines that signal diagnostics — errors, warnings, panics, tracebacks,
- *   stack frames, failure statuses or non-zero exit codes — are never
- *   collapsed, and break runs around them.
+ *   stack frames, named exception classes, failure statuses or non-zero exit
+ *   codes — are never collapsed, and break runs around them.
  * - The emitted text is lossy, so the strategy declares `requiresStorage` and
  *   retains the exact input before returning. The output ends with a line
  *   naming the retained reference; nothing is silently lost.
@@ -41,17 +41,42 @@ const MARKER_PREFIX = "[skimroom:";
 /** Lines carrying diagnostic weight are preserved verbatim. */
 const DIAGNOSTIC =
   /\b(?:error|errors|fatal|panic|critical|emerg|alert|traceback|exception|failed|failure|warn|warning|assert)\b/i;
-const STACK_FRAME = /^\s*(?:at\s|File\s+"|\.\.\.|Caused by:)/;
+/**
+ * Named exception classes such as `TypeError:`, `AssertionError:`, or
+ * `NullPointerException`, which are diagnostic even when the message itself
+ * contains none of the diagnostic words above.
+ */
+const EXCEPTION_CLASS = /\b[A-Z][A-Za-z0-9_]*(?:Error|Exception)\b/;
+/**
+ * Stack frame lines across common runtimes: JavaScript/Java/C# `at ...`,
+ * Python `File "...`, continued frames `...`, `Caused by:`, Ruby
+ * `from path:line:in`, and Go `goroutine N [` headers and `path:line +0x...`
+ * frames.
+ */
+const STACK_FRAME =
+  /^\s*(?:at\s|File\s+"|\.\.\.|Caused by:|from\s+\S+:\d+:in\s|\S+:\d+\s+\+0x[0-9a-f]+$)|\bgoroutine\s+\d+\s*\[/i;
+/**
+ * Failure status in key/value form, including quoted JSON keys and values
+ * (`"status":500`, `"status":"503"`).
+ */
 const FAILURE_STATUS =
-  /\b(?:status|status[_-]?code|http[_-]?status)\s*[:=]\s*["']?[45]\d{2}\b/i;
+  /\b(?:status|status[_-]?code|http[_-]?status)\b["']?\s*[:=]\s*["']?[45]\d{2}\b/i;
 const FAILURE_HTTP_LINE = /\bHTTP\/\d(?:\.\d)?\s+[45]\d{2}\b/i;
-const FAILURE_EXIT = /\bexit(?:[_-]?(?:code|status))?\s*(?:[:=]\s*|\s+)["']?[1-9]\d*\b/i;
+/**
+ * Non-zero exit code. `exit`, an optional `code`/`status` word (possibly with
+ * a `_`/`-`/whitespace separator), a separator, and a code starting with 1-9.
+ * Quoted JSON keys and values (`"exit_code":1`) are handled as well. A zero
+ * exit code is not a failure; a code starting with `0` (`04`) is not matched.
+ */
+const FAILURE_EXIT =
+  /\bexit(?:\s*[_-]?\s*(?:code|status))?["']?\s*(?:[:=]\s*|\s+)["']?[1-9]\d*\b/i;
 
 /** Timestamp forms that occur as log prefixes or in timestamp fields. */
 const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/;
 const TIME_ONLY = /^\d{2}:\d{2}:\d{2}(?:[.,]\d+)?$/;
-const EPOCH = /^\d{10}(?:\d{3})?$/;
+/** Epoch seconds (10 digits) or epoch milliseconds (13 digits). */
+const EPOCH = /^(?:\d{10}|\d{13})$/;
 
 /** Standard log prefix timestamp, optionally wrapped in brackets. */
 const LEADING_TIMESTAMP =
@@ -62,10 +87,11 @@ const LEADING_TIME_ONLY = /^(\s*\[?)(\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)(\]?)/;
  * Field assignment in common log formats: `key=value`, `key: value`,
  * `"key":"value"`, and quoted values. Group 1 is the boundary, group 2 the
  * key quote, group 3 the key, group 4 the separator, group 5 the value quote,
- * group 6 the raw value, and group 7 the closing value quote.
+ * group 6 the raw value, and group 7 the closing value quote. Closing
+ * brackets are valid boundaries so fields in nested JSON objects are reached.
  */
 const FIELD =
-  /(^|[\s,;{[(])(["']?)(@?[A-Za-z_][A-Za-z0-9_.-]*)\2(\s*[:=]\s*)(["']?)([^\s,;'"\]})]+)(\5)/g;
+  /(^|[\s,;{}[\]()])(["']?)(@?[A-Za-z_][A-Za-z0-9_.-]*)\2(\s*[:=]\s*)(["']?)([^\s,;'"\]}){[]+)(\5)/g;
 
 /** Keys whose value is a timestamp, not payload data. */
 const TIMESTAMP_KEYS = new Set([
@@ -201,6 +227,7 @@ function normalize(line: string): string {
 function isDiagnostic(line: string): boolean {
   return (
     DIAGNOSTIC.test(line) ||
+    EXCEPTION_CLASS.test(line) ||
     STACK_FRAME.test(line) ||
     FAILURE_STATUS.test(line) ||
     FAILURE_HTTP_LINE.test(line) ||
@@ -322,7 +349,7 @@ export function createLogCompactionStrategy(
   return {
     metadata: defineStrategy({
       name: "log-compaction",
-      version: "1.1.0",
+      version: "1.2.0",
       description:
         "Collapses consecutive structurally identical log lines, retaining the original.",
       supportedContentTypes: ["log"],
