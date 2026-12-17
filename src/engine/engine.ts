@@ -15,6 +15,7 @@ import {
 import {
   CONTENT_TYPES,
   OptimizationInputError,
+  readTokenEstimatorMetadata,
   type AppliedStrategy,
   type ContentType,
   type ExecutionStatistics,
@@ -27,6 +28,7 @@ import {
   type SkipReasonCode,
   type StrategyTiming,
   type TokenEstimateResult,
+  type TokenEstimator,
 } from "../types.js";
 
 /** Static configuration for an optimizer. */
@@ -37,6 +39,12 @@ export interface OptimizerConfig {
    * retention are skipped rather than allowed to discard information.
    */
   readonly storage?: ContentStore;
+  /**
+   * Default token estimator. A call can override it with
+   * `OptimizationOptions.tokenEstimator`. Estimators are reused across calls;
+   * construct a model-aware estimator once rather than per request.
+   */
+  readonly tokenEstimator?: TokenEstimator;
 }
 
 function isContentType(value: unknown): value is ContentType {
@@ -154,44 +162,85 @@ function validateOutcome(
   };
 }
 
+/** Token counts must be finite, non-negative, safe integers. */
+function isValidTokenCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function recordTokenEstimatorFailure(
+  estimator: TokenEstimator,
+  message: string,
+  warnings: OptimizationWarning[],
+): void {
+  warnings.push({
+    code: "token-estimator-error",
+    message: `Token estimator "${estimator.name}" ${message}`,
+  });
+}
+
+/**
+ * Computes token measurements when an estimator is configured.
+ *
+ * Estimator failures are contained: the call itself still succeeds, the
+ * estimate is omitted, and a `token-estimator-error` warning explains why.
+ * Savings are signed — a negative delta means optimization added tokens — and
+ * are never clamped.
+ */
 function computeTokenEstimate(
-  options: OptimizationOptions,
+  estimator: TokenEstimator | undefined,
   original: string,
   optimized: string,
   warnings: OptimizationWarning[],
 ): TokenEstimateResult | undefined {
-  const estimator = options.tokenEstimator;
   if (estimator === undefined) {
     return undefined;
   }
 
-  let originalTokens: number;
-  let optimizedTokens: number;
+  let originalTokens: unknown;
+  let optimizedTokens: unknown;
   try {
     originalTokens = estimator.estimate(original);
     optimizedTokens = estimator.estimate(optimized);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    warnings.push({
-      code: "token-estimator-error",
-      message: `Token estimator "${estimator.name}" threw: ${message}`,
-    });
+    recordTokenEstimatorFailure(estimator, `threw: ${message}`, warnings);
     return undefined;
   }
 
-  if (!Number.isFinite(originalTokens) || !Number.isFinite(optimizedTokens)) {
-    warnings.push({
-      code: "token-estimator-error",
-      message: `Token estimator "${estimator.name}" returned a non-finite value`,
-    });
+  if (!isValidTokenCount(originalTokens)) {
+    recordTokenEstimatorFailure(
+      estimator,
+      `returned an invalid original token count (${String(originalTokens)}); expected a finite, non-negative integer`,
+      warnings,
+    );
     return undefined;
   }
+  if (!isValidTokenCount(optimizedTokens)) {
+    recordTokenEstimatorFailure(
+      estimator,
+      `returned an invalid optimized token count (${String(optimizedTokens)}); expected a finite, non-negative integer`,
+      warnings,
+    );
+    return undefined;
+  }
+
+  const metadata = readTokenEstimatorMetadata(estimator);
+  const tokensSaved = originalTokens - optimizedTokens;
+  const tokenReductionRatio =
+    originalTokens === 0 ? 0 : (originalTokens - optimizedTokens) / originalTokens;
 
   return {
     estimator: estimator.name,
+    ...(metadata?.model === undefined ? {} : { model: metadata.model }),
+    ...(metadata?.encoding === undefined ? {} : { encoding: metadata.encoding }),
+    ...(metadata === undefined
+      ? {}
+      : { tokenizer: metadata.tokenizer, tokenizerVersion: metadata.tokenizerVersion }),
+    ...(metadata === undefined ? {} : { scope: metadata.scope }),
     originalTokens,
     optimizedTokens,
-    tokensSaved: originalTokens - optimizedTokens,
+    tokensSaved,
+    tokenReductionRatio,
   };
 }
 
@@ -233,6 +282,7 @@ export function createOptimizer(
 ) => Promise<OptimizationResult> {
   const registered = [...strategies];
   const configuredStore = config.storage;
+  const configuredEstimator = config.tokenEstimator;
   const byName = new Map<string, OptimizationStrategy>();
   for (const strategy of registered) {
     if (byName.has(strategy.metadata.name)) {
@@ -471,7 +521,12 @@ export function createOptimizer(
       strategyTimings,
     };
 
-    const tokenEstimate = computeTokenEstimate(options, input.content, content, warnings);
+    const tokenEstimate = computeTokenEstimate(
+      options.tokenEstimator ?? configuredEstimator,
+      input.content,
+      content,
+      warnings,
+    );
 
     return {
       ...(input.id === undefined ? {} : { id: input.id }),

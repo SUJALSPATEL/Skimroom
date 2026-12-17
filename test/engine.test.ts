@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createOptimizer } from "../src/engine/engine.js";
+import { jsonCompactionStrategy } from "../src/strategies/json-compaction.js";
 import type { OptimizationStrategy } from "../src/strategies/strategy.js";
 import { defineStrategy } from "../src/strategies/strategy.js";
 import {
@@ -294,17 +295,155 @@ describe("engine: token estimation", () => {
       { content: input, contentType: "json" },
       { tokenEstimator: chars },
     );
+    const originalTokens = input.length;
+    const optimizedTokens = optimized.length;
     expect(result.tokenEstimate).toEqual({
       estimator: "chars",
-      originalTokens: input.length,
-      optimizedTokens: optimized.length,
-      tokensSaved: input.length - optimized.length,
+      originalTokens,
+      optimizedTokens,
+      tokensSaved: originalTokens - optimizedTokens,
+      tokenReductionRatio: (originalTokens - optimizedTokens) / originalTokens,
     });
   });
 
   it("has no token estimate by default", async () => {
     const result = await createOptimizer([])({ content: "{}", contentType: "json" });
     expect(result).not.toHaveProperty("tokenEstimate");
+  });
+
+  it("uses the estimator configured on the optimizer", async () => {
+    const optimize = createOptimizer([], { tokenEstimator: chars });
+    const result = await optimize({ content: "abcd", contentType: "json" });
+    expect(result.tokenEstimate).toEqual({
+      estimator: "chars",
+      originalTokens: 4,
+      optimizedTokens: 4,
+      tokensSaved: 0,
+      tokenReductionRatio: 0,
+    });
+  });
+
+  it("lets a per-call estimator override the configured one", async () => {
+    const other: TokenEstimator = { name: "other", estimate: () => 1 };
+    const optimize = createOptimizer([], { tokenEstimator: chars });
+    const result = await optimize(
+      { content: "abcd", contentType: "json" },
+      { tokenEstimator: other },
+    );
+    expect(result.tokenEstimate?.estimator).toBe("other");
+  });
+
+  it("reports negative savings unclamped when optimization adds tokens", async () => {
+    // json-compaction removes whitespace: the original has spaces, the
+    // optimized form does not. This estimator therefore counts *more* tokens
+    // for the optimized content, and the signed delta must stay negative.
+    const spacesAreCheap: TokenEstimator = {
+      name: "spaces-are-cheap",
+      estimate: (content) => (content.includes(" ") ? 10 : 20),
+    };
+    const result = await createOptimizer([jsonCompactionStrategy])(
+      { content: '{"a": 1, "b": 2}', contentType: "json" },
+      { tokenEstimator: spacesAreCheap },
+    );
+    expect(result.changed).toBe(true);
+    expect(result.tokenEstimate).toMatchObject({
+      originalTokens: 10,
+      optimizedTokens: 20,
+      tokensSaved: -10,
+      tokenReductionRatio: -1,
+    });
+  });
+
+  it("rejects fractional, negative, non-finite, and unsafe-integer counts", async () => {
+    const invalidCounts = [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      -1,
+      1.5,
+      Number.MAX_SAFE_INTEGER + 1,
+      "3",
+      undefined,
+    ];
+    for (const count of invalidCounts) {
+      const estimator = {
+        name: "invalid",
+        estimate: () => count as number,
+      };
+      const result = await createOptimizer([])(
+        { content: "{}", contentType: "json" },
+        { tokenEstimator: estimator },
+      );
+      expect(result).not.toHaveProperty("tokenEstimate");
+      expect(result.warnings).toContainEqual(
+        expect.objectContaining({ code: "token-estimator-error" }),
+      );
+      // The optimization itself still succeeds.
+      expect(result.optimizedContent).toBe("{}");
+    }
+  });
+
+  it("accepts zero token counts without dividing by zero", async () => {
+    const zero: TokenEstimator = { name: "zero", estimate: () => 0 };
+    const result = await createOptimizer([])(
+      { content: "{}", contentType: "json" },
+      { tokenEstimator: zero },
+    );
+    expect(result.tokenEstimate).toEqual({
+      estimator: "zero",
+      originalTokens: 0,
+      optimizedTokens: 0,
+      tokensSaved: 0,
+      tokenReductionRatio: 0,
+    });
+  });
+
+  it("copies validated identity metadata into the estimate", async () => {
+    const identified = {
+      name: "identified",
+      estimate: (content: string) => content.length,
+      metadata: {
+        tokenizer: "example-tokenizer",
+        tokenizerVersion: "1.2.3",
+        encoding: "example_encoding",
+        model: "example-model",
+        scope: "plain-text" as const,
+      },
+    };
+    const result = await createOptimizer([])(
+      { content: "abcd", contentType: "json" },
+      { tokenEstimator: identified },
+    );
+    expect(result.tokenEstimate).toEqual({
+      estimator: "identified",
+      tokenizer: "example-tokenizer",
+      tokenizerVersion: "1.2.3",
+      encoding: "example_encoding",
+      model: "example-model",
+      scope: "plain-text",
+      originalTokens: 4,
+      optimizedTokens: 4,
+      tokensSaved: 0,
+      tokenReductionRatio: 0,
+    });
+  });
+
+  it("ignores malformed estimator metadata instead of trusting it", async () => {
+    const malformed = {
+      name: "malformed",
+      estimate: (content: string) => content.length,
+      metadata: { tokenizer: 42, scope: "full-request" },
+    };
+    const result = await createOptimizer([])(
+      { content: "abcd", contentType: "json" },
+      { tokenEstimator: malformed },
+    );
+    expect(result.tokenEstimate).toEqual({
+      estimator: "malformed",
+      originalTokens: 4,
+      optimizedTokens: 4,
+      tokensSaved: 0,
+      tokenReductionRatio: 0,
+    });
   });
 
   it("warns and omits the estimate when the estimator fails", async () => {
@@ -334,5 +473,6 @@ describe("engine: token estimation", () => {
       { tokenEstimator: throwing },
     );
     expect(result.warnings[0]?.message).toContain("nope");
+    expect(result.warnings[0]?.code).toBe("token-estimator-error");
   });
 });

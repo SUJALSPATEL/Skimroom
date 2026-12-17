@@ -100,6 +100,7 @@ export {
 export {
   CONTENT_TYPES,
   OptimizationInputError,
+  readTokenEstimatorMetadata,
   type AppliedStrategy,
   type ContentType,
   type ExecutionStatistics,
@@ -114,7 +115,10 @@ export {
   type StrategyQuality,
   type StrategyTiming,
   type StrategyWarningCode,
+  type TokenCountingScope,
   type TokenEstimateResult,
   type TokenEstimator,
+  type TokenEstimatorMetadata,
+  type TokenEstimatorWithMetadata,
 } from "./types.js";
 export { VERSION } from "./version.js";
