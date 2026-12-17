@@ -8,6 +8,7 @@ import {
   ContentIntegrityError,
   ContentLimitError,
   ContentNotFoundError,
+  ContentStoreConfigurationError,
   contentReferenceFromDigest,
   parseContentReference,
   type ContentReference,
@@ -197,7 +198,7 @@ describe("InMemoryContentStore: expiry", () => {
 
 describe("InMemoryContentStore: limits and eviction", () => {
   it("rejects a single value larger than maxEntryBytes", () => {
-    const store = new InMemoryContentStore({ maxEntryBytes: 4 });
+    const store = new InMemoryContentStore({ maxEntryBytes: 4, maxBytes: 16 });
     expect(() => store.put("12345")).toThrow(ContentLimitError);
     try {
       store.put("12345");
@@ -206,6 +207,53 @@ describe("InMemoryContentStore: limits and eviction", () => {
       expect((error as ContentLimitError).bytes).toBe(5);
       expect((error as ContentLimitError).limit).toBe(4);
     }
+  });
+
+  it("rejects a configuration whose entry limit exceeds aggregate capacity", () => {
+    expect(() => new InMemoryContentStore({ maxBytes: 10, maxEntryBytes: 20 })).toThrow(
+      ContentStoreConfigurationError,
+    );
+  });
+
+  it("rejects invalid capacity values", () => {
+    expect(() => new InMemoryContentStore({ maxEntries: 0 })).toThrow(
+      ContentStoreConfigurationError,
+    );
+    expect(() => new InMemoryContentStore({ maxEntries: 1.5 })).toThrow(
+      ContentStoreConfigurationError,
+    );
+    expect(() => new InMemoryContentStore({ maxBytes: -1 })).toThrow(
+      ContentStoreConfigurationError,
+    );
+    expect(() => new InMemoryContentStore({ maxEntryBytes: 0 })).toThrow(
+      ContentStoreConfigurationError,
+    );
+    expect(() => new InMemoryContentStore({ defaultTtlMs: -5 })).toThrow(
+      ContentStoreConfigurationError,
+    );
+  });
+
+  it("rejects an entry that cannot fit the aggregate capacity", () => {
+    const store = new InMemoryContentStore({ maxBytes: 4 });
+    expect(() => store.put("12345")).toThrow(ContentLimitError);
+    try {
+      store.put("12345");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentLimitError);
+      expect((error as ContentLimitError).bytes).toBe(5);
+      expect((error as ContentLimitError).limit).toBe(4);
+    }
+    expect(store.size).toBe(0);
+    expect(store.bytes).toBe(0);
+  });
+
+  it("never partially inserts an entry rejected for aggregate capacity", () => {
+    const store = new InMemoryContentStore({ maxBytes: 6 });
+    const existing = store.put("aaa");
+    expect(() => store.put("1234567")).toThrow(ContentLimitError);
+    expect(store.size).toBe(1);
+    expect(store.bytes).toBe(3);
+    expect(store.has(existing.reference)).toBe(true);
   });
 
   it("evicts least-recently-used entries when maxEntries is exceeded", () => {
@@ -233,10 +281,29 @@ describe("InMemoryContentStore: limits and eviction", () => {
     expect(store.bytes).toBeLessThanOrEqual(10);
   });
 
-  it("keeps the just-stored entry even when it is the only one over budget", () => {
-    const store = new InMemoryContentStore({ maxBytes: 2 });
+  it("keeps the just-stored entry when it exactly fills aggregate capacity", () => {
+    const store = new InMemoryContentStore({ maxBytes: 4 });
     const a = store.put("abcd");
     expect(store.has(a.reference)).toBe(true);
+    expect(store.bytes).toBe(4);
+  });
+
+  it("rejects a replacement entry that would exceed aggregate capacity", () => {
+    const store = new InMemoryContentStore({ maxBytes: 4 });
+    const a = store.put("abcd");
+    expect(() => store.put("abcde")).toThrow(ContentLimitError);
+    // The rejected write neither evicted the existing entry nor changed totals.
+    expect(store.has(a.reference)).toBe(true);
+    expect(store.bytes).toBe(4);
+  });
+
+  it("deleting frees aggregate capacity for a new entry", () => {
+    const store = new InMemoryContentStore({ maxBytes: 4 });
+    const a = store.put("abcd");
+    expect(store.delete(a.reference)).toBe(true);
+    const b = store.put("wxyz");
+    expect(store.has(b.reference)).toBe(true);
+    expect(store.bytes).toBe(4);
   });
 
   it("maxBytes of zero disables the byte cap", () => {

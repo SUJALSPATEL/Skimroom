@@ -69,6 +69,7 @@ export {
   ContentIntegrityError,
   ContentLimitError,
   ContentNotFoundError,
+  ContentStoreConfigurationError,
   ContentStoreError,
   InvalidContentReferenceError,
   contentReferenceFromDigest,

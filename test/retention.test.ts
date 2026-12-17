@@ -167,6 +167,29 @@ describe("retention: engine integration", () => {
     expect(result.originalRetained).toBe(false);
   });
 
+  it("reports originalRetained false after aggregate capacity eviction", async () => {
+    // The second retained stage is 92 bytes and the original is 3 bytes, so a
+    // 94-byte aggregate cap accepts the stage but evicts the least-recently
+    // used original while staying within the configured limit.
+    const store = new InMemoryContentStore({ maxBytes: 94 });
+    const optimize = createOptimizer(
+      [truncatingStrategy(), truncatingStrategy("truncate-2")],
+      { storage: store },
+    );
+    const result = await optimize({ content: "a\nb", contentType: "log" });
+
+    expect(result.retainedOriginals).toHaveLength(2);
+    expect(result.originalReference).toBeDefined();
+    expect(result.originalRetained).toBe(false);
+    expect(store.bytes).toBeLessThanOrEqual(94);
+    // Confirm the evicted reference is really gone from the store.
+    const reference = result.originalReference;
+    expect(reference).toBeDefined();
+    if (reference !== undefined) {
+      expect(store.has(reference)).toBe(false);
+    }
+  });
+
   it("keeps a failed store write from discarding content", async () => {
     const failingStore = new InMemoryContentStore();
     failingStore.put = () => {
