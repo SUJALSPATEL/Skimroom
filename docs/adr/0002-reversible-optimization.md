@@ -34,7 +34,8 @@ strategies opt into that capability.**
 
 - A `ContentStore` interface defines `put`, `get`, `has`, `delete`, and `clear`. The engine
   depends only on this interface. The first implementation, `InMemoryContentStore`, is
-  process-local; a filesystem or SQLite adapter can be added later without touching the engine.
+  process-local; a durable filesystem adapter (`DurableContentStore`) was added later without
+  touching the engine — see [ADR 0003](0003-durable-content-storage.md).
 - References are derived from content: `skimroom://v1/<sha256-hex>`. Identical content always
   maps to the same reference, so retention is naturally deduplicated, and a reference is a
   verifiable claim about the content it points to.
@@ -88,7 +89,8 @@ reference it in the output._
 - **Cost:** reversible strategies need a store, so they are inert without configuration. That
   is deliberate — silent irreversibility is the failure mode we are avoiding.
 - **Cost:** the in-memory store is not durable. Original content survives only as long as the
-  process, or until TTL/LRU eviction. A durable store is tracked as planned work, not implied.
+  process, or until TTL/LRU eviction. Durability requires explicitly configuring the durable
+  filesystem store ([ADR 0003](0003-durable-content-storage.md)); it is never implied.
 - **Cost:** retrieval is only as reliable as the store. Expiry and eviction are real and are
   reported as typed errors, not papered over.
 

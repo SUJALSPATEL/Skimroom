@@ -18,47 +18,56 @@ Status values:
 
 ## DONE
 
-- **M1 — core runtime foundation.** TypeScript/Node.js runtime decision (ADR 0001), typed
+- **Core runtime foundation.** TypeScript/Node.js runtime decision (ADR 0001), typed
   optimization contracts, extensible engine, deterministic JSON compaction, byte statistics,
   optional token-estimation interface, minimal CLI, CI on Node 22/24.
 
 ---
 
-## IMPLEMENTED (current branch: `reversible-context`)
+## IMPLEMENTED (current branch: `durable-content-storage`)
 
 - **Reversible optimization contracts.** `OptimizationResult` reports `originalRetained`,
   `originalReference`, and `retainedOriginals`; strategies can declare `requiresStorage` and
   retain content via `StrategyContext.retain`. Engine is asynchronous and awaits strategies.
 - **Content store.** `ContentStore` interface with content-addressed references
   (`skimroom://v1/<sha256>`), typed errors, and a process-local `InMemoryContentStore` with
-  deduplication, LRU eviction, TTL expiry, and integrity verification.
+  deduplication, LRU eviction, TTL expiry, aggregate capacity enforcement (`maxEntries`,
+  `maxBytes`, `maxEntryBytes`), and integrity verification.
+- **Durable content store.** `DurableContentStore` implements the same interface on the local
+  filesystem (ADR 0003): atomic blob and index writes, cross-process lock with stale-lock
+  recovery, persisted TTL and LRU recency, digest verification on read, symlink refusal inside
+  the store, explicit `prune()` for expired entries/orphans/temp files, and typed storage
+  errors. Verified by separate-process restart tests.
 - **Original-content retrieval.** `retrieveOriginal` / `hasOriginal` with a typed
   `OriginalRetrievalError`; storage internals are not exposed.
-- **Reversible log compaction.** `log-compaction` collapses consecutive structurally identical
-  lines, preserves diagnostic lines and run boundaries, and retains the exact original.
+- **Hardened reversible log compaction.** `log-compaction` `1.1.0` uses conservative,
+  field-aware normalization of volatile fields only (timestamps, timing keys, correlation ids,
+  addresses). Severity, status codes, exit codes, counters, diagnostic identifiers, and stack
+  frames are preserved, and diagnostic/failure lines break runs. The exact original is retained.
 - **SDK convenience API.** `createSkimroom` for optimizing and retrieving originals from one
-  instance, plus a top-level `optimize` that delegates to it.
-- **Benchmark and docs.** Byte-reduction benchmark (no token claims), ADR 0002, updated
-  ARCHITECTURE and README.
+  instance, with explicit storage configuration (a `ContentStore` or
+  `{ durable: { directory } }`); nothing persists without it. Plus a top-level `optimize` that
+  delegates to it.
+- **Benchmark and docs.** Byte-reduction benchmark plus storage latency/dedup/recovery
+  measurements (no token claims), ADR 0002 and ADR 0003, updated ARCHITECTURE and README.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. The reversible optimization work above is complete and validated on the branch,
-  pending review and merge.
+- Nothing open. The reversible optimization and durable storage work above is complete and
+  validated on the branch, pending review and merge.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Durable content store.** A filesystem or SQLite adapter behind the existing `ContentStore`
-   interface, with a documented retention/eviction policy. This is the largest practical gap:
-   the in-memory store does not survive process exit, so reversible strategies are not durable
-   yet. The interface is fixed; only the adapter is missing.
-2. **Log-compaction hardening.** Additional fixtures (JSON-formatted logs, multi-line stack
-   traces, CRLF line endings, very large inputs) and a documented masking policy. Consider
-   collapsing across non-adjacent-safe windows only if it can be proven non-reordering.
+1. **Index scaling for large durable stores.** The durable index is rewritten atomically on
+   every mutation, which is the dominant write cost. Measure at higher entry counts and
+   consider a segmented or log-structured index if profiling shows it matters.
+2. **Log-compaction coverage.** Additional fixtures (JSON-formatted logs, multi-line stack
+   traces, CRLF line endings, very large inputs) and a documented normalization policy.
+   Consider collapsing across non-adjacent-safe windows only if it can be proven non-reordering.
 3. **Real token estimator(s).** Evaluate a tokenizer with evidence about coverage, accuracy,
    license, and maintenance before shipping a default. Until then, keep bytes and tokens
    strictly separate in all reporting.
@@ -90,8 +99,9 @@ Status values:
 - **Hosted infrastructure, multi-user auth, managed services.** Out of scope for a local-first
   tool.
 - **Web crawling / browser rendering.** Separate concern from context optimization.
-- **Persistent cross-session cache and exact/semantic deduplication.** Requires the durable
-  store and a dedup design first.
+- **Persistent cross-session optimization cache.** The durable content store now gives original
+  content a persistent home, but caching optimization _decisions_ still needs a design for
+  invalidation, strategy-version coupling, and privacy.
 
 ---
 
