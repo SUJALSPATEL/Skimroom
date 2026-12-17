@@ -16,6 +16,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./tokenizers/openai": {
+      "types": "./dist/tokenizers/openai.d.ts",
+      "import": "./dist/tokenizers/openai.js"
     }
   },
   "files": [
@@ -47,10 +51,19 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.8",
     "eslint": "^10.17.0",
+    "gpt-tokenizer": "^4.1.2",
     "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "gpt-tokenizer": "^4.1.2"
+  },
+  "peerDependenciesMeta": {
+    "gpt-tokenizer": {
+      "optional": true
+    }
   }
 }

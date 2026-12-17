@@ -16,6 +16,7 @@ import type {
   OptimizationInput,
   OptimizationOptions,
   OptimizationResult,
+  TokenEstimator,
 } from "./types.js";
 
 /** Durable storage configuration accepted by {@link createSkimroom}. */
@@ -42,6 +43,14 @@ export interface SkimroomOptions {
    * (or construct `new DurableContentStore({ directory })` yourself).
    */
   readonly storage?: SkimroomStorageOptions;
+  /**
+   * Token estimator used to measure original and optimized content. Construct
+   * a model-aware estimator once (for example with
+   * `createOpenAITokenEstimator` from `skimroom/tokenizers/openai`) and reuse
+   * it here; it is not loaded or initialized unless supplied. Override per
+   * call with `options.tokenEstimator`.
+   */
+  readonly tokenEstimator?: TokenEstimator;
 }
 
 function isDurableStorageOptions(
@@ -97,6 +106,8 @@ export interface Skimroom {
   readonly storage: ContentStore | undefined;
   /** The strategies this instance runs, in order. */
   readonly strategies: readonly OptimizationStrategy[];
+  /** The token estimator this instance uses by default, if any. */
+  readonly tokenEstimator: TokenEstimator | undefined;
 }
 
 /** Built-in strategies, in execution order. */
@@ -109,8 +120,12 @@ export const builtinStrategies: readonly OptimizationStrategy[] = [
 export function createSkimroom(options: SkimroomOptions = {}): Skimroom {
   const strategies = options.strategies ?? builtinStrategies;
   const storage = resolveStorage(options.storage);
+  const tokenEstimator = options.tokenEstimator;
 
-  const config: OptimizerConfig = storage === undefined ? {} : { storage };
+  const config: OptimizerConfig = {
+    ...(storage === undefined ? {} : { storage }),
+    ...(tokenEstimator === undefined ? {} : { tokenEstimator }),
+  };
   const optimizer = createOptimizer(strategies, config);
 
   return {
@@ -129,5 +144,6 @@ export function createSkimroom(options: SkimroomOptions = {}): Skimroom {
       storage === undefined ? Promise.resolve(false) : hasOriginal(storage, reference),
     storage,
     strategies,
+    tokenEstimator,
   };
 }
