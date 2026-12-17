@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto";
-
+import { effectiveEntryLimit, validateCapacityOptions } from "./capacity.js";
 import {
   ContentEncodingError,
   ContentExpiredError,
   ContentIntegrityError,
   ContentLimitError,
   ContentNotFoundError,
-  ContentStoreConfigurationError,
   contentReferenceFromDigest,
   type ContentReference,
   type ContentStore,
@@ -14,6 +12,11 @@ import {
   type RetainedContent,
   type StoredContent,
 } from "./content-store.js";
+import {
+  isWellFormedUnicode,
+  sha256Hex as digestOf,
+  utf8ByteLength,
+} from "./encoding.js";
 
 /** Configuration for {@link InMemoryContentStore}. */
 export interface InMemoryContentStoreOptions {
@@ -56,72 +59,6 @@ const DEFAULT_MAX_ENTRIES = 1_000;
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 16 * 1024 * 1024;
 
-interface CapacityOptions {
-  readonly maxEntries: number;
-  readonly maxBytes: number;
-  readonly maxEntryBytes: number;
-  readonly maxEntryBytesExplicit: boolean;
-  readonly defaultTtlMs: number;
-}
-
-function isNonNegativeInteger(value: number): boolean {
-  return Number.isSafeInteger(value) && value >= 0;
-}
-
-function validateOptions(options: CapacityOptions): void {
-  if (!isNonNegativeInteger(options.maxEntries) || options.maxEntries === 0) {
-    throw new ContentStoreConfigurationError("maxEntries must be a positive integer");
-  }
-  if (!isNonNegativeInteger(options.maxBytes)) {
-    throw new ContentStoreConfigurationError(
-      "maxBytes must be a non-negative integer (0 disables the byte cap)",
-    );
-  }
-  if (!isNonNegativeInteger(options.maxEntryBytes) || options.maxEntryBytes === 0) {
-    throw new ContentStoreConfigurationError("maxEntryBytes must be a positive integer");
-  }
-  if (!Number.isFinite(options.defaultTtlMs) || options.defaultTtlMs < 0) {
-    throw new ContentStoreConfigurationError(
-      "defaultTtlMs must be a finite non-negative number",
-    );
-  }
-  if (
-    options.maxBytes !== 0 &&
-    options.maxEntryBytesExplicit &&
-    options.maxEntryBytes > options.maxBytes
-  ) {
-    throw new ContentStoreConfigurationError(
-      "maxEntryBytes must not exceed maxBytes; an entry larger than the aggregate limit could never be stored",
-    );
-  }
-}
-
-function digestOf(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex");
-}
-
-/**
- * Whether every UTF-16 code unit forms valid Unicode.
- *
- * Buffer-based UTF-8 encoding replaces lone surrogates with U+FFFD, so two
- * distinct strings would otherwise hash to the same reference and bytes.
- */
-function isWellFormed(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = value.charCodeAt(i + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) {
-        return false;
-      }
-      i += 1;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /**
  * In-memory, content-addressed store for original content.
  *
@@ -147,7 +84,7 @@ export class InMemoryContentStore implements ContentStore {
     this.maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
     this.defaultTtlMs = options.defaultTtlMs ?? 0;
     this.now = options.now ?? Date.now;
-    validateOptions({
+    validateCapacityOptions({
       maxEntries: this.maxEntries,
       maxBytes: this.maxBytes,
       maxEntryBytes: this.maxEntryBytes,
@@ -157,16 +94,13 @@ export class InMemoryContentStore implements ContentStore {
   }
 
   put(content: string, options: RetainOptions = {}): RetainedContent {
-    if (!isWellFormed(content)) {
+    if (!isWellFormedUnicode(content)) {
       throw new ContentEncodingError();
     }
-    const bytes = Buffer.byteLength(content, "utf8");
-    const effectiveEntryLimit =
-      this.maxBytes === 0
-        ? this.maxEntryBytes
-        : Math.min(this.maxEntryBytes, this.maxBytes);
-    if (bytes > effectiveEntryLimit) {
-      throw new ContentLimitError(bytes, effectiveEntryLimit);
+    const bytes = utf8ByteLength(content);
+    const limit = effectiveEntryLimit(this.maxBytes, this.maxEntryBytes);
+    if (bytes > limit) {
+      throw new ContentLimitError(bytes, limit);
     }
 
     const digest = digestOf(content);

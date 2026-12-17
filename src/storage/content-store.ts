@@ -127,7 +127,8 @@ export type ContentStoreErrorCode =
   | "expired"
   | "integrity"
   | "limit-exceeded"
-  | "invalid-configuration";
+  | "invalid-configuration"
+  | "storage-failure";
 
 /** No valid entry exists for the reference. */
 export class ContentNotFoundError extends ContentStoreError {
@@ -208,5 +209,20 @@ export class ContentEncodingError extends ContentStoreError {
       "invalid-encoding",
       "Content is not well-formed Unicode (lone surrogate) and cannot be content-addressed",
     );
+  }
+}
+
+/**
+ * A storage backend operation failed (I/O error, lock timeout, or unsafe
+ * filesystem state). The original error is available as `cause`.
+ */
+export class ContentStorageError extends ContentStoreError {
+  override readonly name: string = "ContentStorageError";
+
+  constructor(message: string, cause?: unknown) {
+    super("storage-failure", message);
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
   }
 }

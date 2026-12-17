@@ -24,6 +24,10 @@ export interface SkimroomOptions {
   /**
    * Store for original content. Required for reversible strategies, which are
    * skipped when it is absent. Override per call with `options.storage`.
+   *
+   * Persistence is opt-in and explicit: nothing is written to disk unless you
+   * pass a `DurableContentStore` configured with a directory, e.g.
+   * `createSkimroom({ storage: new DurableContentStore({ directory }) })`.
    */
   readonly storage?: ContentStore;
 }
