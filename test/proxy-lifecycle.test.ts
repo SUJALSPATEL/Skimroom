@@ -188,6 +188,8 @@ describe("LocalProxy: lifecycle", () => {
         ? (payload as Record<string, unknown>)["uptimeMs"]
         : undefined;
     expect(typeof uptimeMs).toBe("number");
+    // The internal status endpoint is diagnostic and is never recorded.
+    expect(proxy.records).toHaveLength(0);
   });
 
   it("releases the listening port and resources on stop and can restart", async () => {
@@ -225,6 +227,57 @@ describe("LocalProxy: lifecycle", () => {
       name: "ProxyStartupError",
       code: "already-started",
     });
+  });
+
+  it("serializes concurrent start calls and leaves a single listener", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const proxy = new LocalProxy({ port: 0, upstreamBaseUrl: upstream.url });
+    proxies.push(proxy);
+
+    const outcomes = await Promise.all([
+      proxy.start().then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+      proxy.start().then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+    ]);
+    const successes = outcomes.filter((outcome) => outcome.ok);
+    const failures = outcomes.filter((outcome) => !outcome.ok);
+    expect(successes).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ error: { code: "already-started" } });
+    const address = proxy.address;
+    expect(address).toBeDefined();
+    expect(address).toEqual(successes[0]?.value);
+
+    await Promise.all([proxy.stop(), proxy.stop()]);
+    expect(proxy.address).toBeUndefined();
+    await expect(
+      proxyRequest(address?.url ?? "", { path: "/__skimroom/status" }),
+    ).rejects.toThrow();
+    const restarted = await proxy.start();
+    expect(restarted.port).toBeGreaterThan(0);
+    await proxy.stop();
+  });
+
+  it("waits for a pending start before completing stop", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const proxy = new LocalProxy({ port: 0, upstreamBaseUrl: upstream.url });
+    proxies.push(proxy);
+
+    const starting = proxy.start();
+    const stopping = proxy.stop();
+    const address = await starting;
+    await stopping;
+    expect(proxy.address).toBeUndefined();
+    await expect(
+      proxyRequest(address.url, { path: "/__skimroom/status" }),
+    ).rejects.toThrow();
   });
 
   it("reports an occupied port as an address-in-use startup error", async () => {

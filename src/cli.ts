@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ProxyConfigurationError, ProxyStartupError } from "./proxy/errors.js";
-import { LocalProxy, PROXY_STATUS_PATH } from "./proxy/local-proxy.js";
+import { isLoopbackHost, LocalProxy, PROXY_STATUS_PATH } from "./proxy/local-proxy.js";
 import type { ProxyStatus } from "./proxy/types.js";
 import { VERSION } from "./version.js";
 
@@ -142,12 +142,7 @@ function resolveStatusProbeUrl(raw: string): string | undefined {
     return undefined;
   }
   const hostname = parsed.hostname.toLowerCase();
-  const isLoopback =
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]";
-  if (!isLoopback) {
+  if (!isLoopbackHost(hostname)) {
     return undefined;
   }
   if (

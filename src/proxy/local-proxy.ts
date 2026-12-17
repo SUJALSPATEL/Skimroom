@@ -55,6 +55,9 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 600_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 5_000;
 const MAX_TIMER_MS = 2_147_483_647;
+const MAX_RECORDED_MODEL_LENGTH = 256;
+const MAX_RECORDED_CANDIDATE_LENGTH = 64;
+const UNSUPPORTED_ENDPOINT = "(unsupported)";
 
 /** Internal, loopback-only diagnostic status route. */
 export const PROXY_STATUS_PATH = "/__skimroom/status";
@@ -119,6 +122,8 @@ interface RequestState {
   requestStatus: ProxyRequestStatus;
   errorCategory?: ProxyErrorCategory;
   optimizationCandidates: readonly string[];
+  readonly abortController: AbortController;
+  upstreamTeardown?: () => void;
   finalized: boolean;
 }
 
@@ -128,11 +133,51 @@ type BodyReadResult =
   | { readonly kind: "timeout"; readonly bytesRead: number }
   | { readonly kind: "aborted"; readonly bytesRead: number };
 
-function isLoopbackHost(host: string): boolean {
-  if (host === "localhost" || host === "::1") {
+/**
+ * Returns whether `host` is a loopback hostname or address. Brackets around
+ * IPv6 literals are accepted.
+ */
+export function isLoopbackHost(host: string): boolean {
+  const normalized =
+    host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  const lowered = normalized.toLowerCase();
+  if (lowered === "localhost" || lowered === "::1") {
     return true;
   }
-  return isIP(host) === 4 && host.startsWith("127.");
+  return isIP(lowered) === 4 && lowered.startsWith("127.");
+}
+
+function isLoopbackHostHeader(value: string | undefined): boolean {
+  if (value === undefined) {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (trimmed === "" || /[/\\@\s]/.test(trimmed)) {
+    return false;
+  }
+  if (trimmed.startsWith("[")) {
+    const closing = trimmed.indexOf("]");
+    if (closing === -1) {
+      return false;
+    }
+    const rest = trimmed.slice(closing + 1);
+    return (
+      (rest === "" || /^:\d{1,5}$/.test(rest)) &&
+      isLoopbackHost(trimmed.slice(0, closing + 1))
+    );
+  }
+  const colon = trimmed.indexOf(":");
+  if (colon !== -1 && trimmed.indexOf(":", colon + 1) !== -1) {
+    return false;
+  }
+  const hostname = colon === -1 ? trimmed : trimmed.slice(0, colon);
+  const portPart = colon === -1 ? "" : trimmed.slice(colon + 1);
+  if (portPart !== "") {
+    if (!/^\d{1,5}$/.test(portPart) || Number(portPart) > 65_535) {
+      return false;
+    }
+  }
+  return isLoopbackHost(hostname);
 }
 
 function readIntegerOption(
@@ -226,7 +271,8 @@ function readOptimizationCandidates(observation: unknown): readonly string[] {
   }
   return record["candidates"]
     .filter((candidate): candidate is string => typeof candidate === "string")
-    .slice(0, 16);
+    .slice(0, 16)
+    .map((candidate) => candidate.slice(0, MAX_RECORDED_CANDIDATE_LENGTH));
 }
 
 function hasDotSegments(rawTarget: string): boolean {
@@ -390,11 +436,14 @@ export class LocalProxy {
   private readonly config: ResolvedConfig;
   private readonly observability: ProxyObservability;
   private server: Server | undefined;
+  private startPromise: Promise<ProxyAddress> | undefined;
+  private stopPromise: Promise<void> | undefined;
   private listening: ProxyAddress | undefined;
   private startedAtMs = 0;
   private stopping = false;
   private readonly sockets = new Set<Socket>();
   private readonly upstreamRequests = new Set<ClientRequest>();
+  private readonly activeAborts = new Set<AbortController>();
 
   constructor(options: LocalProxyOptions = {}) {
     const provider = options.provider ?? anthropicAdapter;
@@ -503,13 +552,25 @@ export class LocalProxy {
 
   /** Starts listening on the configured loopback address. */
   async start(): Promise<ProxyAddress> {
-    if (this.server !== undefined) {
+    if (this.server !== undefined || this.startPromise !== undefined) {
       throw new ProxyStartupError(
         "already-started",
         "Skimroom Local Proxy is already running",
       );
     }
 
+    const operation = this.listen();
+    this.startPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.startPromise === operation) {
+        this.startPromise = undefined;
+      }
+    }
+  }
+
+  private async listen(): Promise<ProxyAddress> {
     const server = createServer((req, res) => {
       void this.handleRequest(req, res);
     });
@@ -582,10 +643,32 @@ export class LocalProxy {
 
   /**
    * Stops listening and drains in-flight requests up to `shutdownGraceMs`.
-   * Remaining connections and upstream requests are destroyed after the grace
-   * period; resources and listeners are always released.
+   * Remaining connections, pending observations, and upstream requests are
+   * cancelled after the grace period; resources and listeners are always
+   * released.
    */
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    if (this.stopPromise !== undefined) {
+      return this.stopPromise;
+    }
+    const operation = this.performStop();
+    this.stopPromise = operation;
+    return operation.finally(() => {
+      if (this.stopPromise === operation) {
+        this.stopPromise = undefined;
+      }
+    });
+  }
+
+  private async performStop(): Promise<void> {
+    const pendingStart = this.startPromise;
+    if (pendingStart !== undefined) {
+      try {
+        await pendingStart;
+      } catch {
+        return;
+      }
+    }
     const server = this.server;
     if (server === undefined) {
       return;
@@ -602,6 +685,11 @@ export class LocalProxy {
         resolve();
       };
       const timer = setTimeout(() => {
+        // Cancel pending observers/requests first so no new upstream work can
+        // start after shutdown; the abort handlers finalize their records.
+        for (const controller of [...this.activeAborts]) {
+          controller.abort();
+        }
         for (const upstream of this.upstreamRequests) {
           if (!upstream.destroyed) {
             upstream.destroy();
@@ -660,11 +748,13 @@ export class LocalProxy {
     const startedAt = performance.now();
     const requestId = `req_${randomUUID()}`;
     const method = (req.method ?? "GET").toUpperCase();
+    const abortController = new AbortController();
+    this.activeAborts.add(abortController);
     const state: RequestState = {
       requestId,
       method,
       startedAt: new Date().toISOString(),
-      endpoint: "/",
+      endpoint: UNSUPPORTED_ENDPOINT,
       supportedEndpoint: false,
       provider: this.config.provider.id,
       streaming: false,
@@ -672,6 +762,7 @@ export class LocalProxy {
       responseBytes: 0,
       requestStatus: "completed",
       optimizationCandidates: [],
+      abortController,
       finalized: false,
     };
 
@@ -715,6 +806,21 @@ export class LocalProxy {
     state: RequestState,
     startedAt: number,
   ): Promise<void> {
+    if (!isLoopbackHostHeader(req.headers.host)) {
+      this.rejectRequest(
+        res,
+        state,
+        startedAt,
+        400,
+        "invalid_request_error",
+        "Invalid Host header",
+        "invalid-request",
+        true,
+      );
+      req.resume();
+      return;
+    }
+
     const target = parseRequestTarget(req.url ?? "/");
     if (target === undefined) {
       this.rejectRequest(
@@ -730,12 +836,37 @@ export class LocalProxy {
       req.resume();
       return;
     }
-    state.endpoint = target.pathname;
 
     if (target.pathname === PROXY_STATUS_PATH) {
       this.handleStatusRequest(req, res, state.requestId);
+      this.activeAborts.delete(state.abortController);
       return;
     }
+
+    const abortSignal = state.abortController.signal;
+    abortSignal.addEventListener(
+      "abort",
+      () => {
+        if (state.finalized) {
+          return;
+        }
+        state.requestStatus = "aborted";
+        state.errorCategory = "client-disconnected";
+        // Finalize before teardown so re-entrant close/error events cannot
+        // overwrite the recorded cancellation category.
+        this.finalize(state, startedAt);
+        state.upstreamTeardown?.();
+        if (!res.destroyed) {
+          res.destroy();
+        }
+      },
+      { once: true },
+    );
+    res.on("close", () => {
+      if (!res.writableFinished) {
+        state.abortController.abort();
+      }
+    });
 
     const adapter = this.config.provider;
     const route = adapter.matchRoute(state.method, target.pathname);
@@ -744,6 +875,7 @@ export class LocalProxy {
         (candidate) => candidate.path === target.pathname,
       );
       if (matchingRoute !== undefined) {
+        state.endpoint = matchingRoute.path;
         this.rejectRequest(
           res,
           state,
@@ -771,6 +903,7 @@ export class LocalProxy {
       return;
     }
 
+    state.endpoint = route.path;
     state.supportedEndpoint = true;
     const read = await readRequestBody(
       req,
@@ -836,11 +969,23 @@ export class LocalProxy {
 
     const validated = validation.request;
     if (validated.metadata.model !== undefined) {
-      state.model = validated.metadata.model;
+      state.model = validated.metadata.model.slice(0, MAX_RECORDED_MODEL_LENGTH);
     }
     state.streaming = validated.metadata.streaming;
 
     await this.observeOptimization(state, validated.route.id, validated.metadata);
+
+    if (state.finalized || state.abortController.signal.aborted || res.destroyed) {
+      if (!state.finalized) {
+        state.requestStatus = "aborted";
+        state.errorCategory = "client-disconnected";
+        this.finalize(state, startedAt);
+      }
+      if (!res.destroyed) {
+        res.destroy();
+      }
+      return;
+    }
 
     this.forwardToUpstream(res, state, startedAt, validated);
   }
@@ -919,19 +1064,53 @@ export class LocalProxy {
     routeId: string,
     metadata: ProviderRequestMetadata,
   ): Promise<void> {
+    const signal = state.abortController.signal;
+    const isCancelled = (): boolean => state.finalized || signal.aborted;
+    if (isCancelled()) {
+      return;
+    }
+    let observation: unknown;
     try {
-      const observation: unknown = await this.config.optimization.observe({
-        requestId: state.requestId,
-        provider: state.provider,
-        routeId,
-        method: state.method,
-        requestBytes: state.requestBytes,
-        metadata,
+      const pending: Promise<unknown> = Promise.resolve().then(() =>
+        this.config.optimization.observe({
+          requestId: state.requestId,
+          provider: state.provider,
+          routeId,
+          method: state.method,
+          requestBytes: state.requestBytes,
+          metadata,
+        }),
+      );
+      observation = await new Promise<unknown>((resolve) => {
+        const onAbort = (): void => {
+          resolve(undefined);
+        };
+        const settle = (value: unknown): void => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        };
+        if (isCancelled()) {
+          settle(undefined);
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+        pending.then(
+          (value: unknown) => {
+            settle(value);
+          },
+          () => {
+            settle(undefined);
+          },
+        );
       });
-      state.optimizationCandidates = readOptimizationCandidates(observation);
     } catch {
       // Observation is best-effort and must never block forwarding.
+      return;
     }
+    if (isCancelled()) {
+      return;
+    }
+    state.optimizationCandidates = readOptimizationCandidates(observation);
   }
 
   private forwardToUpstream(
@@ -959,6 +1138,11 @@ export class LocalProxy {
 
     const onUpstreamResponse = (response: IncomingMessage): void => {
       if (state.finalized || res.destroyed) {
+        if (!state.finalized) {
+          state.requestStatus = "aborted";
+          state.errorCategory = "client-disconnected";
+          this.finalize(state, startedAt);
+        }
         response.destroy();
         return;
       }
@@ -1041,6 +1225,14 @@ export class LocalProxy {
         : httpRequest(target, requestOptions, onUpstreamResponse);
 
     this.upstreamRequests.add(upstreamReq);
+    state.upstreamTeardown = () => {
+      if (upstreamResponse !== undefined && !upstreamResponse.destroyed) {
+        upstreamResponse.destroy();
+      }
+      if (!upstreamReq.destroyed) {
+        upstreamReq.destroy();
+      }
+    };
     upstreamReq.on("close", () => {
       this.upstreamRequests.delete(upstreamReq);
     });
@@ -1081,24 +1273,6 @@ export class LocalProxy {
       }
     });
 
-    res.on("close", () => {
-      if (state.finalized || res.writableFinished) {
-        return;
-      }
-      // Record the client-side cancellation before tearing down upstream
-      // objects, which may synchronously emit error/close events.
-      this.upstreamRequests.delete(upstreamReq);
-      state.requestStatus = "aborted";
-      state.errorCategory = "client-disconnected";
-      this.finalize(state, startedAt);
-      if (upstreamResponse !== undefined && !upstreamResponse.destroyed) {
-        upstreamResponse.destroy();
-      }
-      if (!upstreamReq.destroyed) {
-        upstreamReq.destroy();
-      }
-    });
-
     upstreamReq.end(validated.body);
   }
 
@@ -1107,6 +1281,7 @@ export class LocalProxy {
       return;
     }
     state.finalized = true;
+    this.activeAborts.delete(state.abortController);
     const durationMs = Math.max(0, performance.now() - startedAt);
     const timeToFirstByteMs =
       state.firstByteAt === undefined

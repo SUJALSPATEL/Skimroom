@@ -40,7 +40,10 @@ export interface ProxyRequestRecord {
   readonly provider: string;
   readonly model?: string;
   readonly method: string;
-  /** Pathname only; query strings are not recorded. */
+  /**
+   * Matched provider route path, or a fixed placeholder for unsupported
+   * requests; arbitrary request-path text and query strings are not recorded.
+   */
   readonly endpoint: string;
   readonly supportedEndpoint: boolean;
   readonly requestStatus: ProxyRequestStatus;

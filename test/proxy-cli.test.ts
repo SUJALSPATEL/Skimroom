@@ -132,6 +132,37 @@ describe("skimroom CLI: proxy help and validation", () => {
     }
   });
 
+  it("accepts all loopback addresses for status probing", async () => {
+    const probed: string[] = [];
+    const payload = {
+      name: "skimroom",
+      version: "2026.1.0",
+      status: "running",
+      provider: "anthropic",
+      providerName: "Anthropic",
+      address: "http://127.0.0.2:8787",
+      mode: "observe-only",
+      optimization: "none",
+      uptimeMs: 5,
+    };
+    for (const url of ["http://127.0.0.2:8787", "http://[::1]:8787"]) {
+      const { io, stdout, stderr } = capture();
+      const code = await run(["proxy", "status", "--url", url], io, {
+        probeStatus: (statusUrl) => {
+          probed.push(statusUrl);
+          return Promise.resolve(payload);
+        },
+      });
+      expect(code, url).toBe(0);
+      expect(stdout.join(""), url).toContain("Status: Running");
+      expect(stderr.join(""), url).toBe("");
+    }
+    expect(probed).toEqual([
+      "http://127.0.0.2:8787/__skimroom/status",
+      "http://[::1]:8787/__skimroom/status",
+    ]);
+  });
+
   it("reports an occupied port at startup without printing a running banner", async () => {
     const upstream = await startMockUpstream();
     upstreams.push(upstream);

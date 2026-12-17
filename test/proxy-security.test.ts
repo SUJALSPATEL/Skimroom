@@ -60,7 +60,6 @@ describe("LocalProxy: security", () => {
 
     const response = await proxyRequest(url, {
       headers: anthropicHeaders({
-        host: "evil.example",
         forwarded: "for=203.0.113.9;host=evil.example;proto=https",
         via: "1.1 proxy.evil.example",
         "x-forwarded-for": "203.0.113.9",
@@ -251,6 +250,62 @@ describe("LocalProxy: security", () => {
     expect(proxy.records.every((record) => record.requestStatus === "rejected")).toBe(
       true,
     );
+  });
+
+  it("rejects non-loopback, malformed, and missing Host headers before forwarding", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const { proxy, address, url } = await startTestProxy(upstream.url);
+    proxies.push(proxy);
+
+    for (const host of [
+      "evil.example",
+      "evil.example:8787",
+      "127.0.0.1.evil.example",
+      "127.0.0.1@evil.example",
+      "192.168.1.5:8787",
+      "localhost.evil.example",
+      "[::1]evil",
+      "127.0.0.1:99999",
+    ]) {
+      const response = await proxyRequest(url, {
+        headers: anthropicHeaders({ host }),
+        body: JSON.stringify(VALID_MESSAGES_BODY),
+      });
+      expect(response.statusCode, host).toBe(400);
+      expect(JSON.parse(response.bodyText), host).toMatchObject({
+        type: "error",
+        error: { type: "invalid_request_error", message: "Invalid Host header" },
+      });
+    }
+    const status = await proxyRequest(url, {
+      method: "GET",
+      path: "/__skimroom/status",
+      headers: { host: "evil.example" },
+    });
+    expect(status.statusCode).toBe(400);
+
+    const missing = await rawRequest(
+      address.port,
+      "POST /v1/messages HTTP/1.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    expect(missing.data.startsWith("HTTP/1.1 400")).toBe(true);
+    expect(upstream.requests).toHaveLength(0);
+
+    for (const host of [
+      new URL(url).host,
+      "localhost",
+      "localhost:8787",
+      "[::1]:8787",
+      "127.0.0.2:9999",
+    ]) {
+      const response = await proxyRequest(url, {
+        headers: anthropicHeaders({ host }),
+        body: JSON.stringify(VALID_MESSAGES_BODY),
+      });
+      expect(response.statusCode, host).toBe(200);
+    }
+    expect(upstream.requests).toHaveLength(5);
   });
 
   it("handles malformed raw HTTP headers without crashing", async () => {

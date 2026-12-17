@@ -1,3 +1,5 @@
+import { request as httpRequest } from "node:http";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -232,7 +234,13 @@ describe("LocalProxy: observe-only optimization integration", () => {
           return {
             mode: "observe-only",
             transformed: true,
-            candidates: [1, "ok", null, ...Array.from({ length: 30 }, () => "many")],
+            candidates: [
+              1,
+              "ok",
+              null,
+              "x".repeat(500),
+              ...Array.from({ length: 30 }, () => "many"),
+            ],
           } as unknown as ProxyOptimizationObservation;
         },
       },
@@ -248,7 +256,131 @@ describe("LocalProxy: observe-only optimization integration", () => {
     expect(record?.transformed).toBe(false);
     expect(record?.optimizationCandidates.length).toBeLessThanOrEqual(16);
     expect(
-      record?.optimizationCandidates.every((entry) => typeof entry === "string"),
+      record?.optimizationCandidates.every(
+        (entry) => typeof entry === "string" && entry.length <= 64,
+      ),
     ).toBe(true);
+  });
+
+  it("cancels a pending async observer when the client disconnects", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    let release: ((value: ProxyOptimizationObservation) => void) | undefined;
+    let markObserved: (() => void) | undefined;
+    const observed = new Promise<void>((resolve) => {
+      markObserved = resolve;
+    });
+    const { proxy, url } = await startTestProxy(upstream.url, {
+      optimization: {
+        name: "pending",
+        mode: "observe-only",
+        observe() {
+          markObserved?.();
+          return new Promise<ProxyOptimizationObservation>((resolve) => {
+            release = resolve;
+          });
+        },
+      },
+    });
+    proxies.push(proxy);
+
+    const body = JSON.stringify(VALID_MESSAGES_BODY);
+    const req = httpRequest(new URL("/v1/messages", url), {
+      method: "POST",
+      headers: {
+        ...anthropicHeaders(),
+        "content-length": String(Buffer.byteLength(body)),
+      },
+      agent: false,
+    });
+    req.on("error", () => undefined);
+    req.end(body);
+    await observed;
+    req.destroy();
+
+    while (proxy.records.length === 0) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5);
+      });
+    }
+    expect(proxy.records[0]).toMatchObject({
+      requestStatus: "aborted",
+      errorCategory: "client-disconnected",
+      transformed: false,
+      optimizationCandidates: [],
+    });
+
+    release?.({
+      mode: "observe-only",
+      transformed: false,
+      candidates: ["late"],
+      requestBytes: Buffer.byteLength(body),
+      engineConfigured: false,
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    expect(upstream.requests).toHaveLength(0);
+    expect(proxy.records[0]?.optimizationCandidates).toEqual([]);
+  });
+
+  it("does not forward a late observer result after forced shutdown", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    let release: ((value: ProxyOptimizationObservation) => void) | undefined;
+    let markObserved: (() => void) | undefined;
+    const observed = new Promise<void>((resolve) => {
+      markObserved = resolve;
+    });
+    const { proxy, url } = await startTestProxy(upstream.url, {
+      shutdownGraceMs: 40,
+      optimization: {
+        name: "pending",
+        mode: "observe-only",
+        observe() {
+          markObserved?.();
+          return new Promise<ProxyOptimizationObservation>((resolve) => {
+            release = resolve;
+          });
+        },
+      },
+    });
+    proxies.push(proxy);
+
+    const body = JSON.stringify(VALID_MESSAGES_BODY);
+    const req = httpRequest(new URL("/v1/messages", url), {
+      method: "POST",
+      headers: {
+        ...anthropicHeaders(),
+        "content-length": String(Buffer.byteLength(body)),
+      },
+      agent: false,
+    });
+    req.on("error", () => undefined);
+    req.end(body);
+    await observed;
+
+    await proxy.stop();
+    expect(proxy.address).toBeUndefined();
+    expect(proxy.records[0]).toMatchObject({
+      requestStatus: "aborted",
+      errorCategory: "client-disconnected",
+    });
+
+    release?.({
+      mode: "observe-only",
+      transformed: false,
+      candidates: ["late"],
+      requestBytes: Buffer.byteLength(body),
+      engineConfigured: false,
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    expect(upstream.requests).toHaveLength(0);
+
+    const restarted = await proxy.start();
+    expect(restarted.port).toBeGreaterThan(0);
+    await proxy.stop();
   });
 });

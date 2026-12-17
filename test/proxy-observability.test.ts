@@ -194,4 +194,38 @@ describe("LocalProxy: observability", () => {
     expect(proxy.records[0]?.model).toBeUndefined();
     expect(proxy.records[0]?.timeToFirstByteMs).toBeUndefined();
   });
+
+  it("caps oversized model metadata and omits arbitrary unsupported paths", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const { proxy, url } = await startTestProxy(upstream.url);
+    proxies.push(proxy);
+
+    const longModel = "m".repeat(5000);
+    const body = JSON.stringify({ ...VALID_MESSAGES_BODY, model: longModel });
+    const response = await proxyRequest(url, {
+      headers: anthropicHeaders(),
+      body,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(upstream.requests[0]?.body.toString("utf8")).toBe(body);
+    expect(proxy.records[0]?.model).toBe(longModel.slice(0, 256));
+
+    const unsupported = await proxyRequest(url, {
+      path: "/sk-ant-secret-path-token?vault=private",
+      headers: anthropicHeaders(),
+      body: "{}",
+    });
+    expect(unsupported.statusCode).toBe(404);
+    const record = proxy.records[1];
+    expect(record).toMatchObject({
+      endpoint: "(unsupported)",
+      supportedEndpoint: false,
+      requestStatus: "rejected",
+      responseStatus: 404,
+    });
+    const serialized = JSON.stringify(record);
+    expect(serialized).not.toContain("sk-ant-secret-path-token");
+    expect(serialized).not.toContain("vault=private");
+  });
 });
