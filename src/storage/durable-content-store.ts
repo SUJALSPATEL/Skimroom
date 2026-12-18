@@ -25,6 +25,7 @@ import {
   contentReferenceFromDigest,
   type ContentReference,
   type ContentStore,
+  type ContentStoreStatistics,
   type RetainOptions,
   type RetainedContent,
   type StoredContent,
@@ -496,30 +497,32 @@ export class DurableContentStore implements ContentStore {
     });
   }
 
-  /** Number of live index entries (expired entries excluded, not pruned). */
-  async size(): Promise<number> {
+  /**
+   * Read-only live entry count and total UTF-8 bytes, computed from the same
+   * index snapshot. Expired entries are excluded but not pruned.
+   */
+  async statistics(): Promise<ContentStoreStatistics> {
     const state = await this.readIndex();
     const now = this.now();
-    let count = 0;
+    let entries = 0;
+    let bytes = 0;
     for (const entry of state.index.values()) {
       if (isLiveIndexEntry(entry, now)) {
-        count += 1;
+        entries += 1;
+        bytes += entry.bytes;
       }
     }
-    return count;
+    return { entries, bytes };
+  }
+
+  /** Number of live index entries (expired entries excluded, not pruned). */
+  async size(): Promise<number> {
+    return (await this.statistics()).entries;
   }
 
   /** Total UTF-8 bytes across live entries (expired entries excluded). */
   async bytes(): Promise<number> {
-    const state = await this.readIndex();
-    const now = this.now();
-    let total = 0;
-    for (const entry of state.index.values()) {
-      if (isLiveIndexEntry(entry, now)) {
-        total += entry.bytes;
-      }
-    }
-    return total;
+    return (await this.statistics()).bytes;
   }
 
   // --- internals ---------------------------------------------------------

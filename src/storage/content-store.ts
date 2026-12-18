@@ -81,6 +81,14 @@ export interface RetainedContent {
 /** A value a store may return directly or through a promise. */
 export type MaybePromise<T> = T | Promise<T>;
 
+/** Read-only aggregate statistics for a content store. */
+export interface ContentStoreStatistics {
+  /** Number of live entries currently retained. */
+  readonly entries: number;
+  /** Total UTF-8 bytes across live entries. */
+  readonly bytes: number;
+}
+
 /**
  * Storage abstraction for original content.
  *
@@ -107,6 +115,14 @@ export interface ContentStore {
   delete(reference: ContentReference): MaybePromise<boolean>;
   /** Release all entries and resources. */
   clear(): MaybePromise<void>;
+  /**
+   * Return read-only aggregate statistics for live entries.
+   *
+   * Optional so existing custom stores remain compatible. Stores that can
+   * report their live entry count and total bytes consistently should
+   * implement it.
+   */
+  statistics?(): MaybePromise<ContentStoreStatistics>;
 }
 
 /** Base class for storage failures, carrying a stable code. */

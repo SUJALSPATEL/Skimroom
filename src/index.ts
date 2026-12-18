@@ -85,6 +85,7 @@ export {
   type ContentReference,
   type ContentStore,
   type ContentStoreErrorCode,
+  type ContentStoreStatistics,
   type MaybePromise,
   type RetainOptions,
   type RetainedContent,

@@ -20,6 +20,10 @@
     "./tokenizers/openai": {
       "types": "./dist/tokenizers/openai.d.ts",
       "import": "./dist/tokenizers/openai.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "import": "./dist/mcp/index.js"
     }
   },
   "files": [
@@ -49,6 +53,7 @@
   ],
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "^22.20.8",
     "eslint": "^10.17.0",
     "gpt-tokenizer": "^4.1.2",
@@ -65,5 +70,9 @@
     "gpt-tokenizer": {
       "optional": true
     }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "4.6.7"
   }
 }

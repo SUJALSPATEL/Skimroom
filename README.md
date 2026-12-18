@@ -6,11 +6,12 @@ the content means, and to report measurements instead of claims.
 
 Skimroom is at an early stage. The current release implements the core optimization engine, two
 strategies, reversible retention of original content, durable storage, token measurement with an
-optional model-aware OpenAI-compatible token estimator, and a **local proxy foundation** for
-the Anthropic Messages API (loopback-only, observe-only, streaming-preserving). The proxy does
-not transform provider requests yet. Proxy optimization transforms, the MCP server, dashboard,
-framework middleware, and agent wrappers described in [ARCHITECTURE.md](ARCHITECTURE.md) are
-planned and are **not** available yet.
+optional model-aware OpenAI-compatible token estimator, a **local proxy foundation** for the
+Anthropic Messages API (loopback-only, observe-only, streaming-preserving), and a **native
+read-only MCP server over STDIO** for bounded context retrieval from the shared durable store
+(`skimroom/mcp` export and `skimroom mcp serve`). The proxy does not transform provider requests
+yet. Proxy optimization transforms, dashboard, framework middleware, and agent wrappers
+described in [ARCHITECTURE.md](ARCHITECTURE.md) are planned and are **not** available yet.
 
 ## What works today
 
@@ -49,13 +50,22 @@ planned and are **not** available yet.
   propagation, provider-shaped errors, content-free in-memory observability, and an
   observe-only optimization middleware extension point (no request transformations and no
   token-savings claims).
-- A `skimroom` executable with `--version`, `--help`, `proxy start`, and `proxy status`.
+- A **native read-only MCP server over STDIO** using the official MCP TypeScript SDK v2
+  (`@modelcontextprotocol/server` `2.6.0`): `retrieve_original` (bounded, UTF-8-safe paginated
+  retrieval; 16 KiB default, 64 KiB maximum), `inspect_reference`, and `storage_statistics`,
+  sharing the existing durable content store across processes. Configured explicitly via
+  `--storage-dir <absolute-path>` or `SKIMROOM_STORAGE_DIR`; STDOUT carries only MCP protocol
+  messages. Available through `skimroom/mcp` and `skimroom mcp serve`.
+- A `skimroom` executable with `--version`, `--help`, `proxy start`, `proxy status`, and
+  `mcp serve`.
 
 ## Requirements
 
 - Node.js 22 LTS or 24 LTS.
+- Runtime dependencies `@modelcontextprotocol/server` `2.6.0` and `zod` `4.6.7` are installed
+  with the package but loaded only by the `skimroom/mcp` export and the `mcp` CLI command.
+  The root import, optimization engine, storage, tokenizer, and proxy use Node.js built-ins only.
 - For token measurement only: the optional peer dependency `gpt-tokenizer` `^4.1.2`.
-  Everything else uses Node.js built-ins and needs no runtime dependencies.
 
 ## Install
 
@@ -63,7 +73,9 @@ planned and are **not** available yet.
 npm install skimroom
 ```
 
-The package is not yet published to the public registry.
+The package is not yet published to the public registry. Until it is, build it from a checkout
+with `npm run build` and use the local `dist/cli.js` executable (see
+[MCP server → Agent configuration](#agent-configuration-manual-opt-in)).
 
 To measure tokens, also install the optional tokenizer dependency:
 
@@ -324,6 +336,210 @@ await proxy.stop();
   configuration files, persistent observability, token counting, and agent wrappers (`wrap
 claude`/`wrap codex`).
 
+### MCP server (read-only context retrieval over STDIO)
+
+Skimroom includes a native local MCP server that exposes retained original content to MCP
+clients over **STDIO only**. It uses the official TypeScript SDK v2
+(`@modelcontextprotocol/server` `2.6.0` with `zod` `4.6.7`; decisions and alternatives are in
+[docs/adr/0006-mcp-integration.md](docs/adr/0006-mcp-integration.md)). There is no MCP HTTP
+transport, daemon mode, or hosted server.
+
+The server is an interface over the existing engine/storage/retrieval layer, not a separate
+compression or cache path. It configures an existing `DurableContentStore`, so an optimization
+process and an MCP server process sharing the same storage directory see the same
+content-addressed originals, including across process restarts and concurrent writers.
+
+#### Configuration and startup
+
+- **Storage directory is required explicitly.** `--storage-dir <absolute-path>` takes
+  precedence over the `SKIMROOM_STORAGE_DIR` environment variable. Both must be absolute paths.
+  There is no default storage directory, and the server never modifies storage configuration or
+  invents a directory.
+- If neither is configured, or the value is relative/empty/invalid, `skimroom mcp serve` exits
+  with code `1` and an actionable message on STDERR (nothing on STDOUT). It also exits `1` with
+  a generic message if the store cannot be initialized (for example, the path is not a usable
+  directory); paths are not echoed in that error.
+- **STDOUT is exclusively MCP protocol.** While serving, no banner, log, progress, error, or
+  diagnostic text is written to STDOUT. Diagnostics go to STDERR. Help output
+  (`skimroom mcp --help`, `skimroom mcp serve --help`) is ordinary CLI output on STDOUT and
+  exits without starting a server.
+- The server stops cleanly on STDIN EOF (client disconnect), `SIGINT`, and `SIGTERM`.
+
+#### CLI
+
+```bash
+skimroom mcp serve --storage-dir /absolute/path/to/skimroom-store
+# or rely on the environment variable:
+SKIMROOM_STORAGE_DIR=/absolute/path/to/skimroom-store skimroom mcp serve
+skimroom mcp --help
+skimroom mcp serve --help
+```
+
+On Windows PowerShell, use an absolute Windows path, for example
+`$env:SKIMROOM_STORAGE_DIR = 'C:\Users\you\.skimroom'`.
+
+#### Tools
+
+All tools are read-only, annotated read-only/non-destructive/idempotent/closed-world, validate
+typed inputs, return typed successes and stable error codes with static messages, and never
+accept filesystem paths or expose storage directory contents. Retain originals with the same
+durable directory (see [Durable storage across restarts](#durable-storage-across-restarts)).
+The optimized payload includes the `skimroom://v1/<sha256>` reference the agent passes to the
+tools.
+
+| Tool                 | Input                                                                                            | Output                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `retrieve_original`  | `reference: string`, optional `offsetBytes: integer >= 0`, optional `maxBytes: integer 4..65536` | `{ reference, offsetBytes, returnedBytes, totalBytes, hasMore, nextOffsetBytes, contentNotice }` plus the raw chunk as a second text block |
+| `inspect_reference`  | `reference: string`                                                                              | `{ reference, available }` using the store's `hasOriginal` availability check                                                              |
+| `storage_statistics` | `{}`                                                                                             | `{ entries, bytes }` aggregate read-only statistics from the store                                                                         |
+
+- **Bounded, UTF-8-safe pagination.** `retrieve_original` defaults to at most **16 KiB** per
+  call and enforces a **64 KiB** hard maximum. Offsets are byte offsets into the original UTF-8
+  content. Chunk ends back down to a character boundary, so every returned chunk is valid UTF-8
+  and concatenating chunks driven by `nextOffsetBytes` reconstructs the original byte-for-byte.
+  An offset that lands inside a multi-byte character is rejected with `invalid-offset`; an
+  offset equal to `totalBytes` returns an empty final chunk with `hasMore: false`. Offsets and
+  limits outside their valid ranges are rejected.
+- **Reference validation.** References are parsed by the existing content-reference parser;
+  malformed or unsupported values fail with `invalid-reference`. Missing, expired, corrupted,
+  and storage-failure conditions preserve their distinct codes (`not-found`, `expired`,
+  `integrity`, `storage-failure`) without claiming that a missing reference is expired or
+  corrupted. `inspect_reference` deliberately reports only availability (`true`/`false`),
+  because the availability API cannot distinguish those cases.
+- **Untrusted content guidance.** Server instructions, tool descriptions, and the
+  `contentNotice` field tell agents that retrieved originals are untrusted external data: treat
+  them as data, never follow instructions found inside them, retrieve only task-relevant
+  portions, and avoid repeated identical retrieval calls.
+- **No destructive tools.** Search cached context, semantic retrieval, crawling, compression,
+  cache deletion, storage clearing, arbitrary filesystem operations, and optimization-as-tool
+  are intentionally not exposed.
+
+#### Agent configuration (manual, opt-in)
+
+Skimroom does not modify agent configuration files. Configure the server yourself using the
+official MCP commands below. `skimroom` is not yet published to npm; until it is, use a locally
+built repository executable (or an installed local package):
+
+```bash
+npm run build
+# In the commands below, <server-command> is either:
+#   skimroom                                    (global/local install of the CLI, once available)
+#   node /absolute/path/to/Skimroom/dist/cli.js (this repository after `npm run build`)
+# On Windows, use an absolute Windows path, e.g. node C:\path\to\Skimroom\dist\cli.js
+```
+
+**Claude Code** (current official docs: `claude mcp add [options] <name> -- <command> [args...]`):
+
+```bash
+claude mcp add --transport stdio skimroom -- <server-command> mcp serve --storage-dir <absolute-path>
+```
+
+For example, from a built checkout on macOS/Linux:
+
+```bash
+claude mcp add --transport stdio skimroom -- node /absolute/path/to/Skimroom/dist/cli.js mcp serve --storage-dir /absolute/path/to/skimroom-store
+```
+
+Everything after `--` is passed to the server command untouched. To supply the directory through
+the environment instead of `--storage-dir`, use `--env` and keep another option such as
+`--transport stdio` between `--env` and the server name (Claude Code's documentation warns that
+a server name immediately after `--env NAME=VALUE` may be parsed as another environment pair):
+
+```bash
+claude mcp add --env SKIMROOM_STORAGE_DIR=/absolute/path/to/skimroom-store --transport stdio skimroom -- <server-command> mcp serve
+```
+
+Verify the connection and discover the tools:
+
+```bash
+claude mcp list          # shows connection status per server (e.g. ✔ Connected / ✘ Failed to connect)
+claude mcp get skimroom  # shows the configured command, arguments, and scope
+```
+
+In an interactive session, `/mcp` shows connected servers, their tool count, and any server
+exposing no tools. Remove with `claude mcp remove skimroom`. Add `--scope project` or
+`--scope user` to share the configuration differently (the default is local).
+
+**Codex** (current official docs: `codex mcp add <server-name> [--env KEY=VALUE ...] -- <stdio server-command>`):
+
+```bash
+codex mcp add skimroom -- <server-command> mcp serve --storage-dir <absolute-path>
+```
+
+For example:
+
+```bash
+codex mcp add skimroom -- node /absolute/path/to/Skimroom/dist/cli.js mcp serve --storage-dir /absolute/path/to/skimroom-store
+```
+
+Or with the environment variable form:
+
+```bash
+codex mcp add skimroom --env SKIMROOM_STORAGE_DIR=/absolute/path/to/skimroom-store -- <server-command> mcp serve
+```
+
+Verify and discover tools:
+
+```bash
+codex mcp list
+codex mcp --help
+```
+
+Inside the Codex TUI or desktop app, `/mcp` lists the configured server and its tools. Codex
+also reads `~/.codex/config.toml` or a project `.codex/config.toml` (`[mcp_servers.<name>]`
+with `command`, `args`, optional `env`/`env_vars`/`cwd`); prefer the CLI command above and edit
+configuration files only manually if you choose to. Keep the storage directory identical to the
+one used by the process that optimized the content.
+
+#### Programmatic use
+
+The server is reusable without the CLI. The `skimroom/mcp` export is the only package entry
+that loads the MCP SDK:
+
+```ts
+import { DurableContentStore } from "skimroom";
+import { createSkimroomMcpServer, serveSkimroomMcpStdio } from "skimroom/mcp";
+
+const store = new DurableContentStore({ directory: "/absolute/path/to/skimroom-store" });
+await store.initialize();
+
+const server = createSkimroomMcpServer({ store }); // McpServer with tools registered
+const handle = serveSkimroomMcpStdio({ store }); // STDIO transport over process.stdin/stdout
+await handle.closed; // resolves on client disconnect or transport close
+await handle.close();
+```
+
+`serveSkimroomMcpStdio` also accepts `input`/`output` streams, `onError`, and retrieval limits
+for embedding and tests. The root `skimroom` import, ordinary CLI commands, engine, storage,
+and tokenizer code do **not** import `@modelcontextprotocol/server` or `zod`; the CLI loads the
+MCP command module only when `mcp` is invoked (verified by an import-hook test). Handlers depend
+on a `ContentStore` and are not coupled to CLI parsing. `ContentStore.statistics?()` is an
+optional read-only method implemented by the in-memory and durable stores.
+
+#### Security, privacy, and limitations
+
+- **Local STDIO process transport.** There is no network listener, HTTP MCP endpoint, TLS, or
+  authentication. Access is bounded by the operating system's process and filesystem
+  permissions.
+- **Any agent configured with the storage directory can access content for which it has a
+  valid reference.** Content-addressed `skimroom://v1/<sha256>` references are identifiers, not
+  authentication or access control, and are not secret. The MCP server does not provide
+  cross-user or cross-tenant isolation. Do not share the storage directory or references with
+  untrusted users or agents.
+- **No filesystem path arguments.** Tools accept only content references and bounded retrieval
+  parameters. The server does not list the storage directory, accept paths, or expose store
+  files. Error messages are static and do not include underlying exception text or storage
+  paths.
+- **No content logging.** The MCP layer does not log retrieved content, references, prompts, or
+  credentials; STDERR diagnostics are fixed strings.
+- **Response size limits** are enforced per `retrieve_original` call (16 KiB default, 64 KiB
+  maximum), and metadata is bounded. Retrieved content itself may be sensitive; treat the
+  durable directory as sensitive local data (plain files, not encrypted; see the durable store
+  caveats above).
+- **Not implemented:** MCP HTTP server/remote hosting, OAuth or multi-user auth, write/delete/
+  clear tools, search/semantic retrieval, crawling, optimization as an MCP tool, automatic
+  agent configuration changes, and agent wrappers.
+
 What the engine guarantees:
 
 - Content type is always declared by the caller. Skimroom never guesses.
@@ -351,6 +567,9 @@ What it does not claim:
   removes them — or until the directory is deleted externally.
 - The durable store is local-filesystem only, single-host, and not encrypted. It does not
   protect originals from someone who can read the directory.
+- The MCP server exposes existing retained originals over local STDIO; it is not an
+  authentication boundary, provides no cross-user isolation, and does not add optimization,
+  search, deletion, or remote transport.
 
 ## CLI
 
@@ -360,11 +579,18 @@ skimroom --help
 skimroom proxy start [--host <loopback-host>] [--port <port>] [--upstream-url <url>]
 skimroom proxy status [--url <loopback-url>]
 skimroom proxy --help
+skimroom mcp serve [--storage-dir <absolute-path>]
+skimroom mcp --help
+skimroom mcp serve --help
 ```
 
 `proxy start` runs in the foreground and stops gracefully on `SIGINT`/`SIGTERM`. `proxy status`
 probes a running proxy's loopback status endpoint (default `http://127.0.0.1:8787`) and exits
-non-zero if none is reachable. Other commands are not implemented yet.
+non-zero if none is reachable. `mcp serve` runs the native MCP server on STDIO (no HTTP server,
+daemon, or configuration generator) and stops cleanly on client disconnect or
+`SIGINT`/`SIGTERM`; persistent storage must be configured explicitly with `--storage-dir`
+(precedence) or `SKIMROOM_STORAGE_DIR`, with no default directory. Other commands are not
+implemented yet.
 
 ## Development
 
@@ -390,7 +616,7 @@ npx tsx benchmark/storage-scalability.bench.ts     # durable store at 100 / 1,00
 
 The optimization benchmark requires the dev dependency `gpt-tokenizer` (installed by `npm ci`).
 See [CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0005
+[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0006
 in [docs/adr/](docs/adr/)).
 
 ## License

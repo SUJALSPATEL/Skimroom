@@ -21,8 +21,11 @@ optional model-aware OpenAI-compatible token estimator behind a dedicated packag
 durable-storage scalability benchmarks. **Local proxy foundation** adds a loopback-only HTTP
 proxy with a provider adapter boundary, an Anthropic Messages API adapter, transparent
 streaming, observe-only optimization integration, content-free observability, and `proxy
-start`/`proxy status` CLI commands (ADR 0005). Proxy request transformations and every other
-surface described here are **PLANNED**.
+start`/`proxy status` CLI commands (ADR 0005). **MCP integration** adds a native read-only MCP
+server over STDIO exposing retained original content retrieval, reference inspection, and
+storage statistics against the shared durable store, with the `skimroom/mcp` package export
+and `skimroom mcp serve` CLI command (ADR 0006). Proxy request transformations and every other
+surface described here are **PLANNED** or **DEFERRED**.
 
 ---
 
@@ -70,13 +73,15 @@ repository. Earlier revisions of this document proposed them; that proposal is s
 
 The `skimroom` binary shares the engine and proxy with the library API. It supports `--version`,
 `--help`, `proxy start` (foreground, graceful `SIGINT`/`SIGTERM` shutdown, loopback-only
-`--host`, `--port`, trusted `--upstream-url`), and `proxy status` (loopback-only status probe).
-It owns no optimization or transport logic of its own; commands delegate to the library.
+`--host`, `--port`, trusted `--upstream-url`), `proxy status` (loopback-only status probe), and
+`mcp serve` (native MCP over STDIO, `--storage-dir`/`SKIMROOM_STORAGE_DIR`, dynamic MCP module
+loading). It owns no optimization or transport logic of its own; commands delegate to the library.
 
 Planned commands: setup, `doctor`, `wrap`/`unwrap` agents, daemon lifecycle, dashboard,
 statistics, cache inspection, MCP installation, benchmarks, policy management.
 
-**Status: IMPLEMENTED (version/help, `proxy start`, `proxy status`) / PLANNED (other commands)**
+**Status: IMPLEMENTED (version/help, `proxy start`, `proxy status`, `mcp serve`) / PLANNED
+(other commands)**
 
 ### B. Optimization Engine - IMPLEMENTED
 
@@ -180,12 +185,37 @@ Agent -> Skimroom Local Proxy (loopback) -> target parse -> route match -> body 
 **Status: IMPLEMENTED (observe-only foundation, Anthropic) / PLANNED (transforms, other
 providers, daemon, wrappers)**
 
-### F. MCP Server - PLANNED
+### F. MCP Server - IMPLEMENTED (read-only STDIO retrieval surface)
 
-MCP tools wrapping the engine (optimize, retrieve, statistics). Tools validate typed inputs and
-call engine APIs; they are an interface, not a second implementation.
+A native MCP server using the official TypeScript SDK v2 (`@modelcontextprotocol/server`
+`2.6.0`, `zod` `4.6.7`) over STDIO only. The programmatic API is exported from `skimroom/mcp`
+and the CLI command is `skimroom mcp serve [--storage-dir <absolute-path>]`.
 
-**Status: PLANNED**
+- **Server and tools (`src/mcp/server.ts`).** Advertises name `skimroom`, version, and concise
+  agent instructions. Read-only tools: `retrieve_original` (bounded UTF-8-safe paginated
+  retrieval: 16 KiB default, 64 KiB hard max, byte offsets, stable continuation metadata),
+  `inspect_reference` (`hasOriginal` availability only), and `storage_statistics` (aggregate
+  `entries`/`bytes` from `ContentStore.statistics?()`). Errors carry stable codes and static
+  messages; no storage paths or underlying error text are exposed. No destructive or
+  filesystem tools exist.
+- **STDIO transport and lifecycle (`src/mcp/stdio.ts`).** Wraps the SDK's `serveStdio` with an
+  injected store and exposes `closed`/`close()` for EOF, transport errors, and signals.
+  STDOUT is protocol-only; diagnostics go to STDERR.
+- **Shared durable store and configuration (`src/mcp/config.ts`, `src/mcp/cli.ts`).** Reuses
+  `DurableContentStore` and its cross-process lock and integrity checks. Precedence:
+  `--storage-dir` over `SKIMROOM_STORAGE_DIR`; both must be absolute; no default directory;
+  missing/invalid configuration exits 1 with an actionable STDERR message.
+- **Package boundary.** `src/mcp/index.ts` backs the `skimroom/mcp` export. The root entry,
+  ordinary CLI commands, engine, storage, and tokenizer do not load the MCP SDK; the CLI
+  dynamically imports the MCP command module only for `mcp`.
+- **Pagination module (`src/mcp/retrieval.ts`).** Pure, SDK-free byte-boundary chunking with
+  exact reconstruction and rejection of interior offsets and unreasonable limits.
+- **Security model.** STDIO local-process transport; any agent process configured with the
+  storage directory can access content with a valid reference. Content-addressed references
+  are not authentication or access control and provide no cross-user isolation.
+
+**Status: IMPLEMENTED (read-only STDIO retrieval surface, not yet merged to main) / PLANNED
+(dashboard, semantic search, write/destructive tools)**
 
 ### G. Dashboard - PLANNED
 
@@ -204,8 +234,15 @@ there are no placeholder modules for future features.
 ```text
 skimroom/
 ├── src/
-│   ├── cli.ts                 # skimroom executable (version/help, proxy start/status)
-│   ├── index.ts               # public package exports (loads no tokenizer code)
+│   ├── cli.ts                 # skimroom executable (version/help, proxy start/status, mcp serve)
+│   ├── index.ts               # public package exports (loads no tokenizer or MCP code)
+│   ├── mcp/
+│   │   ├── cli.ts             # skimroom mcp serve command lifecycle (dynamically loaded)
+│   │   ├── config.ts          # --storage-dir / SKIMROOM_STORAGE_DIR resolution and usage
+│   │   ├── index.ts           # skimroom/mcp subpath exports
+│   │   ├── retrieval.ts       # bounded UTF-8-safe byte/limit pagination
+│   │   ├── server.ts          # McpServer definition and read-only tool handlers
+│   │   └── stdio.ts           # STDIO transport lifecycle wrapper
 │   ├── skimroom.ts            # createSkimroom convenience API
 │   ├── providers/
 │   │   ├── provider.ts        # ProviderAdapter contract
@@ -246,6 +283,13 @@ skimroom/
 │   ├── log-compaction.test.ts
 │   ├── skimroom.test.ts
 │   ├── cli.test.ts
+│   ├── mcp-retrieval.test.ts
+│   ├── mcp-server.test.ts
+│   ├── mcp-config.test.ts
+│   ├── mcp-stdio.test.ts
+│   ├── mcp-cli.test.ts
+│   ├── mcp-package-boundary.test.ts
+│   ├── mcp-process.test.ts
 │   ├── providers.test.ts      # Anthropic adapter validation, headers, errors
 │   ├── proxy-lifecycle.test.ts # config, start/stop, port conflict, drain
 │   ├── proxy-forwarding.test.ts # forwarding, errors, limits, concurrency
@@ -259,7 +303,9 @@ skimroom/
 │   ├── storage-scalability.test.ts # index growth and consistency across reopen
 │   └── helpers/
 │       ├── restart-worker.ts  # separate-process scenario runner for restart tests
-│       └── proxy.ts           # mock upstream and test proxy helpers
+│       ├── proxy.ts           # mock upstream and test proxy helpers
+│       ├── mcp-stdio-server.ts # programmatic MCP STDIO helper process
+│       └── import-probe.ts    # module-load boundary probe for MCP SDK isolation
 ├── benchmark/
 │   ├── reversible.bench.ts    # byte reduction and storage latency benchmarks
 │   ├── fixtures.ts            # 23 deterministic JSON and log fixtures
@@ -273,6 +319,7 @@ skimroom/
 │   ├── adr/0003-durable-content-storage.md
 │   ├── adr/0004-token-estimation.md
 │   ├── adr/0005-local-proxy.md
+│   ├── adr/0006-mcp-integration.md
 │   └── benchmarks.md          # methodology and measured results
 ├── .github/workflows/ci.yml
 ├── package.json
@@ -632,15 +679,25 @@ timings vary by machine, filesystem, and Node version.
 | Typecheck        | `tsc --noEmit` for src, tests, benchmark      | Tests and benchmark are typechecked too.                                |
 | Benchmark runner | `tsx` (dev dependency)                        | Runs the TS benchmark directly without adding a bundler to the library. |
 
-No runtime dependencies are used. Everything is built on the Node.js standard library; `tsx`
-is a development-only runner. The optional OpenAI-compatible token estimator is the one
-exception to the zero-dependency footprint, and it is not a core dependency: `gpt-tokenizer`
-`^4.1.2` is declared as an **optional peer dependency** (with `peerDependenciesMeta.optional:
-true`, plus a dev dependency for tests and benchmarks), loaded lazily with `createRequire` only
-inside the separate `skimroom/tokenizers/openai` export. Installing Skimroom without
-`gpt-tokenizer` still works; the root import loads no tokenizer module. The dependency decision,
-including install size (~31 MB unpacked) and first-load cost, is recorded in
+The optimization engine, storage layer, tokenizer, proxy, and ordinary CLI commands use only
+the Node.js standard library; `tsx` is a development-only runner. The optional
+OpenAI-compatible token estimator is not a core dependency: `gpt-tokenizer` `^4.1.2` is
+declared as an **optional peer dependency** (with `peerDependenciesMeta.optional: true`, plus a
+dev dependency for tests and benchmarks), loaded lazily with `createRequire` only inside the
+separate `skimroom/tokenizers/openai` export. Installing Skimroom without `gpt-tokenizer` still
+works; the root import loads no tokenizer module. The dependency decision, including install
+size (~31 MB unpacked) and first-load cost, is recorded in
 [ADR 0004](docs/adr/0004-token-estimation.md).
+
+The MCP integration adds two required runtime dependencies, pinned to exact versions:
+`@modelcontextprotocol/server` `2.6.0` (official MCP TypeScript SDK v2, Apache-2.0, Node.js
+
+> = 20) and `zod` `4.6.7` (the SDK's schema/runtime dependency, also used for tool input/output
+> schemas). They are installed with the package but loaded **only** by the `skimroom/mcp` export
+> and the dynamically imported `mcp` CLI command; the root import, engine, storage, tokenizer,
+> proxy, and ordinary CLI commands never load them (verified by an import-hook test). The MCP
+> protocol-level test client `@modelcontextprotocol/client` `2.6.0` is a development-only
+> dependency. Decisions and alternatives are in [ADR 0006](docs/adr/0006-mcp-integration.md).
 
 ---
 
@@ -676,7 +733,10 @@ including install size (~31 MB unpacked) and first-load cost, is recorded in
 - Proxy optimization transformation stages (validated, reversible/provider-safe changes behind
   the observe-only boundary), additional provider adapters, daemon lifecycle if needed, and
   local-port access policy beyond loopback binding.
-- MCP transport and installation conventions.
+- MCP surface beyond read-only STDIO retrieval: HTTP/remote transport, authentication and
+  multi-user isolation, search or semantic retrieval, write/destructive tools, and automatic
+  agent configuration or installation conventions. The current read-only STDIO decision is
+  recorded in ADR 0006.
 - Dashboard framework and distribution.
 - Benchmark methodology for information preservation and answer quality.
 
@@ -684,26 +744,27 @@ including install size (~31 MB unpacked) and first-load cost, is recorded in
 
 ## 12. Planned Components
 
-Everything below is **PLANNED** and absent from the codebase:
+Status summary (components not marked IMPLEMENTED or DEFERRED are **PLANNED** and absent
+from the codebase):
 
-| Component                                        | Status                              |
-| ------------------------------------------------ | ----------------------------------- |
-| Local proxy foundation (Anthropic, observe-only) | IMPLEMENTED                         |
-| Proxy optimization transforms                    | PLANNED                             |
-| Additional provider adapters (OpenAI, Google)    | PLANNED                             |
-| Framework middleware / session scoping           | PLANNED                             |
-| MCP server                                       | PLANNED                             |
-| Dashboard                                        | PLANNED                             |
-| Agent wrappers (`wrap`/`unwrap`)                 | PLANNED                             |
-| Web crawling / webpage extraction                | PLANNED                             |
-| Persistent caching                               | PLANNED                             |
-| Exact and semantic deduplication                 | PLANNED                             |
-| Session-aware context reuse                      | PLANNED                             |
-| Provider prompt-cache awareness                  | PLANNED                             |
-| Additional strategies (HTML, source code)        | PLANNED                             |
-| Rust extensions                                  | PLANNED (only if profiling demands) |
-| Python runtime                                   | DEFERRED                            |
-| Hosted infrastructure, auth, multi-user          | DEFERRED                            |
+| Component                                        | Status                               |
+| ------------------------------------------------ | ------------------------------------ |
+| Local proxy foundation (Anthropic, observe-only) | IMPLEMENTED (observe-only)           |
+| Proxy optimization transforms                    | PLANNED                              |
+| Additional provider adapters (OpenAI, Google)    | PLANNED                              |
+| Framework middleware / session scoping           | PLANNED                              |
+| MCP server (read-only STDIO retrieval)           | IMPLEMENTED (not yet merged to main) |
+| Dashboard                                        | PLANNED                              |
+| Agent wrappers (`wrap`/`unwrap`)                 | PLANNED                              |
+| Web crawling / webpage extraction                | PLANNED                              |
+| Persistent caching                               | PLANNED                              |
+| Exact and semantic deduplication                 | PLANNED                              |
+| Session-aware context reuse                      | PLANNED                              |
+| Provider prompt-cache awareness                  | PLANNED                              |
+| Additional strategies (HTML, source code)        | PLANNED                              |
+| Rust extensions                                  | PLANNED (only if profiling demands)  |
+| Python runtime                                   | DEFERRED                             |
+| Hosted infrastructure, auth, multi-user          | DEFERRED                             |
 
 ---
 
