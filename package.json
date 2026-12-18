@@ -20,6 +20,10 @@
     "./tokenizers/openai": {
       "types": "./dist/tokenizers/openai.d.ts",
       "import": "./dist/tokenizers/openai.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "import": "./dist/mcp/index.js"
     }
   },
   "files": [
