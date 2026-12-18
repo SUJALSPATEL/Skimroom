@@ -446,7 +446,7 @@ the environment instead of `--storage-dir`, use `--env` and keep another option 
 a server name immediately after `--env NAME=VALUE` may be parsed as another environment pair):
 
 ```bash
-claude mcp add --transport stdio --env SKIMROOM_STORAGE_DIR=/absolute/path/to/skimroom-store skimroom -- <server-command> mcp serve
+claude mcp add --env SKIMROOM_STORAGE_DIR=/absolute/path/to/skimroom-store --transport stdio skimroom -- <server-command> mcp serve
 ```
 
 Verify the connection and discover the tools:
