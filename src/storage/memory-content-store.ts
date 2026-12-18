@@ -186,10 +186,17 @@ export class InMemoryContentStore implements ContentStore {
     return this.totalBytes;
   }
 
-  /** Read-only live entry count and total UTF-8 bytes. */
+  /** Read-only live entry count and total UTF-8 bytes. Does not prune. */
   statistics(): ContentStoreStatistics {
-    this.pruneExpired();
-    return { entries: this.entries.size, bytes: this.totalBytes };
+    let entries = 0;
+    let bytes = 0;
+    for (const entry of this.entries.values()) {
+      if (!this.isExpired(entry)) {
+        entries += 1;
+        bytes += entry.bytes;
+      }
+    }
+    return { entries, bytes };
   }
 
   private lookup(reference: ContentReference): Entry {

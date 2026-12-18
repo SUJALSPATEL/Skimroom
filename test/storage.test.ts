@@ -375,6 +375,15 @@ describe("InMemoryContentStore: statistics", () => {
     store.put("third"); // evicts the least-recently used entry, "first"
     expect(store.has(first.reference)).toBe(false);
   });
+
+  it("does not prune expired entries while reporting statistics", () => {
+    const clock = fixedClock();
+    const store = new InMemoryContentStore({ now: clock.now });
+    const expiring = store.put("gone soon", { ttlMs: 10 });
+    clock.advance(10);
+    expect(store.statistics()).toEqual({ entries: 0, bytes: 0 });
+    expect(() => store.get(expiring.reference)).toThrow(ContentExpiredError);
+  });
 });
 
 describe("InMemoryContentStore: asynchronous store compatibility", () => {
