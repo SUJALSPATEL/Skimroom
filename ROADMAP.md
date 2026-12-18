@@ -28,48 +28,38 @@ Status values:
 - **Token intelligence (merged).** Token-measurement contracts, optional OpenAI-compatible
   token estimator behind `skimroom/tokenizers/openai` (ADR 0004), token-aware optimization
   benchmark harness, tokenizer and durable-storage scalability benchmarks and findings.
+- **Local proxy foundation (merged).** Provider adapter contract and Anthropic adapter,
+  loopback-only HTTP proxy transport, request/response security, transparent streaming,
+  observe-only optimization boundary, content-free observability, and `skimroom proxy
+start`/`status` CLI (ADR 0005). Proxy request optimization transforms are not implemented.
 
 ---
 
-## IMPLEMENTED (current branch: `local-proxy`)
+## IMPLEMENTED (current branch: `mcp-integration`)
 
-- **Provider adapter contract and Anthropic adapter.** `ProviderAdapter` boundary for routes,
-  validation, metadata extraction, sanitized headers, provider-shaped errors, and error
-  categorization. The Anthropic adapter supports `POST /v1/messages` and
-  `POST /v1/messages/count_tokens`, preserves model IDs, original bodies, query strings,
-  provider headers, and error responses, and rejects unsupported routes without contacting
-  upstream.
-- **Local HTTP proxy transport.** Native `node:http`/`node:https` (no runtime dependencies),
-  loopback-only binding (`127.0.0.1` default, ephemeral port support), actual listening
-  address, typed configuration/startup errors, graceful drain and forced shutdown, request-size
-  limits, receive and upstream timeouts, concurrent requests, and no automatic retries.
-- **Request and response security.** Trusted upstream origin from configuration only, origin-form
-  target enforcement with absolute-form/scheme-relative/backslash/dot-segment rejection,
-  hop-by-hop and forwarding-header stripping, response header sanitization, content-free error
-  redaction, and local JSON errors for unsupported routes or methods.
-- **Transparent streaming.** Unparsed, re-serialization-free piping of upstream responses
-  (including SSE) with exact byte preservation across fragmented/empty chunks, incremental
-  first-byte delivery, backpressure, client-disconnect propagation, upstream-abort handling,
-  and inactivity timeouts.
-- **Observe-only optimization integration.** Content-free `ProxyOptimizationMiddleware`
-  boundary with candidate reporting (`system`, `messages`, `tools`), `transformed: false`,
-  optional attached engine that is never invoked, and isolated middleware failures. No live
-  request transforms are implemented.
-- **Content-free observability.** Bounded in-memory record ring buffer or disable switch,
-  per-request metadata, sizes, timings, status/error categories, request correlation header,
-  and internal loopback `GET /__skimroom/status` endpoint; no prompts, responses, headers,
-  query strings, or API keys.
-- **Proxy CLI.** `skimroom proxy start` (foreground, runtime diagnostics banner, graceful
-  `SIGINT`/`SIGTERM`) and `skimroom proxy status` (loopback-only probe). No daemon mode and no
-  agent wrappers.
-- **Documentation.** ADR 0005, updated ARCHITECTURE, ROADMAP, and README.
+- **MCP server (read-only STDIO retrieval).** Native MCP server built on the official
+  TypeScript SDK v2 (`@modelcontextprotocol/server` `2.6.0`, `zod` `4.6.7`) over STDIO only
+  (ADR 0006). Tools: `retrieve_original` (bounded UTF-8-safe paginated retrieval, 16 KiB
+  default / 64 KiB max, byte offsets, exact reconstruction), `inspect_reference` (`hasOriginal`
+  availability), and `storage_statistics` (optional read-only `ContentStore.statistics?()`
+  implemented by both built-in stores). Reuses the existing durable content store across
+  processes with explicit `--storage-dir`/`SKIMROOM_STORAGE_DIR` configuration (option
+  precedence, absolute paths, no default directory). STDOUT is protocol-only; diagnostics go to
+  STDERR. No filesystem-path arguments, destructive tools, content logging, or HTTP MCP
+  transport.
+- **MCP package boundary and CLI.** `skimroom/mcp` subpath export and `skimroom mcp serve`
+  CLI with dynamic loading so the root import and ordinary CLI commands never load the MCP SDK
+  or zod. Protocol-level, CLI, STDIO hygiene, package-boundary, and real cross-process
+  optimize-then-retrieve tests.
+- **Documentation.** ADR 0006, README agent configuration for Claude Code and Codex, and
+  updated ARCHITECTURE and ROADMAP.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. The local-proxy foundation above is complete and validated on the branch,
-  pending review and merge.
+- Nothing open. The local proxy foundation is merged; the MCP integration above is complete
+  and validated on the branch, pending independent review and merge.
 
 ---
 
@@ -96,6 +86,10 @@ Status values:
 7. **Revisit durable storage at very large entry counts** only if a concrete use case requires
    tens of thousands of live entries with low write/recency-read latency; measurements at
    100–10,000 entries do not justify a segmented or log-structured index today.
+8. **Extend the MCP surface only after real usage feedback:** for example opt-in search or
+   retrieval guidance, additional read-only inspection tools, or installation helpers — keeping
+   the existing read-only, bounded, STDIO-only security model unless a separate design justifies
+   otherwise.
 
 ---
 
@@ -103,7 +97,6 @@ Status values:
 
 - **Proxy optimization transforms** applying the engine to validated, eligible request content,
   preserving streaming, tool calls, and auth headers; fail-safe, never silent.
-- **MCP server** exposing optimize / retrieve / statistics as tools over the engine.
 - **Framework middleware** for agent frameworks, building on `createSkimroom`.
 - **Dashboard** for optimization analytics, reading recorded statistics.
 - **Agent wrappers** (`wrap` / `unwrap`) for Claude Code, Codex, and similar tools.
