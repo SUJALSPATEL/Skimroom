@@ -246,7 +246,7 @@ describe("Skimroom MCP process-level retrieval", () => {
       expect(inspect.isError).not.toBe(true);
       expect(inspect.structuredContent).toMatchObject({ reference, available: true });
 
-      const reconstructed = await retrieveFully(server.client, reference, 16);
+      const reconstructed = await retrieveFully(server.client, reference, 256);
       expect(sha256(reconstructed)).toBe(
         reference.slice(CONTENT_REFERENCE_PREFIX.length),
       );
