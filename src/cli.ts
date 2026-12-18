@@ -22,6 +22,7 @@ export interface CommandIO {
 export interface CliRuntime {
   readonly onSignal?: (handler: () => void) => () => void;
   readonly probeStatus?: (statusUrl: string, timeoutMs: number) => Promise<unknown>;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
 }
 
 const processIO: CommandIO = {
@@ -42,9 +43,10 @@ Commands:
   --help, -h      Print this help
   proxy start     Start the local Anthropic proxy in the foreground
   proxy status    Check a running local proxy
+  mcp serve       Run the local MCP server over STDIO
 
 Skimroom is a local-first agent context optimization runtime.
-Run "skimroom proxy --help" for proxy commands and options.
+Run "skimroom proxy --help" or "skimroom mcp --help" for command options.
 `;
 
 const PROXY_USAGE = `Usage:
@@ -421,6 +423,10 @@ export function run(
       return 0;
     case "proxy":
       return runProxy(argv.slice(1), io, runtime);
+    case "mcp":
+      return import("./mcp/cli.js").then((module) =>
+        module.runMcpCommand(argv.slice(1), io, runtime),
+      );
     default:
       io.writeError(`skimroom: unknown command "${command}"\n`);
       io.writeError('Run "skimroom --help" for usage.\n');
