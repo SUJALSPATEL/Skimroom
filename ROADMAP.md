@@ -50,34 +50,60 @@ start`/`status` CLI (ADR 0005).
 
 ---
 
-## IMPLEMENTED (current branch: `main`)
+## IMPLEMENTED (current branch: `claude-code-integration`)
 
-- **Documentation.** ADR 0006, ADR 0007, README agent configuration for Claude Code and Codex,
-  README proxy live-optimization section and dual storage configuration, updated ARCHITECTURE,
-  ROADMAP, and benchmark results.
+- **Claude Code integration and runtime orchestration (ADR 0008).**
+  - `skimroom wrap claude [Skimroom options] [-- <claude arguments>]` runs one interactive
+    Claude Code session behind a programmatically managed in-process Skimroom proxy: Claude Code
+    discovery (native executables and npm `.cmd` shims, safe Windows quoting), auth
+    compatibility classification from the environment and `claude auth status --json` (only
+    documented fields parsed, never printing the response), conflicting provider/endpoint
+    detection (environment, cloud-provider variables, managed settings, user/project settings),
+    explicit `--override-base-url` for safe custom-endpoint overrides and hard refusal for
+    cloud-provider or managed-policy conflicts, session-scoped temporary `--settings` (routing
+    only, no credentials, removed after exit) and optional `--mcp-config` registering the
+    Skimroom MCP server over STDIO with the same absolute durable directory as the proxy,
+    ephemeral loopback ports by default, child STDIO inheritance (Ctrl+C reaches Claude Code),
+    exit-code and signal-status propagation, cleanup on every failure path, and verbatim
+    forwarding of arguments after `--` (composing user `--settings`/`--mcp-config` when safe).
+  - Reuses the existing live tool-result optimization (ADR 0007) untouched; default observe-only.
+    Reversible `log-compaction` inside a wrapped session requires durable storage and fails
+    before launch when it cannot be initialized; lossless `json-compaction` can run without
+    storage.
+  - `skimroom doctor`: read-only checks with `PASS`/`WARNING`/`FAIL`/`NOT CONFIGURED` for the
+    Skimroom installation, Node runtime, Claude Code discovery/invocation, authentication
+    compatibility and provider conflicts, proxy readiness, durable storage, and MCP integration.
+    Never prints credential values, never creates directories, never edits settings.
+  - Tests cover argument parsing, config composition, lifecycle, cleanup, concurrent-session
+    isolation, MCP STDIO registration with a shared store, Windows `.cmd` shims, failure paths,
+    and doctor checks; validated on Node 22 and Node 24.
+- **Documentation.** ADR 0006, ADR 0007, ADR 0008, README agent configuration for Claude Code,
+  README Claude Code integration (wrap/doctor) section, proxy live-optimization section, updated
+  ARCHITECTURE, ROADMAP, and benchmark results.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. Live reversible Anthropic tool-result optimization is merged to `main` and
-  validated on Node 22 and Node 24.
+- Nothing open. Claude Code integration and live reversible Anthropic tool-result optimization
+  are merged to `main` and validated on Node 22 and Node 24.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Now live: opt-in Anthropic tool-result optimization (ADR 0007).** Start with safe,
-   whitelisted content (eligible `tool_result` strings) rather than whole-request JSON
-   compaction; other request areas (system, tools, user text) and other providers remain
-   future work with their own eligibility and preservation guarantees.
-2. **Additional optimization strategies with measured token results.** The benchmark harness can
+1. **Real Claude Code session validation and request-level auth checks (ADR 0008).**
+   Exercise wrapped sessions against live Claude Code installs on Windows and Linux, confirm
+   `/status` routing and auth lines for `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and
+   `apiKeyHelper`, and record any Claude Code flag or `auth status` behavior changes.
+2. **Broader proxy optimization** applying the engine to additional validated, eligible request
+   content (beyond Anthropic `tool_result` strings — system, tools, user text) with explicit
+   eligibility and preservation guarantees per content area.
+3. **Additional optimization strategies with measured token results.** The benchmark harness can
    evaluate new strategies directly (for example HTML-to-text or source-code whitespace
    handling); any information-dropping strategy must be reversible via retention.
-3. **Additional provider adapters** (OpenAI, Google) implementing the `ProviderAdapter`
+4. **Additional provider adapters** (OpenAI, Google) implementing the `ProviderAdapter`
    contract without transport changes.
-4. **Framework middleware and session scoping** built on `createSkimroom` and the durable
-   store, so retained originals and references have a defined lifecycle across a session.
 5. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
    as the data source for the future dashboard and cache inspection; keep provider pricing out
    of it.
@@ -97,14 +123,12 @@ start`/`status` CLI (ADR 0005).
 
 ## UPCOMING
 
-- **Broader proxy optimization** applying the engine to additional validated, eligible request
-  content (beyond Anthropic `tool_result` strings) and other providers, preserving streaming,
-  tool calls, and auth headers; fail-safe, never silent.
 - **Anthropic token measurement option** (for example an explicit opt-in remote counting
   integration) if a verified measurement is needed; no token savings are claimed today.
 - **Framework middleware** for agent frameworks, building on `createSkimroom`.
 - **Dashboard** for optimization analytics, reading recorded statistics.
-- **Agent wrappers** (`wrap` / `unwrap`) for Claude Code, Codex, and similar tools.
+- **Wrappers for other agents** (for example Codex). Claude Code is the first supported agent
+  (`skimroom wrap claude`); nothing else is wrapped today and there is no `unwrap` command.
 - **Additional strategies**: HTML-to-text, source-code whitespace/comment handling, tool-output
   normalization. Any that drop information must be reversible via retention.
 - **Provider prompt-cache awareness** so stable prefixes stay stable.

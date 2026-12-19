@@ -79,15 +79,18 @@ The `skimroom` binary shares the engine and proxy with the library API. It suppo
 `--host`, `--port`, trusted `--upstream-url`, opt-in `--optimize-tool-results` with
 `--tool-result-strategies`, `--tool-result-min-bytes`, `--tool-result-min-savings-bytes`,
 `--tool-result-min-savings-ratio`, and `--storage-dir`/`SKIMROOM_STORAGE_DIR`), `proxy status`
-(loopback-only status probe), and `mcp serve` (native MCP over STDIO,
-`--storage-dir`/`SKIMROOM_STORAGE_DIR`, dynamic MCP module loading). It owns no optimization or
-transport logic of its own; commands delegate to the library.
+(loopback-only status probe), `mcp serve` (native MCP over STDIO,
+`--storage-dir`/`SKIMROOM_STORAGE_DIR`, dynamic MCP module loading), `doctor` (read-only
+diagnostics), and `wrap claude` (session-scoped Claude Code orchestration; ADR 0008). It owns no
+optimization or transport logic of its own; commands delegate to the library. Both `wrap` and
+`doctor` are dynamically imported so ordinary CLI commands never load the agent modules.
 
-Planned commands: setup, `doctor`, `wrap`/`unwrap` agents, daemon lifecycle, dashboard,
-statistics, cache inspection, MCP installation, benchmarks, policy management.
+Planned commands: setup, wrappers for other agents, daemon lifecycle, dashboard, statistics,
+cache inspection, MCP installation, benchmarks, policy management. There is no `unwrap`
+command.
 
-**Status: IMPLEMENTED (version/help, `proxy start`, `proxy status`, `mcp serve`) / PLANNED
-(other commands)**
+**Status: IMPLEMENTED (version/help, `proxy start`, `proxy status`, `mcp serve`, `doctor`,
+`wrap claude`) / PLANNED (other commands)**
 
 ### B. Optimization Engine - IMPLEMENTED
 
@@ -255,7 +258,53 @@ and the CLI command is `skimroom mcp serve [--storage-dir <absolute-path>]`.
 **Status: IMPLEMENTED (read-only STDIO retrieval surface, merged to main) / PLANNED
 (dashboard, semantic search, write/destructive tools)**
 
-### G. Dashboard - PLANNED
+### G. Claude Code Integration - IMPLEMENTED (session-scoped wrapper + diagnostics)
+
+`skimroom wrap claude` and `skimroom doctor` implement the first agent integration (ADR 0008).
+All agent-specific code lives under `src/agents/` and `src/doctor.ts`; the proxy, live
+transformation pipeline, durable store, and MCP server are reused unchanged.
+
+- **Executable discovery and spawning (`src/agents/claude.ts`).** Finds `claude` on `PATH`
+  (native executable preferred over npm command shims; on Windows, `.exe`/`.com` first, then
+  `.cmd`/`.bat` launched through `cmd.exe /d /s /c` with a quoted argument string and
+  `windowsVerbatimArguments`). Arguments containing characters that cannot be quoted safely
+  for `cmd.exe` are rejected rather than interpolated. Also probes `--version` and
+  `auth status --json`, parsing only `loggedIn`, `authMethod`, and `apiProvider`.
+- **Authentication and routing conflicts (`src/agents/auth.ts`).** Classifies gateway
+  compatibility from `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, or `claude auth status
+--json` (`api_key`, `api_key_helper`); subscription-only login and logged-out states are
+  incompatible with a custom gateway. Detects cloud-provider environment variables, an existing
+  `ANTHROPIC_BASE_URL`, managed settings (`allowedProviders`, `forceLoginGatewayUrl`,
+  `forceLoginMethod`, managed `env`, unreadable files), and user/project settings `env`
+  conflicts. Environment/user custom-endpoint conflicts are overridable only with
+  `--override-base-url`; cloud-provider and managed-policy conflicts are not. Read-only; never
+  prints credential values and reduces endpoint display to the origin.
+- **Session-scoped temp files (`src/agents/session.ts`).** A private per-session directory
+  (mode `0700`/`0600` where supported) holding `settings.json` (routing only, optionally
+  merged with the user's `--settings`) and, when durable storage is configured, `mcp.json`
+  registering the `skimroom` MCP server with the same absolute `--storage-dir` as the proxy.
+  Removed after the session ends; never written outside `os.tmpdir()` unless a test override
+  is supplied.
+- **Orchestration (`src/agents/wrap.ts`).** Validates arguments (Skimroom options before
+  `--`, Claude arguments after `--` verbatim), discovers and probes Claude Code, validates
+  auth and conflicts, resolves storage (relative `--storage-dir` against cwd; absolute
+  `SKIMROOM_STORAGE_DIR` fallback), initializes the durable store for reversible optimization
+  before launch, starts `LocalProxy` in-process on loopback (ephemeral port by default), writes
+  temp config, composes user `--settings`/`--mcp-config` safely (refusing ambiguous
+  `--mcp-config` values), spawns Claude Code with inherited STDIO and `--settings` plus
+  optional `--mcp-config` (never `--strict-mcp-config`), waits for the child, stops the proxy
+  gracefully, removes temp files, and returns the child's exit code or `128 + signal`. Any
+  failure before launch stops the proxy and exits non-zero without starting Claude. No detached
+  daemon; the parent process is the proxy owner.
+- **Doctor (`src/doctor.ts`).** Read-only checks grouped by installation, Node environment,
+  Claude Code, authentication compatibility, proxy readiness, durable storage, and MCP
+  integration, each with `PASS`/`WARNING`/`FAIL`/`NOT CONFIGURED`. Never creates
+  directories, edits settings, or contacts an upstream. Exits non-zero when any check fails.
+
+**Status: IMPLEMENTED (Claude Code CLI wrapper and doctor) / PLANNED (other agents, desktop app
+or independent-session interception; not intercepted by design)**
+
+### H. Dashboard - PLANNED
 
 A local web application for optimization analytics, request inspection, cache exploration, and
 configuration. It reads recorded statistics and must not reimplement optimization.
@@ -813,8 +862,9 @@ from the codebase):
 | Additional provider adapters (OpenAI, Google)            | PLANNED                             |
 | Framework middleware / session scoping                   | PLANNED                             |
 | MCP server (read-only STDIO retrieval)                   | IMPLEMENTED                         |
+| Claude Code wrapper (`skimroom wrap claude`) + `doctor`  | IMPLEMENTED                         |
+| Wrappers for other agents (Codex, etc.) / `unwrap`       | PLANNED                             |
 | Dashboard                                                | PLANNED                             |
-| Agent wrappers (`wrap`/`unwrap`)                         | PLANNED                             |
 | Web crawling / webpage extraction                        | PLANNED                             |
 | Persistent caching                                       | PLANNED                             |
 | Exact and semantic deduplication                         | PLANNED                             |

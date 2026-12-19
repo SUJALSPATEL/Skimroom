@@ -10,10 +10,11 @@ optional model-aware OpenAI-compatible token estimator, a **local proxy foundati
 Anthropic Messages API (loopback-only, observe-only by default, streaming-preserving) with
 **opt-in, reversible live optimization of eligible Anthropic `tool_result` content**, and a
 **native read-only MCP server over STDIO** for bounded context retrieval from the shared durable
-store (`skimroom/mcp` export and `skimroom mcp serve`). The proxy does not transform any other
-request content and does not support OpenAI or Google transformations. A dashboard, framework
-middleware, and agent wrappers described in [ARCHITECTURE.md](ARCHITECTURE.md) are planned and
-are **not** available yet.
+store (`skimroom/mcp` export and `skimroom mcp serve`), plus a **session-scoped Claude Code
+wrapper** (`skimroom wrap claude`) and read-only **environment diagnostics** (`skimroom doctor`).
+The proxy does not transform any other request content and does not support OpenAI or Google
+transformations. A dashboard and framework middleware described in [ARCHITECTURE.md](ARCHITECTURE.md)
+are planned and are **not** available yet; there is no Codex wrapper.
 
 ## What works today
 
@@ -59,8 +60,22 @@ are **not** available yet.
   sharing the existing durable content store across processes. Configured explicitly via
   `--storage-dir <absolute-path>` or `SKIMROOM_STORAGE_DIR`; STDOUT carries only MCP protocol
   messages. Available through `skimroom/mcp` and `skimroom mcp serve`.
-- A `skimroom` executable with `--version`, `--help`, `proxy start`, `proxy status`, and
-  `mcp serve`.
+- A **session-scoped Claude Code wrapper** (`skimroom wrap claude`) that detects the
+  installed Claude Code CLI, validates gateway-compatible authentication and conflicting
+  provider configuration, starts the local proxy in the same process on an ephemeral loopback
+  port, passes a temporary session `--settings` file (routing only, no credentials), registers
+  the Skimroom MCP server for the session only when a durable directory is configured, runs
+  Claude Code interactively with your arguments forwarded verbatim after `--`, and then stops
+  the proxy and removes the temporary files. Observe-only by default; opt-in reversible
+  optimization with `--optimize-tool-results --storage-dir <dir>`. No Claude Code configuration
+  file is modified and no detached daemon is left running.
+- **`skimroom doctor`**: read-only diagnostics for the Skimroom installation, Node runtime,
+  Claude Code discovery, authentication compatibility, conflicting provider configuration,
+  proxy readiness, durable storage, and MCP integration, reported as `PASS`, `WARNING`,
+  `FAIL`, or `NOT CONFIGURED`. Doctor never prints credential values, creates directories, or
+  edits settings.
+- A `skimroom` executable with `--version`, `--help`, `proxy start`, `proxy status`,
+  `mcp serve`, `wrap claude`, and `doctor`.
 
 ## Requirements
 
@@ -512,6 +527,222 @@ savings, unavailable storage, a failed retention write, a strategy error, or cli
 cancellation all leave the affected tool result unchanged. Any unexpected transformer error
 forwards the original request body.
 
+### Claude Code integration (`skimroom wrap claude` and `skimroom doctor`)
+
+`skimroom wrap claude` runs one interactive Claude Code session behind a programmatically
+managed Skimroom local proxy. The proxy, the routing override, and the MCP registration exist
+only for the lifetime of that session: nothing is written to `~/.claude/settings.json`, project
+`.claude/settings.json`, or any MCP configuration file, and no detached daemon is started. See
+[docs/adr/0008-claude-code-session-orchestration.md](docs/adr/0008-claude-code-session-orchestration.md)
+for the design record.
+
+```bash
+skimroom doctor
+# observe-only session (default): proxy forwards traffic unchanged
+skimroom wrap claude
+# explicit live reversible optimization sharing one durable directory
+skimroom wrap claude --optimize-tool-results --storage-dir ./.skimroom
+# Claude Code arguments go after `--` and are forwarded verbatim
+skimroom wrap claude -- --continue
+skimroom wrap claude -- --resume <session-id> --model sonnet
+# full options
+skimroom wrap claude --help
+```
+
+**What the wrapper does, in order**
+
+1. Validates options. Skimroom options are recognized only before `--`; ordinary Claude Code
+   arguments after `--` are never reinterpreted.
+2. Detects the installed Claude Code CLI on `PATH` (native executable or npm-installed command
+   shim; on Windows, `.cmd` shims are launched through `cmd.exe` with a quoted argument string,
+   and arguments that cannot be passed safely are rejected rather than interpolated) and checks
+   `claude --version`.
+3. Validates authentication compatibility using `claude auth status --json` (only the
+   documented status fields are parsed; the raw response is never printed) and the environment.
+4. Detects conflicting provider configuration: cloud-provider environment variables
+   (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, and related), an existing
+   `ANTHROPIC_BASE_URL`, managed settings, and `env` entries in user or project Claude settings.
+5. Resolves optimization settings and, when a durable directory is configured, initializes the
+   durable store before anything starts.
+6. Starts the existing `LocalProxy` in-process on `127.0.0.1` (ephemeral port by default) and
+   waits for it to listen; the actual address is printed and used.
+7. Writes a private per-session temporary directory containing `settings.json` with only
+   `{ "env": { "ANTHROPIC_BASE_URL": "<proxy url>" } }` and, when storage is configured,
+   `mcp.json` registering the Skimroom MCP server. Temporary files contain no credentials and
+   are removed after the session ends.
+8. Launches Claude Code with `--settings <temp>` and, when storage is configured,
+   `--mcp-config <temp>`, inheriting STDIN/STDOUT/STDERR for an interactive terminal.
+9. Waits for Claude Code to exit (the parent does not exit while the child runs; Ctrl+C reaches
+   Claude Code directly), stops the proxy gracefully, removes the temporary files, and returns
+   Claude Code's actual exit code (or `128 + signal` when it was terminated by a signal).
+
+If any step before launch fails, Claude Code is not started.
+
+**Example output**
+
+```text
+✓ Environment validated
+✓ Claude Code detected (2.1.239 (Claude Code))
+✓ Authentication compatible (bearer token from ANTHROPIC_AUTH_TOKEN)
+✓ Local proxy started
+✓ Durable storage ready (/work/project/.skimroom)
+✓ Skimroom MCP configured for this session
+Mode: Tool-result optimization (live)
+Provider: Anthropic
+Proxy: http://127.0.0.1:51234
+...
+Starting Claude Code...
+```
+
+Without storage or `--optimize-tool-results` the mode line reads
+`Mode: Observe-only (no transformations)`, and the wrapper prints
+`• Skimroom MCP not registered: no durable storage configured, so retrieval is unavailable in
+this session` instead of claiming MCP is configured.
+
+#### Authentication requirements (important)
+
+**Setting a custom base URL is not the same as signing in through a gateway.** A wrapped
+session routes through `http://127.0.0.1:<port>`, so Claude Code must send a credential that
+Skimroom's Anthropic adapter forwards verbatim to the upstream API:
+
+| Credential                                                                                              | Status             | Notes                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ANTHROPIC_AUTH_TOKEN` (Bearer)                                                                         | Supported          | Sent in place of any saved subscription login. Subscription limits and billing do not apply.                                                                                         |
+| `ANTHROPIC_API_KEY` (`x-api-key`)                                                                       | Supported          | Console API usage, billed separately from a Claude subscription. If you are also logged in with a subscription, Claude Code may ask once interactively to approve using the API key. |
+| Claude Code `apiKeyHelper` (or an `api_key` / `api_key_helper` status from `claude auth status --json`) | Supported          | The helper supplies the key; Skimroom never sees or copies it.                                                                                                                       |
+| Subscription OAuth login (`claude.ai` / `oauth_token`) with no gateway credential                       | **Not compatible** | The wrapper stops before launching Claude Code and explains what to configure. A subscription login is not forwarded to a custom endpoint.                                           |
+
+Skimroom never prints API keys or OAuth tokens, never copies credentials into temporary
+configuration, never generates or injects credentials, never runs `claude login` or `logout`,
+never changes saved credentials, and never silently switches billing. Configure a gateway
+credential yourself:
+
+```bash
+# Console API key (billed as Anthropic API usage)
+export ANTHROPIC_API_KEY=...        # in your shell, or via your usual secret manager
+# or a Bearer token
+export ANTHROPIC_AUTH_TOKEN=...
+# or configure an apiKeyHelper in your own Claude Code settings
+```
+
+On Windows PowerShell, set `$env:ANTHROPIC_API_KEY = '...'` for the current terminal. If you
+already have a different `ANTHROPIC_BASE_URL` (in the environment or in Claude settings), the
+wrapper refuses to silently override that endpoint. Either unset it yourself or pass
+`--override-base-url` to explicitly route only this wrapped session through Skimroom. Cloud
+provider configurations (Bedrock, Vertex, Foundry, Anthropic on AWS) and managed settings that
+block custom endpoints or reject gateway credentials are never overridden; the wrapper stops
+and explains why.
+
+#### Optimizing tool results in a wrapped session
+
+The default wrapped session is observe-only. To opt in:
+
+```bash
+skimroom wrap claude --optimize-tool-results --storage-dir ./.skimroom
+```
+
+- `--storage-dir` resolves relative paths against the current directory; `SKIMROOM_STORAGE_DIR`
+  (absolute only) is used when the flag is omitted. The same absolute directory is passed to
+  the proxy and to the `skimroom mcp serve --storage-dir <dir>` entry registered in the
+  session's MCP config.
+- The reversible `log-compaction` strategy **requires** durable storage. Without a usable
+  durable directory the wrapper fails before launching Claude Code with an actionable error; it
+  never silently falls back to reference-based compaction that could not be resolved. The
+  lossless `json-compaction` strategy can be selected without storage via
+  `--tool-result-strategies json-compaction`.
+- Strategy selection and thresholds reuse the existing live optimization options
+  (`--tool-result-strategies`, `--tool-result-min-bytes`, `--tool-result-min-savings-bytes`,
+  `--tool-result-min-savings-ratio`). No new strategies are added.
+- The durable directory is initialized before launch and must be usable; initialization failure
+  stops the wrapper before Claude Code starts.
+- With no durable storage configured and optimization disabled, the wrapper runs in observe-only
+  mode and does not register the Skimroom MCP server (retrieval is unavailable in that session).
+
+#### Session-scoped MCP registration
+
+When a durable directory is configured, the wrapper writes a temporary `--mcp-config` file:
+
+```json
+{
+  "mcpServers": {
+    "skimroom": {
+      "command": "<node executable>",
+      "args": [
+        "<installed Skimroom CLI entrypoint>",
+        "mcp",
+        "serve",
+        "--storage-dir",
+        "<absolute storage directory>"
+      ]
+    }
+  }
+}
+```
+
+Claude Code launches that server itself over STDIO; Skimroom does not start a second MCP process.
+The registration is not persisted in global or project MCP configuration, other MCP servers are
+not overwritten, and `--strict-mcp-config` is never passed. If you pass your own `--mcp-config`
+or `--settings`, the wrapper composes them into the session files: your settings are merged with
+the session `env.ANTHROPIC_BASE_URL` override taking precedence, and your MCP configs are passed
+alongside Skimroom's. If a `--mcp-config` value cannot be identified as a config file or inline
+JSON, the wrapper stops with an error instead of silently dropping your servers.
+
+#### Verifying routing and stopping the session
+
+After Claude Code starts, run `/status` inside it. Confirm the `Anthropic base URL` line shows
+this session's `http://127.0.0.1:<port>` proxy address, and that the authentication line names
+`Auth token`, `API key`, or `apiKeyHelper` rather than a subscription `Login method`. The
+wrapper does not claim the proxy is in use merely because it started. Managed organization
+settings can take precedence over the session `--settings` file; the wrapper detects the
+documented managed keys where it can and refuses to launch when routing cannot be guaranteed,
+but always verify with `/status`.
+
+To stop, exit Claude Code normally (or press Ctrl+C once — it goes to Claude Code directly). The
+proxy is stopped and temporary files are removed when Claude Code exits.
+
+#### `skimroom doctor`
+
+```bash
+skimroom doctor
+skimroom doctor --help
+```
+
+Doctor runs read-only checks and prints one status per item: `PASS`, `WARNING`, `FAIL`, or
+`NOT CONFIGURED` (a warning is never presented as a pass). It exits non-zero if any check
+fails.
+
+- **Skimroom installation:** version, CLI entrypoint, package metadata, optimization engine
+  strategies.
+- **Node environment:** Node version and supported LTS line, platform.
+- **Claude Code:** executable discovery, `--version` invocation.
+- **Authentication compatibility:** gateway-compatible credential mode (names and sources only,
+  never values), and conflicting provider configuration (environment, managed settings, user
+  and project settings; endpoints are reduced to their origin).
+- **Proxy readiness:** loopback binding, loopback listener bindability, default port 8787
+  availability (warning only; wrapping uses an ephemeral port), Anthropic provider adapter.
+- **Durable storage:** `SKIMROOM_STORAGE_DIR` configuration, path validity, accessibility,
+  existing index state. Doctor never creates the directory; a missing directory is reported as a
+  warning when its parent is writable, so `wrap --storage-dir` can create it later.
+- **MCP integration:** CLI entrypoint for `mcp serve`, MCP runtime dependency, durable storage
+  for MCP.
+
+Doctor does not edit system settings or agent configuration, does not print complete
+`claude auth status` output, and does not call any upstream API.
+
+#### Limits of the session wrapper
+
+- Only Claude Code CLI sessions started through `skimroom wrap claude` are routed through the
+  proxy and get the session MCP registration. The Claude Code desktop app, VS Code extension
+  sessions, and Claude Code sessions started independently are **not** intercepted.
+- The wrapper does not configure Codex or any other agent.
+- Managed enterprise policies that forbid custom endpoints or gateway credentials cause a
+  refusal, not a workaround.
+- Request-level verification that a subscription credential would work through a custom gateway
+  is not claimed; subscription-only logins are treated as incompatible.
+- The wrapper passes a temporary settings file; it does not edit or replace your existing
+  settings, so a project or user setting that intentionally points elsewhere is overridden only
+  for the session (and only with `--override-base-url` for explicit endpoints).
+
 ### MCP server (read-only context retrieval over STDIO)
 
 Skimroom includes a native local MCP server that exposes retained original content to MCP
@@ -595,7 +826,11 @@ tools.
 
 #### Agent configuration (manual, opt-in)
 
-Skimroom does not modify agent configuration files. Configure the server yourself using the
+Skimroom does not modify agent configuration files. For a single wrapped Claude Code
+session, `skimroom wrap claude` registers the server automatically in a temporary
+`--mcp-config` when a durable directory is configured (see
+[Claude Code integration](#claude-code-integration-skimroom-wrap-claude-and-skimroom-doctor)).
+For any other client, or for a persistent manual setup, configure the server yourself using the
 official MCP commands below. `skimroom` is not yet published to npm; until it is, use a locally
 built repository executable (or an installed local package):
 
@@ -750,6 +985,10 @@ What it does not claim:
 - The MCP server exposes existing retained originals over local STDIO; it is not an
   authentication boundary, provides no cross-user isolation, and does not add optimization,
   search, deletion, or remote transport.
+- `skimroom wrap claude` routes only the Claude Code process it launches and only for that
+  session. It cannot intercept the Claude Code desktop app or independently started sessions, and
+  it does not change your provider, billing, or credentials. Using an API key or bearer token
+  instead of a subscription login means Anthropic Console API usage and billing apply.
 
 ## CLI
 
@@ -765,6 +1004,15 @@ skimroom proxy --help
 skimroom mcp serve [--storage-dir <absolute-path>]
 skimroom mcp --help
 skimroom mcp serve --help
+skimroom doctor [--help]
+skimroom wrap claude [--optimize-tool-results] [--storage-dir <path>]
+                     [--tool-result-strategies <list>] [--tool-result-min-bytes <n>]
+                     [--tool-result-min-savings-bytes <n>]
+                     [--tool-result-min-savings-ratio <r>] [--host <loopback>] [--port <port>]
+                     [--upstream-url <url>] [--override-base-url]
+                     [-- <claude arguments>]
+skimroom wrap --help
+skimroom wrap claude --help
 ```
 
 `proxy start` runs in the foreground and stops gracefully on `SIGINT`/`SIGTERM`. It is
@@ -773,7 +1021,10 @@ proxy's loopback status endpoint (default `http://127.0.0.1:8787`) and exits non
 is reachable. `mcp serve` runs the native MCP server on STDIO (no HTTP server, daemon, or
 configuration generator) and stops cleanly on client disconnect or `SIGINT`/`SIGTERM`;
 persistent storage must be configured explicitly with `--storage-dir` (precedence) or
-`SKIMROOM_STORAGE_DIR`, with no default directory. Other commands are not implemented yet.
+`SKIMROOM_STORAGE_DIR`, with no default directory. `doctor` runs read-only diagnostics.
+`wrap claude` runs one Claude Code session behind a session-scoped local proxy (see
+[Claude Code integration](#claude-code-integration-skimroom-wrap-claude-and-skimroom-doctor)).
+Other commands are not implemented yet.
 
 ## Development
 
@@ -802,7 +1053,7 @@ The optimization benchmark requires the dev dependency `gpt-tokenizer` (installe
 The tool-result benchmark justifies the default live thresholds over 30 deterministic
 tool-result fixtures and reports bytes only (no local Anthropic tokenizer exists). See
 [CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0007
+[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0008
 in [docs/adr/](docs/adr/)).
 
 ## License
