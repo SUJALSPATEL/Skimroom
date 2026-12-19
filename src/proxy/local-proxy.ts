@@ -21,6 +21,7 @@ import { isIP, type Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 
 import { anthropicAdapter } from "../providers/anthropic.js";
+import { createAnthropicToolResultTransformer } from "../providers/anthropic-transform.js";
 import {
   sanitizeDownstreamResponseHeaders,
   type OutgoingHeaders,
@@ -38,6 +39,17 @@ import {
   defaultOptimizationMiddleware,
   type ProxyOptimizationMiddleware,
 } from "./optimization.js";
+import {
+  resolveTransformationMiddleware,
+  resolveTransformationOptions,
+} from "./transformation.js";
+import type {
+  ProviderRequestTransformer,
+  ProxyTransformationMiddleware,
+  ProxyTransformationOptions,
+  ResolvedToolResultConfig,
+  ResolvedTransformation,
+} from "./transformation-types.js";
 import type {
   ProxyAddress,
   ProxyErrorCategory,
@@ -46,6 +58,7 @@ import type {
   ProxyRequestRecord,
   ProxyRequestStatus,
   ProxyStatus,
+  ProxyTransformationRecord,
 } from "./types.js";
 
 const DEFAULT_HOST = "127.0.0.1";
@@ -90,8 +103,16 @@ export interface LocalProxyOptions {
   /** Grace period for in-flight requests during `stop()`. Defaults to 5 seconds. */
   readonly shutdownGraceMs?: number;
   readonly observability?: ProxyObservabilityOptions;
-  /** Observe-only optimization middleware. Defaults to the built-in observer. */
+  /**
+   * Observe-only optimization middleware. Defaults to the built-in observer.
+   * This middleware never receives request bodies.
+   */
   readonly optimization?: ProxyOptimizationMiddleware;
+  /**
+   * Explicit, opt-in live request transformation configuration. Omitted (or
+   * `mode: "disabled"`) keeps the proxy observe-only.
+   */
+  readonly transformation?: ProxyTransformationOptions;
 }
 
 interface ResolvedConfig {
@@ -104,6 +125,8 @@ interface ResolvedConfig {
   readonly upstreamTimeoutMs: number;
   readonly shutdownGraceMs: number;
   readonly optimization: ProxyOptimizationMiddleware;
+  readonly transformation: ResolvedTransformation;
+  readonly transformer?: ProviderRequestTransformer;
 }
 
 interface RequestState {
@@ -122,6 +145,8 @@ interface RequestState {
   requestStatus: ProxyRequestStatus;
   errorCategory?: ProxyErrorCategory;
   optimizationCandidates: readonly string[];
+  transformed: boolean;
+  transformation?: ProxyTransformationRecord;
   readonly abortController: AbortController;
   upstreamTeardown?: () => void;
   finalized: boolean;
@@ -259,6 +284,11 @@ function resolveOptimization(
     );
   }
   const record = candidate as Record<string, unknown>;
+  if (record["mode"] === "tool-results") {
+    // Live transformation middleware is validated by resolveOptionTransformation
+    // and is not used as an observe-only observer.
+    return defaultOptimizationMiddleware;
+  }
   if (
     record["mode"] !== "observe-only" ||
     typeof record["name"] !== "string" ||
@@ -270,6 +300,36 @@ function resolveOptimization(
     );
   }
   return middleware;
+}
+
+/**
+ * Resolves live transformation configuration. The explicit `transformation`
+ * option and a legacy `optimization` middleware that requests live
+ * transformation cannot both be supplied.
+ */
+function resolveOptionTransformation(
+  optimization: ProxyOptimizationMiddleware | ProxyTransformationMiddleware | undefined,
+  transformation: ProxyTransformationOptions | undefined,
+): ResolvedTransformation {
+  if (
+    optimization !== undefined &&
+    (optimization as unknown as Record<string, unknown>)["mode"] === "tool-results" &&
+    transformation !== undefined
+  ) {
+    throw new ProxyConfigurationError(
+      "invalid-transformation",
+      "transformation must not be configured through both optimization and transformation options",
+    );
+  }
+  if (optimization !== undefined && transformation === undefined) {
+    const viaMiddleware = resolveTransformationMiddleware(
+      optimization as ProxyTransformationMiddleware,
+    );
+    if (viaMiddleware !== undefined) {
+      return viaMiddleware;
+    }
+  }
+  return resolveTransformationOptions(transformation);
 }
 
 function readOptimizationCandidates(observation: unknown): readonly string[] {
@@ -448,6 +508,8 @@ function sendErrorResponse(
 export class LocalProxy {
   private readonly config: ResolvedConfig;
   private readonly observability: ProxyObservability;
+  private transformer: ProviderRequestTransformer | undefined;
+  private storageReady = false;
   private server: Server | undefined;
   private startPromise: Promise<ProxyAddress> | undefined;
   private stopPromise: Promise<void> | undefined;
@@ -512,6 +574,10 @@ export class LocalProxy {
     );
     const upstreamBaseUrl = resolveUpstreamBaseUrl(provider, options.upstreamBaseUrl);
     const optimization = resolveOptimization(options.optimization);
+    const transformation = resolveOptionTransformation(
+      options.optimization,
+      options.transformation,
+    );
     this.observability = createProxyObservability(options.observability ?? {});
     this.config = {
       host,
@@ -523,6 +589,7 @@ export class LocalProxy {
       upstreamTimeoutMs,
       shutdownGraceMs,
       optimization,
+      transformation,
     };
   }
 
@@ -531,9 +598,23 @@ export class LocalProxy {
     return this.config.provider;
   }
 
-  /** Current proxy mode. This foundation is always observe-only. */
+  /** Current proxy mode. Defaults to observe-only unless explicitly enabled. */
   get mode(): ProxyMode {
-    return "observe-only";
+    return this.config.transformation.mode === "enabled"
+      ? "tool-results"
+      : "observe-only";
+  }
+
+  /** True when live tool-result transformation is configured. */
+  get transformationEnabled(): boolean {
+    return this.config.transformation.mode === "enabled";
+  }
+
+  /** Resolved tool-result transformation configuration, when enabled. */
+  get toolResultConfig(): ResolvedToolResultConfig | undefined {
+    return this.config.transformation.mode === "enabled"
+      ? this.config.transformation.toolResults
+      : undefined;
   }
 
   /** Actual listening address, or `undefined` when stopped. */
@@ -551,6 +632,7 @@ export class LocalProxy {
     if (this.listening === undefined) {
       return undefined;
     }
+    const mode = this.mode;
     return {
       name: "skimroom",
       version: VERSION,
@@ -558,8 +640,8 @@ export class LocalProxy {
       provider: this.config.provider.id,
       providerName: this.config.provider.displayName,
       address: this.listening.url,
-      mode: "observe-only",
-      optimization: "none",
+      mode,
+      optimization: mode === "tool-results" ? "tool-results" : "none",
       uptimeMs: Date.now() - this.startedAtMs,
     };
   }
@@ -585,6 +667,7 @@ export class LocalProxy {
   }
 
   private async listen(): Promise<ProxyAddress> {
+    await this.prepareTransformation();
     const server = createServer((req, res) => {
       void this.handleRequest(req, res);
     });
@@ -736,6 +819,126 @@ export class LocalProxy {
     this.listening = undefined;
   }
 
+  private async prepareTransformation(): Promise<void> {
+    this.transformer = undefined;
+    this.storageReady = false;
+    if (this.config.transformation.mode !== "enabled") {
+      return;
+    }
+    const toolResults = this.config.transformation.toolResults;
+    if (toolResults.storage !== undefined) {
+      const storage = toolResults.storage as {
+        initialize?: () => Promise<void> | void;
+      };
+      if (typeof storage.initialize === "function") {
+        try {
+          await storage.initialize();
+          this.storageReady = true;
+        } catch {
+          // Durable storage is unavailable. Keep serving requests; lossy
+          // transformations cannot be applied without guaranteed retention.
+          this.storageReady = false;
+        }
+      } else {
+        // A custom store without an initialize hook is assumed ready.
+        this.storageReady = true;
+      }
+    }
+    if (this.config.provider.id === "anthropic") {
+      this.transformer = createAnthropicToolResultTransformer(
+        this.storageReady || toolResults.storage === undefined
+          ? toolResults
+          : {
+              strategies: toolResults.strategies,
+              minInputBytes: toolResults.minInputBytes,
+              minSavingsBytes: toolResults.minSavingsBytes,
+              minSavingsRatio: toolResults.minSavingsRatio,
+            },
+      );
+    }
+  }
+
+  private async transformRequest(
+    state: RequestState,
+    validated: ValidatedProviderRequest,
+  ): Promise<{ readonly body: Buffer; readonly record?: ProxyTransformationRecord }> {
+    const original: {
+      readonly body: Buffer;
+      readonly record?: ProxyTransformationRecord;
+    } = {
+      body: validated.body,
+    };
+    if (this.config.transformation.mode !== "enabled") {
+      return original;
+    }
+    const transformer = this.transformer;
+    if (transformer === undefined || !transformer.supportsRoute(validated.route.id)) {
+      return original;
+    }
+    const toolResults = this.config.transformation.toolResults;
+    // When a configured store failed initialization, lossy strategies are
+    // unavailable. Lossless JSON compaction may still run.
+    const effectiveConfig =
+      this.storageReady || toolResults.storage === undefined
+        ? toolResults
+        : {
+            strategies: toolResults.strategies,
+            minInputBytes: toolResults.minInputBytes,
+            minSavingsBytes: toolResults.minSavingsBytes,
+            minSavingsRatio: toolResults.minSavingsRatio,
+          };
+    const effectiveTransformer =
+      effectiveConfig === toolResults
+        ? transformer
+        : createAnthropicToolResultTransformer(effectiveConfig);
+    const started = performance.now();
+    try {
+      const outcome = await effectiveTransformer.transform(validated.body, {
+        requestId: state.requestId,
+        requestBytes: validated.body.length,
+        signal: state.abortController.signal,
+      });
+      if (state.finalized || state.abortController.signal.aborted) {
+        return original;
+      }
+      if (outcome.kind === "transformed") {
+        const record: ProxyTransformationRecord = {
+          ...outcome.record,
+          requestBytesAfter: outcome.body.length,
+        };
+        state.transformed = true;
+        state.transformation = record;
+        return { body: outcome.body, record };
+      }
+      state.transformation = outcome.record;
+      return { body: validated.body, record: outcome.record };
+    } catch {
+      // Transformation failures are fail-open: forward the original bytes.
+      const elapsed = Math.max(0, performance.now() - started);
+      if (state.finalized || state.abortController.signal.aborted) {
+        return original;
+      }
+      const record: ProxyTransformationRecord = {
+        kind: "tool-results",
+        examinedToolResults: 0,
+        ineligibleToolResults: {
+          failed: 0,
+          nonStringContent: 0,
+          unsupported: 0,
+          belowMinInputBytes: 0,
+          alreadyOptimized: 0,
+        },
+        eligibleToolResults: 0,
+        optimizedToolResults: 0,
+        outcomes: [],
+        outcomesTruncated: false,
+        durationMs: elapsed,
+      };
+      state.transformation = record;
+      return { body: validated.body, record };
+    }
+  }
+
   private toStartupError(error: Error): ProxyStartupError {
     const code = (error as NodeJS.ErrnoException).code;
     const target = `${this.config.host}:${String(this.config.port)}`;
@@ -781,6 +984,7 @@ export class LocalProxy {
       responseBytes: 0,
       requestStatus: "completed",
       optimizationCandidates: [],
+      transformed: false,
       abortController,
       finalized: false,
     };
@@ -1009,7 +1213,41 @@ export class LocalProxy {
       return;
     }
 
-    this.forwardToUpstream(res, state, startedAt, validated);
+    const transformed = await this.transformRequest(state, validated);
+    if (this.isRequestCancelled(state, res)) {
+      this.finishCancelledRequest(res, state, startedAt);
+      return;
+    }
+
+    this.forwardToUpstream(res, state, startedAt, validated, transformed.body);
+  }
+
+  /**
+   * Re-reads mutable lifecycle state through a helper so the compiler cannot
+   * assume it is unchanged across an `await`: abort listeners and response
+   * handlers may have finalized the request while transformation was running.
+   */
+  private isRequestCancelled(state: RequestState, res: ServerResponse): boolean {
+    const current: { finalized: boolean; aborted: boolean } = {
+      finalized: state.finalized,
+      aborted: state.abortController.signal.aborted,
+    };
+    return current.finalized || current.aborted || res.destroyed;
+  }
+
+  private finishCancelledRequest(
+    res: ServerResponse,
+    state: RequestState,
+    startedAt: number,
+  ): void {
+    if (!state.finalized) {
+      state.requestStatus = "aborted";
+      state.errorCategory = "client-disconnected";
+      this.finalize(state, startedAt);
+    }
+    if (!res.destroyed) {
+      res.destroy();
+    }
   }
 
   private handleStatusRequest(
@@ -1140,12 +1378,13 @@ export class LocalProxy {
     state: RequestState,
     startedAt: number,
     validated: ValidatedProviderRequest,
+    body: Buffer = validated.body,
   ): void {
     const adapter = this.config.provider;
     const target = new URL(validated.upstreamPath, this.config.upstreamBaseUrl);
     const headers: OutgoingHeaders = {
       ...validated.headers,
-      "content-length": String(validated.body.length),
+      "content-length": String(body.length),
     };
     const requestOptions = {
       method: validated.route.method,
@@ -1295,7 +1534,7 @@ export class LocalProxy {
       }
     });
 
-    upstreamReq.end(validated.body);
+    upstreamReq.end(body);
   }
 
   private finalize(state: RequestState, startedAt: number): void {
@@ -1320,10 +1559,13 @@ export class LocalProxy {
       responseBytes: state.responseBytes,
       durationMs,
       streaming: state.streaming,
-      optimizationMode: "observe-only",
-      transformed: false,
+      optimizationMode: this.mode,
+      transformed: state.transformed,
       optimizationCandidates: state.optimizationCandidates,
       startedAt: state.startedAt,
+      ...(state.transformation === undefined
+        ? {}
+        : { transformation: state.transformation }),
       ...(state.model === undefined ? {} : { model: state.model }),
       ...(state.responseStatus === undefined
         ? {}
