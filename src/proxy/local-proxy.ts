@@ -322,9 +322,7 @@ function resolveOptionTransformation(
     );
   }
   if (optimization !== undefined && transformation === undefined) {
-    const viaMiddleware = resolveTransformationMiddleware(
-      optimization as ProxyTransformationMiddleware,
-    );
+    const viaMiddleware = resolveTransformationMiddleware(optimization);
     if (viaMiddleware !== undefined) {
       return viaMiddleware;
     }
