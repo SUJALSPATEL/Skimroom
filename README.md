@@ -7,14 +7,16 @@ the content means, and to report measurements instead of claims.
 Skimroom is at an early stage. The current release implements the core optimization engine, two
 strategies, reversible retention of original content, durable storage, token measurement with an
 optional model-aware OpenAI-compatible token estimator, a **local proxy foundation** for the
-Anthropic Messages API (loopback-only, observe-only by default, streaming-preserving) with
-**opt-in, reversible live optimization of eligible Anthropic `tool_result` content**, and a
-**native read-only MCP server over STDIO** for bounded context retrieval from the shared durable
-store (`skimroom/mcp` export and `skimroom mcp serve`), plus a **session-scoped Claude Code
-wrapper** (`skimroom wrap claude`) and read-only **environment diagnostics** (`skimroom doctor`).
-The proxy does not transform any other request content and does not support OpenAI or Google
-transformations. A dashboard and framework middleware described in [ARCHITECTURE.md](ARCHITECTURE.md)
-are planned and are **not** available yet; there is no Codex wrapper.
+Anthropic Messages API and the OpenAI Responses API (loopback-only, observe-only by default,
+streaming-preserving) with **opt-in, reversible live optimization of eligible Anthropic
+`tool_result` content**, and a **native read-only MCP server over STDIO** for bounded context
+retrieval from the shared durable store (`skimroom/mcp` export and `skimroom mcp serve`), plus
+session-scoped **Claude Code** (`skimroom wrap claude`) and **Codex** (`skimroom wrap codex`)
+wrappers and read-only **environment diagnostics** (`skimroom doctor`) for both agents. OpenAI
+Responses API traffic is **observe-only**: Skimroom forwards it byte-for-byte and applies no
+OpenAI request optimization or streaming transformation. A dashboard, framework middleware, and
+request transformations for providers other than Anthropic are planned and are **not** available
+yet; there is no Google adapter or Gemini wrapper.
 
 ## What works today
 
@@ -47,13 +49,16 @@ are planned and are **not** available yet; there is no Codex wrapper.
   optimization results, tokenizer initialization/throughput/overhead, and durable storage
   scalability at 100–10,000 entries. Methodology and measured results are in
   [docs/benchmarks.md](docs/benchmarks.md).
-- A **Skimroom Local Proxy** foundation for the Anthropic Messages API: loopback-only HTTP
-  proxy using native Node HTTP, transparent forwarding of original request bytes and headers
-  with sanitization, faithful streaming passthrough with backpressure and cancellation
-  propagation, provider-shaped errors, content-free in-memory observability, and an
-  observe-only optimization middleware extension point. **Observe-only is the default**; an
-  explicit opt-in mode optimizes eligible plain-string `tool_result` content before forwarding
-  (see [Live tool-result optimization](#live-tool-result-optimization-opt-in-reversible)).
+- A **Skimroom Local Proxy** foundation for the Anthropic Messages API and the OpenAI Responses
+  API: loopback-only HTTP proxy using native Node HTTP, transparent forwarding of original
+  request bytes and headers with sanitization, faithful streaming passthrough with backpressure
+  and cancellation propagation, provider-shaped errors, content-free in-memory observability,
+  and an observe-only optimization middleware extension point. The Anthropic path supports
+  **observe-only by default** and an explicit opt-in mode that optimizes eligible plain-string
+  `tool_result` content before forwarding (see
+  [Live tool-result optimization](#live-tool-result-optimization-opt-in-reversible)). The
+  OpenAI Responses adapter (`POST /v1/responses`) is used by `skimroom wrap codex` and is always
+  observe-only in this release; no OpenAI request or response transformation exists.
 - A **native read-only MCP server over STDIO** using the official MCP TypeScript SDK v2
   (`@modelcontextprotocol/server` `2.6.0`): `retrieve_original` (bounded, UTF-8-safe paginated
   retrieval; 16 KiB default, 64 KiB maximum), `inspect_reference`, and `storage_statistics`,
@@ -69,13 +74,22 @@ are planned and are **not** available yet; there is no Codex wrapper.
   the proxy and removes the temporary files. Observe-only by default; opt-in reversible
   optimization with `--optimize-tool-results --storage-dir <dir>`. No Claude Code configuration
   file is modified and no detached daemon is left running.
+- A **session-scoped Codex wrapper** (`skimroom wrap codex`) that detects the installed Codex
+  CLI, checks version compatibility, validates Codex authentication without reading `auth.json`,
+  detects conflicting custom-provider configuration, starts the local proxy in the same process
+  with the OpenAI Responses provider adapter, passes session-scoped `-c`/`--config` overrides
+  (provider pointing at the proxy with `wire_api = "responses"` and `supports_websockets =
+false`, plus the Skimroom MCP server only when a durable directory is configured), forwards
+  Codex arguments after `--` unchanged, and then stops the proxy. **Observe-only**: OpenAI
+  Responses API requests are forwarded unchanged; no Codex configuration file, `CODEX_HOME`, or
+  authentication state is modified.
 - **`skimroom doctor`**: read-only diagnostics for the Skimroom installation, Node runtime,
-  Claude Code discovery, authentication compatibility, conflicting provider configuration,
-  proxy readiness, durable storage, and MCP integration, reported as `PASS`, `WARNING`,
-  `FAIL`, or `NOT CONFIGURED`. Doctor never prints credential values, creates directories, or
-  edits settings.
+  Claude Code and Codex discovery, authentication compatibility, conflicting provider
+  configuration, proxy readiness, durable storage, and MCP integration, reported as `PASS`,
+  `WARNING`, `FAIL`, or `NOT CONFIGURED`. Doctor never prints credential values, reads
+  `auth.json`, creates directories, or edits settings.
 - A `skimroom` executable with `--version`, `--help`, `proxy start`, `proxy status`,
-  `mcp serve`, `wrap claude`, and `doctor`.
+  `mcp serve`, `wrap claude`, `wrap codex`, and `doctor`.
 
 ## Requirements
 
@@ -305,13 +319,24 @@ console.log(proxy.records); // content-free metadata records
 await proxy.stop();
 ```
 
-- **Supported routes:** `POST /v1/messages` and `POST /v1/messages/count_tokens`. Request
-  paths, query strings, headers (including `x-api-key`/`Authorization`,
-  `anthropic-version`, `anthropic-beta`), and body bytes are forwarded unchanged, except that
-  hop-by-hop headers and forwarding headers (`Host`, `Forwarded`, `Via`, `X-Forwarded-*`, and
-  similar) are stripped; requests whose incoming `Host` header is missing or not a loopback
-  host are rejected locally. Unsupported routes and methods receive local JSON errors without
-  contacting upstream.
+- **Supported routes:** Provider adapters declare their routes; the shared transport forwards
+  matching requests unchanged.
+  - Anthropic adapter: `POST /v1/messages` and `POST /v1/messages/count_tokens`. Request paths,
+    query strings, headers (including `x-api-key`/`Authorization`,
+    `anthropic-version`, `anthropic-beta`), and body bytes are forwarded unchanged, except that
+    hop-by-hop headers and forwarding headers (`Host`, `Forwarded`, `Via`, `X-Forwarded-*`, and
+    similar) are stripped; requests whose incoming `Host` header is missing or not a loopback
+    host are rejected locally.
+  - OpenAI Responses adapter (`src/providers/openai.ts`, used by `skimroom wrap codex` and
+    `doctor`): `POST /v1/responses` only. The JSON body is forwarded byte-for-byte (model ids,
+    input items, instructions, tools, reasoning configuration, `previous_response_id`,
+    multimodal inputs, metadata, and query strings are untouched). Both `Authorization: Bearer`
+    and `api-key` authentication headers are accepted and forwarded verbatim; credentials are
+    never logged or stored. Requests are never translated to/from Chat Completions or Anthropic
+    Messages and never retried automatically. No other OpenAI endpoint is declared: retrieval,
+    model discovery, and unknown paths/methods receive local JSON errors without contacting
+    upstream. The standalone `skimroom proxy start` command runs the Anthropic provider; the
+    OpenAI adapter runs inside `skimroom wrap codex` (no `--provider` CLI option exists yet).
 - **Responses and streaming:** status codes, provider error bodies, and provider headers such
   as `request-id` and `retry-after` are preserved. Responses (including SSE) are piped without
   parsing or re-serialization, so bytes, SSE framing, comments, pings, and whitespace are
@@ -352,11 +377,15 @@ await proxy.stop();
   ignores late results. Forced-shutdown cancellation is recorded as
   `aborted`/`client-disconnected`. See
   [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md) for decisions and rationale.
-- **Not implemented:** optimization of anything other than eligible `tool_result` string
-  content, OpenAI/Google adapters or transformations, daemon mode, configuration files,
-  persistent observability, token counting in the proxy, and agent wrappers
-  (`wrap claude`/`wrap codex`). See
-  [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md) for decisions and rationale.
+- **Not implemented:** request transformations for OpenAI Responses API traffic (the OpenAI
+  path is observe-only), Anthropic request optimization beyond eligible `tool_result` string
+  content, a Google adapter, a WebSocket proxy transport, daemon mode, configuration files,
+  persistent observability, token counting in the proxy, and a public standalone CLI mode that
+  selects the OpenAI provider. See
+  [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md),
+  [docs/adr/0007-live-tool-result-optimization.md](docs/adr/0007-live-tool-result-optimization.md),
+  and [docs/adr/0009-codex-integration.md](docs/adr/0009-codex-integration.md) for decisions
+  and rationale.
 
 ### Live tool-result optimization (opt-in, reversible)
 
@@ -725,22 +754,29 @@ fails.
   never values), and conflicting provider configuration (environment, managed settings, user
   and project settings; endpoints are reduced to their origin).
 - **Proxy readiness:** loopback binding, loopback listener bindability, default port 8787
-  availability (warning only; wrapping uses an ephemeral port), Anthropic provider adapter.
+  availability (warning only; wrapping uses an ephemeral port), Anthropic and OpenAI provider
+  adapters.
 - **Durable storage:** `SKIMROOM_STORAGE_DIR` configuration, path validity, accessibility,
   existing index state. Doctor never creates the directory; a missing directory is reported as a
   warning when its parent is writable, so `wrap --storage-dir` can create it later.
 - **MCP integration:** CLI entrypoint for `mcp serve`, MCP runtime dependency, durable storage
   for MCP.
+- **Codex:** executable discovery, version compatibility against the minimum supported version,
+  `CODEX_HOME` availability (never created), authentication mode via `codex login status` and
+  environment variable names only (never values, never `auth.json`), provider configuration
+  conflicts, custom base URL conflicts reported without values, and session MCP integration
+  compatibility. See [Codex integration](#codex-integration-skimroom-wrap-codex-and-skimroom-doctor).
 
 Doctor does not edit system settings or agent configuration, does not print complete
-`claude auth status` output, and does not call any upstream API.
+`claude auth status` or `codex login status` output, and does not call any upstream API.
 
 #### Limits of the session wrapper
 
 - Only Claude Code CLI sessions started through `skimroom wrap claude` are routed through the
   proxy and get the session MCP registration. The Claude Code desktop app, VS Code extension
   sessions, and Claude Code sessions started independently are **not** intercepted.
-- The wrapper does not configure Codex or any other agent.
+- The wrapper does not configure any agent other than Claude Code; use
+  [`skimroom wrap codex`](#codex-integration-skimroom-wrap-codex-and-skimroom-doctor) for Codex.
 - Managed enterprise policies that forbid custom endpoints or gateway credentials cause a
   refusal, not a workaround.
 - Request-level verification that a subscription credential would work through a custom gateway
@@ -748,6 +784,242 @@ Doctor does not edit system settings or agent configuration, does not print comp
 - The wrapper passes a temporary settings file; it does not edit or replace your existing
   settings, so a project or user setting that intentionally points elsewhere is overridden only
   for the session (and only with `--override-base-url` for explicit endpoints).
+
+### Codex integration (`skimroom wrap codex` and `skimroom doctor`)
+
+`skimroom wrap codex` runs one interactive Codex CLI session behind a programmatically managed
+Skimroom local proxy using the OpenAI Responses provider adapter. All routing and MCP
+configuration is passed to the Codex child process as **session-scoped `-c`/`--config`
+overrides**: no Codex configuration file, `CODEX_HOME`, project `.codex/config.toml`, existing
+MCP configuration, or authentication file is modified, and no detached daemon is started. The
+session is **observe-only**: OpenAI Responses API requests are forwarded unchanged and no
+codex-specific compression or request optimization is applied. See
+[docs/adr/0009-codex-integration.md](docs/adr/0009-codex-integration.md) for the design record.
+
+```bash
+skimroom doctor
+# observe-only session (default): proxy forwards Responses API traffic unchanged
+skimroom wrap codex
+# observe-only with durable storage shared by the proxy and the session MCP server
+skimroom wrap codex --storage-dir ./.skimroom
+# Codex arguments go after `--` and are forwarded unchanged and in order
+skimroom wrap codex -- --continue
+skimroom wrap codex -- --model <model>
+skimroom wrap codex -- --sandbox workspace-write
+# full options
+skimroom wrap codex --help
+```
+
+**What the wrapper does, in order**
+
+1. Validates Skimroom options (Skimroom options are recognized only before `--`; Codex
+   arguments after `--` are forwarded verbatim). Anthropic tool-result optimization flags
+   (`--optimize-tool-results`, `--tool-result-*`, `--override-base-url`) are rejected for
+   Codex instead of being ignored.
+2. Detects the installed Codex CLI on `PATH` (native executable preferred; on Windows
+   `.exe`/`.com` first, then `.cmd`/`.bat` shims launched through `cmd.exe` with a quoted
+   argument string; arguments that cannot be passed safely are rejected rather than
+   interpolated) and probes `codex --version`. Codex older than **0.20.0** is refused.
+3. Checks `CODEX_HOME` availability (never creates it), reads authentication status only through
+   `codex login status` (the raw output is classified and discarded; `auth.json` is never read),
+   and selects a session auth plan (see below).
+4. Inspects conflicting provider configuration: a custom `model_provider`, `openai_base_url`, or
+   inline `model_providers` in the user config, unreadable user/project config, and forwarded
+   `-c`/`--config` provider or `mcp_servers.skimroom` overrides. Existing unrelated provider
+   tables, project config, and `OPENAI_BASE_URL` are reported as notes only.
+5. Resolves durable storage. `--storage-dir` resolves relative paths against the current
+   directory; an absolute `SKIMROOM_STORAGE_DIR` is used when the flag is omitted. If a
+   directory is configured it is initialized before the proxy starts.
+6. Starts the existing `LocalProxy` in-process on `127.0.0.1` (ephemeral port by default) with
+   the OpenAI Responses provider adapter and waits until it listens.
+7. Resolves the installed Skimroom CLI entrypoint when durable storage is configured, so the
+   session MCP server can be registered with the same absolute directory.
+8. Builds the session-scoped Codex arguments: `-c` overrides for the `skimroom` model provider
+   and provider selection, plus `-c mcp_servers.skimroom=...` only when durable storage is
+   configured, followed by the forwarded Codex arguments unchanged.
+9. Launches Codex with inherited STDIN/STDOUT/STDERR, printing the proxy address, mode, and
+   notes. The child inherits a copy of the parent environment; the parent environment is never
+   modified and no `CODEX_HOME` override is injected.
+10. Waits for Codex to exit (Ctrl+C reaches Codex directly and the parent returns Codex's actual
+    status; SIGTERM is forwarded to the child), stops the proxy gracefully, removes any
+    temporary files, and returns Codex's actual exit code (or `128 + signal` when it was
+    terminated by a signal).
+
+If any step before launch fails, Codex is not started.
+
+**Example output**
+
+```text
+✓ Environment validated
+✓ Codex detected (codex-cli 0.172.0)
+✓ Authentication compatible (OPENAI_API_KEY environment variable)
+✓ Local proxy started
+✓ Durable storage ready (/work/project/.skimroom)
+✓ Skimroom MCP configured for this session
+Mode: Observe-only (no transformations)
+Provider: OpenAI
+Proxy: http://127.0.0.1:51234
+...
+Starting Codex...
+```
+
+Without durable storage the wrapper prints
+`• Skimroom MCP not registered: no durable storage configured, so retrieval is unavailable in
+this session` and does not register `mcp_servers.skimroom`.
+
+#### Provider configuration strategy (session-scoped)
+
+Skimroom selects a **session-scoped custom provider** named `skimroom`, passed via `-c` overrides
+(Codex CLI `-c`/`--config` values take precedence over `config.toml` for that process, and the
+file itself is never edited):
+
+```toml
+model_providers.skimroom = { name = "Skimroom", base_url = "http://127.0.0.1:<port>/v1", wire_api = "responses", supports_websockets = false, env_key = "OPENAI_API_KEY" }
+model_provider = "skimroom"
+```
+
+- `wire_api = "responses"` selects the OpenAI Responses API; `supports_websockets = false`
+  explicitly disables WebSocket transport because Skimroom does not implement a WebSocket proxy.
+- For a stored Codex sign-in the provider is configured with `requires_openai_auth = true`
+  instead of `env_key`.
+- The built-in OpenAI provider with `openai_base_url` is intentionally **not** used: Codex CLI
+  0.172.0 attempts WebSocket transport for the built-in OpenAI provider, and Skimroom has no
+  WebSocket proxy. See the ADR for the comparison.
+- Existing model selection, approval policies, sandbox configuration, project trust, and
+  unrelated provider tables in `config.toml` are preserved. Skimroom passes separate `-c` flags
+  for distinct top-level keys rather than relying on array/table merging, and forwarded Codex
+  arguments follow the session overrides unchanged and in order.
+- Skimroom never silently replaces a third-party gateway or custom provider. Conflicts require
+  an explicit decision:
+
+| Existing configuration                                                                                                      | Result                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `model_provider` set to a custom id other than `openai`/`skimroom`                                                          | Refuses to launch; re-run with `--override-provider` to acknowledge for this session only.                   |
+| `openai_base_url` set in config, or inline `model_providers` key                                                            | Refuses to launch; re-run with `--override-provider` to acknowledge for this session only.                   |
+| Forwarded `-c` argument overriding `model_provider`, `model_providers*`, or `openai_base_url`                               | Refuses to launch unless `--override-provider` is passed (a later `-c` would override the session provider). |
+| Forwarded `-c` argument configuring `mcp_servers.skimroom` while durable storage is configured                              | Always refused; remove the forwarded `-c` so the Skimroom MCP registration is not shadowed.                  |
+| Unreadable user or project `config.toml`                                                                                    | Always refused; conflicts cannot be ruled out.                                                               |
+| `model_provider = "openai"`, other provider tables, existing `mcp_servers.*` entries, project config, `OPENAI_BASE_URL` env | Compatible; reported as notes only and left untouched.                                                       |
+
+Base URL values are never printed. What the wrapper cannot verify is stated: the actual
+effective provider is chosen by Codex itself, so confirm it in the session (see
+[Verifying routing](#verifying-routing-and-stopping-the-codex-session)).
+
+#### Authentication requirements (important)
+
+Codex API-key variables are not the same as a ChatGPT subscription login. Skimroom preserves the
+existing Codex authentication state and never switches billing mode on its own:
+
+| Situation                                                                     | Status                                    | Notes                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stored ChatGPT sign-in (`codex login status` reports ChatGPT)                 | Preserved (`requires_openai_auth = true`) | Skimroom never reads or copies `auth.json`. **ChatGPT-subscription authentication through the local proxy has not been request-level verified**; if requests fail authentication, change authentication yourself. Skimroom will not switch modes or run login/logout. |
+| Stored API key in Codex                                                       | Preserved (`requires_openai_auth = true`) | Existing stored credential is used; environment API keys are noted as not used by the session provider.                                                                                                                                                               |
+| `OPENAI_API_KEY` environment variable (no stored sign-in)                     | Supported (`env_key = "OPENAI_API_KEY"`)  | Inherited unchanged; billed as OpenAI API usage. Never logged or copied.                                                                                                                                                                                              |
+| `CODEX_API_KEY` environment variable (no stored sign-in, no `OPENAI_API_KEY`) | Supported (`env_key = "CODEX_API_KEY"`)   | Inherited unchanged; never logged or copied.                                                                                                                                                                                                                          |
+| `CODEX_ACCESS_TOKEN` alone (no stored sign-in, no API-key variable)           | **Not supported**                         | Skimroom cannot verify that Codex attaches `CODEX_ACCESS_TOKEN` to custom-provider requests. The wrapper refuses to launch before starting the proxy.                                                                                                                 |
+| No stored sign-in and neither API-key variable                                | **Refused**                               | Run `codex login` yourself or set `OPENAI_API_KEY`/`CODEX_API_KEY`. Skimroom never runs login/logout and never writes credentials.                                                                                                                                    |
+
+Skimroom never prints API keys or tokens, never reads or prints `auth.json`, never copies tokens
+into temporary files, never generates or injects credentials, never runs `codex login` or
+`codex logout`, never changes saved credentials, and never silently switches from ChatGPT
+subscription authentication to API-key billing. The login status probe discards Codex's raw
+output because it may contain masked credential fragments. Where a credential cannot be verified
+without exposing it or without an actual request (the subscription path), the wrapper reports the
+limitation honestly rather than claiming it works.
+
+#### Observe-only behavior and MCP retrieval
+
+- **No OpenAI request transformations.** The Codex wrapper does not apply the Anthropic
+  `tool_result` transformation to OpenAI Responses API inputs. It does not rewrite input items,
+  compress function outputs, modify tool schemas, rewrite `previous_response_id` references,
+  modify reasoning items, or rewrite streamed output. No token-savings claim is made for Codex
+  traffic.
+- **Transparent forwarding.** Requests to `POST /v1/responses` are forwarded byte-for-byte with
+  their headers; streaming SSE responses are piped without parsing or re-serialization, preserving
+  event payload bytes, event ordering, comments/keep-alives, status, and relevant headers.
+- **MCP retrieval where registered.** When durable storage is configured, the session registers
+  `mcp_servers.skimroom` so Codex can use the Skimroom MCP tools (`retrieve_original`,
+  `inspect_reference`, `storage_statistics`) against the same durable directory. Because no
+  OpenAI request transformation retains new originals in this release, the server exposes only
+  content already retained in that directory (for example by another Skimroom process explicitly
+  configured with it), and the wrapper does not claim that OpenAI traffic produced retrievable
+  references.
+
+#### Session-scoped MCP registration
+
+When durable storage is configured, the wrapper prepends one more override:
+
+```toml
+mcp_servers.skimroom = { command = "<node executable>", args = ["<installed Skimroom CLI entrypoint>", "mcp", "serve", "--storage-dir", "<absolute storage directory>"] }
+```
+
+- The directory is the same absolute durable directory the proxy starts with (initialized before
+  launch; failures stop the wrapper before Codex starts).
+- `codex mcp add` is **not** used because it permanently modifies user configuration, and no
+  temporary `CODEX_HOME` is created because that would isolate the user's existing login
+  credentials and session state. Existing MCP servers are not replaced or dropped; only
+  `mcp_servers.skimroom` is overridden for the session.
+- Without durable storage, no MCP registration is made and the wrapper prints that retrieval is
+  unavailable. Observe-only wrapping works without durable storage.
+- If a forwarded `-c` argument would shadow `mcp_servers.skimroom` while storage is configured,
+  the wrapper stops and explains the conflict rather than silently dropping the integration.
+
+#### Supported versions and platforms
+
+- **Codex CLI:** minimum supported version `0.20.0`; validated reference version `codex-cli
+0.172.0`. Newer versions are accepted by version check but not individually guaranteed;
+  behavior changes to Codex flags or provider configuration require re-verification.
+- **Operating systems:** Windows, Linux, and macOS, on Node.js 22 or 24.
+- **Unsupported:** WebSocket Responses transport (always disabled in the session provider),
+  Codex Desktop or IDE sessions, independently started Codex sessions, `CODEX_ACCESS_TOKEN`-only
+  authentication, and Codex older than `0.20.0`.
+
+#### Verifying routing and stopping the Codex session
+
+Skimroom does not claim the proxy is in use merely because the session started. Confirm in the
+Codex session that the effective model provider is `skimroom` (for example via the Codex startup
+banner, `/status`/debug output where available in your Codex version, or `codex debug`), and that
+requests work with your existing authentication. The wrapper prints the exact proxy URL and the
+provider overrides it passes. Managed or project configuration could still affect effective
+settings; if routing appears wrong, do not send sensitive traffic until you have verified it.
+
+To stop, exit Codex normally (or press Ctrl+C once — it goes to Codex directly). The proxy is
+stopped and any temporary files removed when Codex exits. Sending SIGTERM to the wrapper is
+forwarded to Codex; the wrapper waits for Codex to exit and cleans up afterwards.
+
+#### `skimroom doctor` for Codex
+
+Run `skimroom doctor` before wrapping. Codex checks report: executable discovery, `codex
+--version` compatibility against `0.20.0`, `CODEX_HOME` availability (never created),
+authentication mode from `codex login status` and environment variable **names** (never values,
+never `auth.json`), provider configuration conflicts (custom provider, base URL conflicts
+without values, unreadable config), session MCP integration compatibility with durable storage,
+and OpenAI provider adapter availability. Doctor is read-only: it creates no directory, writes no
+configuration, modifies no `CODEX_HOME`, and contacts no upstream.
+
+#### Limits of the Codex wrapper
+
+- Only Codex CLI sessions started through `skimroom wrap codex` are routed through the proxy and
+  receive the session MCP registration. The Codex Desktop app, IDE integrations, and Codex
+  sessions started independently are **not** intercepted.
+- There is no OpenAI Responses API request or streaming optimization in this release, no token
+  savings claim for Codex traffic, and no WebSocket proxy.
+- ChatGPT-subscription authentication through the local proxy is preserved but not request-level
+  verified; it is reported as a limitation, not claimed as supported.
+- The wrapper does not edit or replace existing Codex configuration; provider/endpoint conflicts
+  are resolved only by explicit user choice (`--override-provider` or removing a forwarded `-c`).
+
+#### Differences from `skimroom wrap claude`
+
+| Aspect                  | `wrap claude`                                                                                                            | `wrap codex`                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Provider API            | Anthropic Messages API (`POST /v1/messages`, `/v1/messages/count_tokens`)                                                | OpenAI Responses API (`POST /v1/responses`)                                                                                          |
+| Optimization            | Observe-only default; opt-in reversible Anthropic `tool_result`                                                          | Always observe-only; optimization flags rejected                                                                                     |
+| Session configuration   | Temporary `--settings` and optional `--mcp-config` files                                                                 | `-c`/`--config` TOML overrides on the CLI; no temp files                                                                             |
+| Authentication          | Requires gateway credential (`ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`/`apiKeyHelper`); subscription-only login refused | Preserves stored Codex sign-in (`requires_openai_auth`) or uses `OPENAI_API_KEY`/`CODEX_API_KEY`; `CODEX_ACCESS_TOKEN` alone refused |
+| Conflict override flag  | `--override-base-url`                                                                                                    | `--override-provider`                                                                                                                |
+| MCP registration format | `mcpServers` JSON in temp `--mcp-config`                                                                                 | `mcp_servers.skimroom` inline TOML table via `-c`                                                                                    |
+| Minimum agent version   | Current documented Claude Code CLI flags                                                                                 | Codex CLI `0.20.0`                                                                                                                   |
 
 ### MCP server (read-only context retrieval over STDIO)
 
@@ -832,13 +1104,14 @@ tools.
 
 #### Agent configuration (manual, opt-in)
 
-Skimroom does not modify agent configuration files. For a single wrapped Claude Code
-session, `skimroom wrap claude` registers the server automatically in a temporary
-`--mcp-config` when a durable directory is configured (see
-[Claude Code integration](#claude-code-integration-skimroom-wrap-claude-and-skimroom-doctor)).
-For any other client, or for a persistent manual setup, configure the server yourself using the
-official MCP commands below. `skimroom` is not yet published to npm; until it is, use a locally
-built repository executable (or an installed local package):
+Skimroom does not modify agent configuration files. For a single wrapped Claude Code or Codex
+session, `skimroom wrap claude` / `skimroom wrap codex` registers the server automatically for
+the session when a durable directory is configured (see
+[Claude Code integration](#claude-code-integration-skimroom-wrap-claude-and-skimroom-doctor) and
+[Codex integration](#codex-integration-skimroom-wrap-codex-and-skimroom-doctor)). For any other
+client, or for a persistent manual setup, configure the server yourself using the official MCP
+commands below. `skimroom` is not yet published to npm; until it is, use a locally built
+repository executable (or an installed local package):
 
 ```bash
 npm run build
@@ -958,7 +1231,7 @@ optional read-only method implemented by the in-memory and durable stores.
   caveats above).
 - **Not implemented:** MCP HTTP server/remote hosting, OAuth or multi-user auth, write/delete/
   clear tools, search/semantic retrieval, crawling, optimization as an MCP tool, automatic
-  agent configuration changes, and agent wrappers.
+  configuration-file edits, and persistent agent configuration changes.
 
 What the engine guarantees:
 
@@ -995,6 +1268,11 @@ What it does not claim:
   session. It cannot intercept the Claude Code desktop app or independently started sessions, and
   it does not change your provider, billing, or credentials. Using an API key or bearer token
   instead of a subscription login means Anthropic Console API usage and billing apply.
+- `skimroom wrap codex` routes only the Codex CLI process it launches and only for that session.
+  It cannot intercept the Codex Desktop app, IDE integrations, or independently started Codex
+  sessions, and it does not change your provider, billing, or credentials. OpenAI Responses API
+  traffic is forwarded unchanged in observe-only mode; no OpenAI request optimization, token
+  savings, or ChatGPT-subscription proxy compatibility claim is made.
 
 ## CLI
 
@@ -1017,19 +1295,28 @@ skimroom wrap claude [--optimize-tool-results] [--storage-dir <path>]
                      [--tool-result-min-savings-ratio <r>] [--host <loopback>] [--port <port>]
                      [--upstream-url <url>] [--override-base-url]
                      [-- <claude arguments>]
+skimroom wrap codex [--storage-dir <path>] [--host <loopback>] [--port <port>]
+                    [--upstream-url <url>] [--override-provider]
+                    [-- <codex arguments>]
 skimroom wrap --help
 skimroom wrap claude --help
+skimroom wrap codex --help
 ```
 
 `proxy start` runs in the foreground and stops gracefully on `SIGINT`/`SIGTERM`. It is
-observe-only unless `--optimize-tool-results` is passed. `proxy status` probes a running
+observe-only unless `--optimize-tool-results` is passed; it runs the Anthropic provider only.
+`proxy status` probes a running
 proxy's loopback status endpoint (default `http://127.0.0.1:8787`) and exits non-zero if none
 is reachable. `mcp serve` runs the native MCP server on STDIO (no HTTP server, daemon, or
 configuration generator) and stops cleanly on client disconnect or `SIGINT`/`SIGTERM`;
 persistent storage must be configured explicitly with `--storage-dir` (precedence) or
-`SKIMROOM_STORAGE_DIR`, with no default directory. `doctor` runs read-only diagnostics.
-`wrap claude` runs one Claude Code session behind a session-scoped local proxy (see
+`SKIMROOM_STORAGE_DIR`, with no default directory. `doctor` runs read-only diagnostics for the
+Skimroom installation, Node runtime, Claude Code, and Codex. `wrap claude` runs one Claude Code
+session behind a session-scoped local proxy (see
 [Claude Code integration](#claude-code-integration-skimroom-wrap-claude-and-skimroom-doctor)).
+`wrap codex` runs one observe-only Codex CLI session behind a session-scoped local proxy using
+the OpenAI Responses adapter (see
+[Codex integration](#codex-integration-skimroom-wrap-codex-and-skimroom-doctor)).
 Other commands are not implemented yet.
 
 ## Development
@@ -1042,7 +1329,22 @@ npm run format:check
 npm test            # Vitest
 npm run benchmark   # byte reduction + storage latency/dedup (no token claims)
 npm run build       # emit dist/
+npm run smoke       # package smoke test of the built CLI and packed tarball (after build)
 npm run check       # typecheck, lint, format check, test, build (not benchmarks)
+```
+
+CI runs these checks on GitHub-hosted Ubuntu, Windows, and macOS runners for Node.js 22 and 24
+(`.github/workflows/ci.yml`), including real-platform wrapper integration tests for executable
+discovery, Windows `.cmd`/`.bat` shims, POSIX signals, inherited streams, cleanup, and proxy
+shutdown.
+
+An optional end-to-end test runs a real Codex CLI behind `skimroom wrap codex` against a local
+mock Responses endpoint (isolated temporary `CODEX_HOME`, dummy API key, no external credits).
+It is skipped unless `SKIMROOM_CODEX_REAL_CLI` points at an installed Codex executable. The
+validated reference is `codex-cli 0.172.0`; newer versions are checked only by version gate.
+
+```bash
+SKIMROOM_CODEX_REAL_CLI=/path/to/codex npx vitest run test/codex-real-cli.test.ts
 ```
 
 Additional benchmarks (run directly with the development-only `tsx` runner; see
@@ -1059,7 +1361,7 @@ The optimization benchmark requires the dev dependency `gpt-tokenizer` (installe
 The tool-result benchmark justifies the default live thresholds over 30 deterministic
 tool-result fixtures and reports bytes only (no local Anthropic tokenizer exists). See
 [CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0008
+[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0009
 in [docs/adr/](docs/adr/)).
 
 ## License
