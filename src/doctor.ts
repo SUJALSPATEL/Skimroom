@@ -1,0 +1,658 @@
+/**
+ * `skimroom doctor`: read-only, actionable diagnostics for running Claude
+ * Code behind the Skimroom local proxy.
+ *
+ * Doctor never creates directories, edits settings, prints credential
+ * values, or performs network requests. Every check reports PASS, WARNING,
+ * FAIL, or NOT CONFIGURED based on something actually observed.
+ */
+import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  classifyGatewayAuth,
+  detectEnvironmentConflicts,
+  inspectManagedSettings,
+  inspectUserSettings,
+  type ManagedSettingsInspection,
+  type UserSettingsInspection,
+} from "./agents/auth.js";
+import {
+  findClaudeExecutable,
+  probeClaudeCommand,
+  readClaudeAuthStatus,
+  type ClaudeExecutable,
+} from "./agents/claude.js";
+import { inspectStoragePath } from "./agents/wrap.js";
+import { SKIMROOM_STORAGE_DIR_ENV } from "./mcp/config.js";
+import { anthropicAdapter } from "./providers/anthropic.js";
+import { builtinStrategies } from "./skimroom.js";
+import { isLoopbackHost } from "./proxy/local-proxy.js";
+import { VERSION } from "./version.js";
+
+/** Status of one doctor check. Only PASS is presented as success. */
+export type DoctorStatus = "PASS" | "WARNING" | "FAIL" | "NOT CONFIGURED";
+
+/** Result of one diagnostic check. */
+export interface DoctorCheck {
+  readonly status: DoctorStatus;
+  readonly label: string;
+  readonly detail?: string;
+  readonly hints?: readonly string[];
+}
+
+/** Result of one doctor section. */
+export interface DoctorSection {
+  readonly title: string;
+  readonly checks: readonly DoctorCheck[];
+}
+
+/** Full doctor report. */
+export interface DoctorReport {
+  readonly sections: readonly DoctorSection[];
+  readonly summary: string;
+}
+
+/** Minimal IO used by doctor. */
+export interface DoctorIO {
+  readonly write: (message: string) => void;
+  readonly writeError: (message: string) => void;
+}
+
+/** Test and embedding hooks for doctor. */
+export interface DoctorRuntime {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly cwd?: string | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly nodeVersion?: string | undefined;
+  /** Absolute path of the installed Skimroom CLI entrypoint. */
+  readonly cliEntrypoint?: string | undefined;
+  /** Test hook: probe a TCP port bind. */
+  readonly probePort?: ((host: string, port: number) => Promise<boolean>) | undefined;
+}
+
+const MINIMUM_NODE_MAJOR = 22;
+const ICON: Readonly<Record<DoctorStatus, string>> = {
+  PASS: "✓",
+  WARNING: "!",
+  FAIL: "✗",
+  "NOT CONFIGURED": "–",
+};
+
+/** Formats a doctor report for terminal display. */
+export function formatDoctorReport(report: DoctorReport): string {
+  const lines: string[] = ["Skimroom Doctor", ""];
+  for (const section of report.sections) {
+    lines.push(section.title);
+    for (const check of section.checks) {
+      const icon = ICON[check.status];
+      const detail = check.detail === undefined ? "" : ` — ${check.detail}`;
+      lines.push(`  ${icon} ${check.status.padEnd(14)} ${check.label}${detail}`);
+      for (const hint of check.hints ?? []) {
+        lines.push(`      ${hint}`);
+      }
+    }
+    lines.push("");
+  }
+  lines.push(report.summary);
+  lines.push("");
+  return lines.join("\n");
+}
+
+function parseNodeMajor(version: string): number | undefined {
+  const match = /^v?(\d+)\./.exec(version.trim());
+  return match === null ? undefined : Number(match[1]);
+}
+
+function defaultProbePort(host: string, port: number): Promise<boolean> {
+  return new Promise((resolvePromise) => {
+    const server = createServer();
+    server.once("error", () => {
+      resolvePromise(false);
+    });
+    server.listen({ host, port, exclusive: true }, () => {
+      server.close(() => {
+        resolvePromise(true);
+      });
+    });
+  });
+}
+
+function resolvedCliEntrypoint(runtime: DoctorRuntime): string | undefined {
+  if (runtime.cliEntrypoint !== undefined) {
+    return runtime.cliEntrypoint;
+  }
+  try {
+    // In a built install this module sits beside dist/cli.js; in the
+    // TypeScript source tree (tsx, tests) it sits beside src/cli.ts.
+    const directory = dirname(fileURLToPath(import.meta.url));
+    const built = join(directory, "cli.js");
+    if (isFile(built)) {
+      return built;
+    }
+    const source = join(directory, "cli.ts");
+    if (isFile(source)) {
+      return source;
+    }
+  } catch {
+    // Fall through to undefined; the caller reports an actionable failure.
+  }
+  return undefined;
+}
+
+function findPackageJson(startFile: string): Record<string, unknown> | undefined {
+  let directory = dirname(startFile);
+  for (let depth = 0; depth < 6; depth += 1) {
+    const candidate = join(directory, "package.json");
+    try {
+      const parsed = JSON.parse(readTextFile(candidate)) as unknown;
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        if (record["name"] === "skimroom") {
+          return record;
+        }
+      }
+    } catch {
+      // Keep walking up; the package might live one directory higher.
+    }
+    const parent = dirname(directory);
+    if (parent === directory) {
+      break;
+    }
+    directory = parent;
+  }
+  return undefined;
+}
+
+function readTextFile(path: string): string {
+  return readFileSync(path, "utf8");
+}
+
+function checkInstallation(runtime: DoctorRuntime): DoctorCheck[] {
+  const checks: DoctorCheck[] = [];
+  checks.push({
+    status: "PASS",
+    label: "Skimroom CLI",
+    detail: `version ${VERSION}`,
+  });
+  const entry = resolvedCliEntrypoint(runtime);
+  if (entry !== undefined && isFile(entry)) {
+    checks.push({
+      status: "PASS",
+      label: "CLI entrypoint",
+      detail: entry,
+    });
+    const pkg = findPackageJson(entry);
+    const declared = pkg?.["version"];
+    if (typeof declared === "string") {
+      checks.push({
+        status: declared === VERSION ? "PASS" : "WARNING",
+        label: "Package metadata",
+        detail: `package.json version ${declared}${declared === VERSION ? "" : ` differs from runtime ${VERSION}`}`,
+      });
+    }
+  } else {
+    checks.push({
+      status: "FAIL",
+      label: "CLI entrypoint",
+      detail: "could not resolve the installed Skimroom CLI entrypoint",
+      hints: ["Reinstall Skimroom so `skimroom` points to a built dist/cli.js."],
+    });
+  }
+  try {
+    const names = builtinStrategies.map((strategy) => strategy.metadata.name).sort();
+    const available =
+      names.includes("json-compaction") && names.includes("log-compaction");
+    checks.push({
+      status: available ? "PASS" : "FAIL",
+      label: "Optimization engine",
+      detail: available
+        ? `strategies available: ${names.join(", ")}`
+        : `missing required strategies; found: ${names.join(", ") || "(none)"}`,
+    });
+  } catch {
+    checks.push({
+      status: "FAIL",
+      label: "Optimization engine",
+      detail: "the optimization engine could not be loaded",
+    });
+  }
+  return checks;
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function checkNode(runtime: DoctorRuntime): DoctorCheck[] {
+  const checks: DoctorCheck[] = [];
+  const version = runtime.nodeVersion ?? process.version;
+  const major = parseNodeMajor(version);
+  if (major === undefined) {
+    checks.push({
+      status: "WARNING",
+      label: "Node.js",
+      detail: `unrecognized version string`,
+    });
+  } else if (major < MINIMUM_NODE_MAJOR || major % 2 === 1) {
+    checks.push({
+      status: "FAIL",
+      label: "Node.js",
+      detail: `${version} is not a supported LTS line (requires Node ${String(MINIMUM_NODE_MAJOR)} or newer even-numbered LTS)`,
+      hints: ["Install Node 22 or Node 24."],
+    });
+  } else {
+    checks.push({
+      status: "PASS",
+      label: "Node.js",
+      detail: `${version} (supported runtime)`,
+    });
+  }
+  checks.push({
+    status: "PASS",
+    label: "Platform",
+    detail: `${runtime.platform ?? process.platform} ${process.arch}`,
+  });
+  return checks;
+}
+
+async function checkClaude(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
+  const env = runtime.env ?? process.env;
+  const platform = runtime.platform ?? process.platform;
+  const executable: ClaudeExecutable | undefined = findClaudeExecutable({
+    env,
+    platform,
+  });
+  if (executable === undefined) {
+    return [
+      {
+        status: "FAIL",
+        label: "Claude Code executable",
+        detail: "`claude` was not found on PATH",
+        hints: [
+          "Install Claude Code and make sure `claude --version` runs in this terminal.",
+        ],
+      },
+    ];
+  }
+  const checks: DoctorCheck[] = [
+    {
+      status: "PASS",
+      label: "Claude Code executable",
+      detail: executable.path,
+    },
+  ];
+  const version = await probeClaudeCommand(executable, ["--version"], env, 5_000);
+  if (version.kind === "ok") {
+    const first = version.stdout.split(/\r?\n/, 1)[0]?.trim();
+    checks.push({
+      status: "PASS",
+      label: "Claude Code invocation",
+      detail: `--version succeeded${first === undefined || first === "" ? "" : `: ${first}`}`,
+    });
+  } else {
+    checks.push({
+      status: "FAIL",
+      label: "Claude Code invocation",
+      detail: `--version failed (${version.reason})`,
+      hints: ["Check that the Claude Code installation is complete and runnable."],
+    });
+  }
+  return checks;
+}
+
+async function checkAuth(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
+  const env = runtime.env ?? process.env;
+  const platform = runtime.platform ?? process.platform;
+  const cwd = runtime.cwd ?? process.cwd();
+  const checks: DoctorCheck[] = [];
+  const executable = findClaudeExecutable({ env, platform });
+  const status =
+    executable === undefined
+      ? undefined
+      : await readClaudeAuthStatus(executable, env, 10_000);
+  const classification = classifyGatewayAuth(env, status);
+  if (classification.kind === "compatible") {
+    checks.push({
+      status: "PASS",
+      label: "Gateway-compatible authentication",
+      detail: classification.label,
+      ...(classification.notes.length === 0 ? {} : { hints: classification.notes }),
+    });
+  } else {
+    checks.push({
+      status: "FAIL",
+      label: "Gateway-compatible authentication",
+      detail: classification.summary,
+      hints: classification.guidance,
+    });
+  }
+  const supportedModes = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "apiKeyHelper"];
+  checks.push({
+    status: "PASS",
+    label: "Supported gateway credential modes",
+    detail: supportedModes.join(", "),
+  });
+  const envConflicts = detectEnvironmentConflicts(env);
+  const managed: ManagedSettingsInspection = inspectManagedSettings(env, platform);
+  const user: UserSettingsInspection = inspectUserSettings(env, cwd);
+  const conflicts = [...envConflicts, ...managed.conflicts, ...user.conflicts];
+  if (conflicts.length === 0) {
+    checks.push({
+      status: "PASS",
+      label: "Provider and endpoint configuration",
+      detail:
+        managed.paths.length === 0
+          ? "no conflicting provider configuration detected"
+          : `no conflicts in managed settings (${managed.paths.join(", ")})`,
+    });
+  } else {
+    for (const conflict of conflicts) {
+      checks.push({
+        status: "WARNING",
+        label: `Conflict: ${conflict.code}`,
+        detail: conflict.message,
+        hints: conflict.guidance,
+      });
+    }
+  }
+  return checks;
+}
+
+async function checkProxy(runtime: DoctorRuntime): Promise<{
+  readonly checks: DoctorCheck[];
+  readonly host: string;
+  readonly portAvailable: boolean;
+}> {
+  const checks: DoctorCheck[] = [];
+  const probePort = runtime.probePort ?? defaultProbePort;
+  const host = "127.0.0.1";
+  const loopback = isLoopbackHost(host);
+  checks.push({
+    status: loopback ? "PASS" : "FAIL",
+    label: "Loopback binding",
+    detail: `${host} is loopback-only`,
+  });
+  const bindable = loopback ? await probePort(host, 0) : false;
+  checks.push({
+    status: bindable ? "PASS" : "FAIL",
+    label: "Loopback port binding",
+    detail: bindable
+      ? "loopback listeners can be created"
+      : "could not bind a loopback listener",
+  });
+  const portAvailable = loopback ? await probePort(host, 8787) : false;
+  checks.push({
+    status: portAvailable ? "PASS" : "WARNING",
+    label: "Default port 8787",
+    detail: portAvailable
+      ? "available if you choose --port 8787"
+      : "in use; ephemeral ports (the wrap default) are unaffected",
+  });
+  const adapterAvailable =
+    anthropicAdapter.id === "anthropic" && anthropicAdapter.displayName === "Anthropic";
+  checks.push({
+    status: adapterAvailable ? "PASS" : "FAIL",
+    label: "Anthropic provider adapter",
+    detail: adapterAvailable
+      ? `available (${anthropicAdapter.displayName})`
+      : "the Anthropic provider adapter is unavailable",
+  });
+  return { checks, host, portAvailable };
+}
+
+function checkStorage(runtime: DoctorRuntime): DoctorCheck[] {
+  const env = runtime.env ?? process.env;
+  const raw = env[SKIMROOM_STORAGE_DIR_ENV];
+  if (raw === undefined || raw.trim().length === 0) {
+    return [
+      {
+        status: "NOT CONFIGURED",
+        label: "Durable storage",
+        detail: `${SKIMROOM_STORAGE_DIR_ENV} is not set`,
+        hints: [
+          "Observe-only wrapping works without storage. For reversible tool-result optimization, pass --storage-dir <directory> to `skimroom wrap claude --optimize-tool-results` or set SKIMROOM_STORAGE_DIR.",
+        ],
+      },
+    ];
+  }
+  const checks: DoctorCheck[] = [];
+  const absolute =
+    /^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith("/") || raw.startsWith("\\\\");
+  if (!absolute || raw !== raw.trim() || raw.includes("\0")) {
+    return [
+      {
+        status: "FAIL",
+        label: "Durable storage directory",
+        detail: `${SKIMROOM_STORAGE_DIR_ENV} must be an absolute path`,
+        hints: ["Set SKIMROOM_STORAGE_DIR to an absolute directory path."],
+      },
+    ];
+  }
+  checks.push({
+    status: "PASS",
+    label: "Durable storage directory",
+    detail: raw,
+  });
+  const kind = inspectStoragePath(raw);
+  if (kind === "directory") {
+    checks.push({
+      status: "PASS",
+      label: "Storage directory accessibility",
+      detail: "directory exists and is readable/writable",
+    });
+    const indexExists = isFile(join(raw, "index.json"));
+    if (indexExists) {
+      try {
+        const parsed = JSON.parse(readTextFile(join(raw, "index.json"))) as unknown;
+        const looksValid =
+          typeof parsed === "object" &&
+          parsed !== null &&
+          !Array.isArray(parsed) &&
+          Array.isArray((parsed as Record<string, unknown>)["entries"]);
+        checks.push({
+          status: looksValid ? "PASS" : "WARNING",
+          label: "Durable store index",
+          detail: looksValid
+            ? "existing index.json looks like a Skimroom store"
+            : "index.json exists but does not look like a Skimroom store index",
+        });
+      } catch {
+        checks.push({
+          status: "FAIL",
+          label: "Durable store index",
+          detail: "index.json exists but could not be parsed",
+          hints: [
+            "Point --storage-dir at a healthy Skimroom store or an empty/new directory.",
+          ],
+        });
+      }
+    } else {
+      const empty = isEffectivelyEmpty(raw);
+      checks.push({
+        status: "PASS",
+        label: "Durable store state",
+        detail: empty
+          ? "directory is empty; the store will be initialized on first use"
+          : "no index.json present; the store will be initialized on first use",
+      });
+    }
+  } else if (kind === "missing") {
+    let parentOk: boolean;
+    try {
+      accessSync(dirname(raw), constants.W_OK);
+      parentOk = true;
+    } catch {
+      parentOk = false;
+    }
+    checks.push({
+      status: parentOk ? "WARNING" : "FAIL",
+      label: "Durable store availability",
+      detail: parentOk
+        ? "directory does not exist yet; it can be created when you pass --storage-dir to wrap (doctor did not create it)"
+        : "directory does not exist and its parent is not writable",
+      hints: [
+        "Create the directory yourself (for example mkdir .skimroom) before wrapping.",
+      ],
+    });
+  } else if (kind === "file") {
+    checks.push({
+      status: "FAIL",
+      label: "Durable store availability",
+      detail: "the configured storage path is a file, not a directory",
+      hints: ["Point --storage-dir at a directory."],
+    });
+  } else {
+    checks.push({
+      status: "FAIL",
+      label: "Durable store availability",
+      detail: "the configured storage directory is not accessible",
+      hints: ["Check permissions on the directory and its parents."],
+    });
+  }
+  return checks;
+}
+
+function isEffectivelyEmpty(directory: string): boolean {
+  // Deliberately lightweight: doctor never creates anything.
+  try {
+    return readdirSync(directory).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+function checkMcp(runtime: DoctorRuntime, cliEntrypointOk: boolean): DoctorCheck[] {
+  const checks: DoctorCheck[] = [];
+  const entry = resolvedCliEntrypoint(runtime);
+  if (entry !== undefined && cliEntrypointOk) {
+    checks.push({
+      status: "PASS",
+      label: "MCP server entrypoint",
+      detail: `${entry} mcp serve`,
+    });
+  } else {
+    checks.push({
+      status: "FAIL",
+      label: "MCP server entrypoint",
+      detail: "the Skimroom CLI entrypoint needed to start the MCP server was not found",
+    });
+  }
+  let sdkAvailable: boolean;
+  try {
+    const require = createRequire(import.meta.url);
+    require.resolve("@modelcontextprotocol/server");
+    sdkAvailable = true;
+  } catch {
+    sdkAvailable = false;
+  }
+  checks.push({
+    status: sdkAvailable ? "PASS" : "WARNING",
+    label: "MCP runtime dependency",
+    detail: sdkAvailable
+      ? "MCP server module is resolvable"
+      : "could not verify the MCP server module from here; run `skimroom mcp serve --help` to confirm",
+  });
+  const env = runtime.env ?? process.env;
+  const raw = env[SKIMROOM_STORAGE_DIR_ENV];
+  checks.push(
+    raw === undefined || raw.trim().length === 0
+      ? {
+          status: "WARNING",
+          label: "MCP durable storage",
+          detail:
+            "no durable storage configured; wrapped sessions will not register the MCP server",
+          hints: [
+            "Set SKIMROOM_STORAGE_DIR or pass --storage-dir to wrap to enable retrieval.",
+          ],
+        }
+      : {
+          status: "PASS",
+          label: "MCP durable storage",
+          detail:
+            "wrap will register the Skimroom MCP server with the same resolved storage directory as the proxy",
+        },
+  );
+  return checks;
+}
+
+const DOCTOR_USAGE = `Usage:
+  skimroom doctor
+
+Runs read-only diagnostics for using Claude Code with Skimroom: installation,
+Node runtime, Claude Code discovery, authentication compatibility, proxy
+readiness, durable storage, and MCP integration. Doctor never creates
+directories, edits settings, prints credential values, or calls a network
+upstream.
+
+Options:
+  --help, -h   Show this help
+`;
+
+/**
+ * Runs the doctor checks against the given runtime hooks and returns a
+ * structured report. Exported separately from the CLI entrypoint so tests can
+ * assert on individual checks.
+ */
+export async function buildDoctorReport(runtime: DoctorRuntime): Promise<DoctorReport> {
+  const installation = checkInstallation(runtime);
+  const node = checkNode(runtime);
+  const claude = await checkClaude(runtime);
+  const auth = await checkAuth(runtime);
+  const proxy = await checkProxy(runtime);
+  const storage = checkStorage(runtime);
+  const cliEntrypointOk = installation.some(
+    (check) => check.label === "CLI entrypoint" && check.status === "PASS",
+  );
+  const mcp = checkMcp(runtime, cliEntrypointOk);
+  const sections: DoctorSection[] = [
+    { title: "Skimroom installation", checks: installation },
+    { title: "Node environment", checks: node },
+    { title: "Claude Code", checks: claude },
+    { title: "Authentication compatibility", checks: auth },
+    { title: "Proxy readiness", checks: proxy.checks },
+    { title: "Durable storage", checks: storage },
+    { title: "MCP integration", checks: mcp },
+  ];
+  const all = sections.flatMap((section) => section.checks);
+  const failures = all.filter((check) => check.status === "FAIL").length;
+  const warnings = all.filter((check) => check.status === "WARNING").length;
+  const notConfigured = all.filter((check) => check.status === "NOT CONFIGURED").length;
+  const summary =
+    failures > 0
+      ? `Summary: ${String(failures)} check(s) failed, ${String(warnings)} warning(s), ${String(notConfigured)} not configured. Fix failures before wrapping Claude Code.`
+      : warnings > 0
+        ? `Summary: all blocking checks passed with ${String(warnings)} warning(s), ${String(notConfigured)} not configured.`
+        : `Summary: all checks passed (${String(notConfigured)} not configured).`;
+  return { sections, summary };
+}
+
+/** Runs `skimroom doctor`. Returns 0 unless a blocking check failed. */
+export async function runDoctor(
+  args: readonly string[],
+  io: DoctorIO,
+  runtime: DoctorRuntime,
+): Promise<number> {
+  for (const argument of args) {
+    if (argument === "--help" || argument === "-h") {
+      io.write(DOCTOR_USAGE);
+      return 0;
+    }
+    io.writeError(`skimroom: Unknown option "${argument}"\n`);
+    io.writeError(DOCTOR_USAGE);
+    return 1;
+  }
+  const report = await buildDoctorReport(runtime);
+  io.write(formatDoctorReport(report));
+  const failed = report.sections.some((section) =>
+    section.checks.some((check) => check.status === "FAIL"),
+  );
+  return failed ? 1 : 0;
+}

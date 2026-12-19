@@ -51,12 +51,15 @@ Usage: skimroom <command>
 Commands:
   --version, -v   Print the installed version
   --help, -h      Print this help
+  wrap claude     Run Claude Code behind a session-scoped local proxy
+  doctor          Run read-only diagnostics for Claude Code integration
   proxy start     Start the local Anthropic proxy in the foreground
   proxy status    Check a running local proxy
   mcp serve       Run the local MCP server over STDIO
 
 Skimroom is a local-first agent context optimization runtime.
-Run "skimroom proxy --help" or "skimroom mcp --help" for command options.
+Run "skimroom wrap --help", "skimroom proxy --help", or "skimroom mcp --help"
+for command options.
 `;
 
 const PROXY_USAGE = `Usage:
@@ -665,6 +668,14 @@ export function run(
     case undefined:
       io.write(USAGE);
       return 0;
+    case "wrap":
+      return import("./agents/wrap.js").then((module) =>
+        module.runWrapCommand(argv.slice(1), io, runtime),
+      );
+    case "doctor":
+      return import("./doctor.js").then((module) =>
+        module.runDoctor(argv.slice(1), io, runtime),
+      );
     case "proxy":
       return runProxy(argv.slice(1), io, runtime);
     case "mcp":
