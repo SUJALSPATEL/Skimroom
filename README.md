@@ -371,7 +371,9 @@ changes; `tool_use_id`, `is_error`, `cache_control`, unknown fields, message rol
 order, and top-level configuration are preserved exactly. When nothing is optimized, the
 original request body is forwarded byte-for-byte, including `Content-Length`. When something
 is optimized, the request is re-serialized as JSON, so insignificant whitespace outside the
-replaced tool-result strings is normalized.
+replaced tool-result strings is normalized. If the parsed request contains a number that cannot be
+re-serialized exactly (an integer beyond `Number.MAX_SAFE_INTEGER`, a non-finite value, or `-0`),
+the request is forwarded byte-for-byte unchanged instead of risking silent rounding.
 
 **Strategies and thresholds**
 
