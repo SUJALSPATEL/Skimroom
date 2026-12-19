@@ -83,7 +83,10 @@ original bytes are returned without re-serialization. Malformed JSON, a body wit
 Note: when a rewrite does occur, the body is re-serialized with `JSON.stringify`, so formatting
 whitespace outside the replaced `tool_result` strings is normalized. JSON semantics and field
 order (as parsed by JavaScript) are preserved. The request body is not compacted beyond the
-eligible tool-result strings, and no other content is altered.
+eligible tool-result strings, and no other content is altered. If the parsed request contains any
+number that cannot be re-serialized exactly (an integer beyond `Number.MAX_SAFE_INTEGER`,
+a non-finite value, or `-0`), the request is left byte-for-byte unchanged, since `JSON.stringify`
+would otherwise silently alter those unrelated fields.
 
 ### Strategy selection and thresholds
 

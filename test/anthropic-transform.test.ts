@@ -426,6 +426,32 @@ describe("Anthropic tool-result transformer: integrity and idempotency", () => {
     }
   });
 
+  it("preserves requests whose numbers cannot be re-serialized exactly", async () => {
+    const t = transformer({ enabled: true });
+    const toolResultJson = prettyJson();
+    // An unrelated top-level field carries an integer beyond MAX_SAFE_INTEGER,
+    // and another carries -0. Rewriting the request through JSON.stringify
+    // would silently change those values, so the request stays byte-identical.
+    const raw =
+      '{"model":"claude-sonnet-5","max_tokens":512,"trace_seed":12345678901234567890,' +
+      '"temperature":-0,"messages":[{"role":"user","content":[{"type":"tool_result",' +
+      `"tool_use_id":"toolu_01","content":${JSON.stringify(toolResultJson)}}]}]}`;
+    const original = Buffer.from(raw, "utf8");
+    const outcome = await t.transform(original, request());
+    expect(outcome.kind).toBe("unchanged");
+    expect(outcome.record.examinedToolResults).toBe(0);
+    expect(outcome.record.optimizedToolResults).toBe(0);
+    // The same request with safe numbers is still transformed.
+    const safe = JSON.stringify({
+      model: "claude-sonnet-5",
+      trace_seed: 1234567890,
+      temperature: -0.5,
+      messages: [userMessage(toolResult(toolResultJson))],
+    });
+    const transformed = await t.transform(Buffer.from(safe, "utf8"), request());
+    expect(transformed.kind).toBe("transformed");
+  });
+
   it("preserves message roles, ordering, tool_use_id, cache_control, and unknown fields", async () => {
     const original = prettyJson();
     const raw = JSON.stringify(

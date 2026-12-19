@@ -14,6 +14,10 @@
  *   blocks, roles, ordering, `tool_use_id`, `is_error`, `cache_control`,
  *   unknown fields, and top-level request configuration are preserved.
  * - When nothing is transformed, the exact original body bytes are returned.
+ * - If the parsed request contains a number that `JSON.stringify` cannot
+ *   round-trip exactly (integers beyond `Number.MAX_SAFE_INTEGER`, non-finite
+ *   values, or `-0`), the request is left byte-for-byte unchanged so unrelated
+ *   fields are never altered by re-serialization.
  *
  * The generic optimization strategies are never reimplemented here; this
  * module classifies and evaluates eligible strings through
@@ -80,6 +84,44 @@ function emptyIneligible(): MutableIneligibleCounts {
     belowMinInputBytes: 0,
     alreadyOptimized: 0,
   };
+}
+
+/**
+ * Returns true when the parsed request contains a number that JavaScript can
+ * parse but not re-serialize exactly: integers beyond `Number.MAX_SAFE_INTEGER`,
+ * non-finite values, or `-0`. Rewriting the body uses `JSON.stringify`, which
+ * would silently change those values in fields outside the replaced tool
+ * result, so such requests are left byte-for-byte unchanged instead.
+ */
+function hasInexactNumber(node: unknown, seen: Set<unknown> = new Set()): boolean {
+  if (typeof node === "number") {
+    return (
+      !Number.isFinite(node) ||
+      (Number.isInteger(node) && !Number.isSafeInteger(node)) ||
+      Object.is(node, -0)
+    );
+  }
+  if (typeof node !== "object" || node === null) {
+    return false;
+  }
+  if (seen.has(node)) {
+    return false;
+  }
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      if (hasInexactNumber(child, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  for (const child of Object.values(node)) {
+    if (hasInexactNumber(child, seen)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function finalizeCounts(counts: MutableIneligibleCounts): IneligibleToolResultCounts {
@@ -289,6 +331,11 @@ export function createAnthropicToolResultTransformer(
         return unchangedOutcome(body, Math.max(0, performance.now() - started));
       }
       if (!isPlainObject(parsed) || !Array.isArray(parsed["messages"])) {
+        return unchangedOutcome(body, Math.max(0, performance.now() - started));
+      }
+      if (hasInexactNumber(parsed)) {
+        // A rewrite would re-serialize unrelated fields through JSON.stringify
+        // and silently alter numbers the parser cannot represent exactly.
         return unchangedOutcome(body, Math.max(0, performance.now() - started));
       }
 
