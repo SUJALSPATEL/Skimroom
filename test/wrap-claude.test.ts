@@ -2,10 +2,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 
@@ -18,6 +20,7 @@ import {
   resolveInstalledCliEntrypoint,
   runWrapClaude,
   runWrapCommand,
+  type SignalHub,
 } from "../src/agents/wrap.js";
 import {
   buildSessionMcpConfig,
@@ -106,6 +109,34 @@ function makeCliEntry(sandbox: Sandbox): string {
   const entry = join(sandbox.root, "fake-cli-entry.js");
   writeFileSync(entry, "// skimroom cli entrypoint stub\n", "utf8");
   return entry;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolveWait) => setTimeout(resolveWait, ms));
+}
+
+function fakeSignalHub(): {
+  hub: SignalHub;
+  emit: (signal: NodeJS.Signals) => void;
+  listenerCount: () => number;
+} {
+  let handler: ((signal: NodeJS.Signals) => void) | undefined;
+  return {
+    hub: {
+      listen: (next) => {
+        handler = next;
+        return () => {
+          if (handler === next) {
+            handler = undefined;
+          }
+        };
+      },
+    },
+    emit: (signal) => {
+      handler?.(signal);
+    },
+    listenerCount: () => (handler === undefined ? 0 : 1),
+  };
 }
 
 afterEach(async () => {
@@ -833,4 +864,284 @@ describe("skimroom wrap claude lifecycle", () => {
     const unknown = capture();
     expect(await runWrapCommand(["claude", "--nope"], unknown.io)).toBe(1);
   });
+});
+
+describe("wrap hardening regressions", () => {
+  it("rejects option-like values for path, URL, host, and strategy options", () => {
+    for (const args of [
+      ["--host", "--port", "8787"],
+      ["--upstream-url", "--optimize-tool-results"],
+      ["--optimize-tool-results", "--storage-dir", "--port"],
+      ["--optimize-tool-results", "--tool-result-strategies", "--port"],
+    ]) {
+      const parsed = parseWrapArguments(args);
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.error).toContain("option-like");
+      }
+    }
+  });
+
+  it("rejects an empty --mcp-config even when an earlier one was valid", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const userMcpPath = join(sandbox.root, "user-mcp.json");
+    writeFileSync(
+      userMcpPath,
+      JSON.stringify({ mcpServers: { other: { command: "x" } } }),
+    );
+    const env = sandbox.env({ ANTHROPIC_AUTH_TOKEN: "test-token-not-real" });
+    const { io, stderr } = capture();
+    const code = await runWrapClaude(
+      ["--", "--mcp-config", userMcpPath, "--mcp-config"],
+      io,
+      {
+        env,
+        cwd: sandbox.root,
+        tempRoot: tempRoot(),
+        cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+      },
+    );
+    expect(code).toBe(1);
+    expect(stderr.join("")).toContain("--mcp-config requires at least one value");
+    expect(sandbox.readLog()).toHaveLength(0);
+  });
+
+  it("treats CLAUDE_CODE_OAUTH_TOKEN as an incompatible subscription credential", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const env = sandbox.env({
+      CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret-token-value-not-real",
+    });
+    const { io, stdout, stderr } = capture();
+    const code = await runWrapClaude([], io, {
+      env,
+      cwd: sandbox.root,
+      tempRoot: tempRoot(),
+      cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+    });
+    expect(code).toBe(1);
+    expect(stdout.join("")).toBe("");
+    const err = stderr.join("");
+    expect(err).toContain("not compatible with gateway routing");
+    expect(err).toContain("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(err).toContain("ANTHROPIC_API_KEY");
+    expect(err).not.toContain("oauth-secret-token-value-not-real");
+    expect(sandbox.readLog()).toHaveLength(0);
+  });
+
+  it("lets a higher-precedence gateway credential win over CLAUDE_CODE_OAUTH_TOKEN with a note", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const env = sandbox.env({
+      CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret-token-value-not-real",
+      ANTHROPIC_API_KEY: "sk-ant-test-key-not-real",
+    });
+    const { io, stdout, stderr } = capture();
+    const code = await runWrapClaude([], io, {
+      env,
+      cwd: sandbox.root,
+      tempRoot: tempRoot(),
+      cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+    });
+    expect(code).toBe(0);
+    const out = stdout.join("");
+    expect(out).toContain("CLAUDE_CODE_OAUTH_TOKEN is also set");
+    expect(out).not.toContain("oauth-secret-token-value-not-real");
+    expect(out).not.toContain("sk-ant-test-key-not-real");
+    expect(stderr.join("")).not.toContain("oauth-secret-token-value-not-real");
+  });
+
+  it("does not copy credential-bearing env keys from user --settings into the temp settings file", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const env = sandbox.env({ ANTHROPIC_AUTH_TOKEN: "test-token-not-real" });
+    const { io, stdout, stderr } = capture();
+    let capturedSettings: Record<string, unknown> | undefined;
+    const code = await runWrapClaude(
+      [
+        "--",
+        "--settings",
+        JSON.stringify({
+          model: "sonnet",
+          env: {
+            ANTHROPIC_API_KEY: "sk-ant-user-settings-secret",
+            CLAUDE_CODE_OAUTH_TOKEN: "user-oauth-settings-secret",
+            KEEP_ME: "visible-non-secret",
+            ANTHROPIC_BASE_URL: "https://wrong.example",
+          },
+        }),
+      ],
+      io,
+      {
+        env,
+        cwd: sandbox.root,
+        tempRoot: tempRoot(),
+        cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+        spawnChild: (command, args, options) => {
+          let settingsPath: string | undefined;
+          const settingsIndex = args.indexOf("--settings");
+          if (settingsIndex !== -1) {
+            settingsPath = args[settingsIndex + 1];
+          } else {
+            // On Windows the `.cmd` shim receives one quoted command line.
+            const match = /--settings\s+"?([^"\s]+)"?/.exec(args.join(" "));
+            settingsPath = match?.[1];
+          }
+          if (settingsPath !== undefined) {
+            capturedSettings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<
+              string,
+              unknown
+            >;
+          }
+          return spawn(command, [...args], options);
+        },
+      },
+    );
+    expect(code).toBe(0);
+    expect(capturedSettings?.["model"]).toBe("sonnet");
+    const writtenEnv = capturedSettings?.["env"] as Record<string, unknown> | undefined;
+    expect(writtenEnv?.["KEEP_ME"]).toBe("visible-non-secret");
+    expect(writtenEnv?.["ANTHROPIC_API_KEY"]).toBeUndefined();
+    expect(writtenEnv?.["CLAUDE_CODE_OAUTH_TOKEN"]).toBeUndefined();
+    expect(writtenEnv?.["ANTHROPIC_BASE_URL"]).toBe(sandbox.readLog()[0]?.baseUrl);
+    const out = stdout.join("");
+    expect(out).toContain(
+      "credential settings (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN) from the user --settings were not copied",
+    );
+    expect(out).not.toContain("sk-ant-user-settings-secret");
+    expect(out).not.toContain("user-oauth-settings-secret");
+    expect(stderr.join("")).not.toContain("sk-ant-user-settings-secret");
+    expect(JSON.stringify(capturedSettings)).not.toContain("sk-ant-user-settings-secret");
+  });
+
+  it("fails before launch in observe-only mode when the configured durable directory is unusable", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const notADirectory = join(sandbox.root, "storage-file");
+    writeFileSync(notADirectory, "x");
+    const env = sandbox.env({
+      ANTHROPIC_AUTH_TOKEN: "test-token-not-real",
+      SKIMROOM_STORAGE_DIR: notADirectory,
+    });
+    const { io, stderr } = capture();
+    const code = await runWrapClaude([], io, {
+      env,
+      cwd: sandbox.root,
+      tempRoot: tempRoot(),
+      cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+    });
+    expect(code).toBe(1);
+    expect(stderr.join("")).toContain("could not be initialized");
+    expect(stderr.join("")).toContain("Claude Code was not launched");
+    expect(sandbox.readLog()).toHaveLength(0);
+  });
+
+  it("keeps the parent alive on SIGINT, waits for the child, and returns the child's actual status", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const env = sandbox.env({
+      ANTHROPIC_AUTH_TOKEN: "test-token-not-real",
+      MOCK_CLAUDE_DELAY_MS: "1000",
+    });
+    const fake = fakeSignalHub();
+    const root = tempRoot();
+    const { io, stdout } = capture();
+    let resolved = false;
+    const resultPromise = runWrapClaude([], io, {
+      env,
+      cwd: sandbox.root,
+      tempRoot: root,
+      cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+      signalHub: fake.hub,
+    }).then((code) => {
+      resolved = true;
+      return code;
+    });
+    for (let attempt = 0; attempt < 300 && fake.listenerCount() === 0; attempt += 1) {
+      await sleep(10);
+    }
+    expect(fake.listenerCount()).toBe(1);
+    expect(readdirSync(root).length).toBeGreaterThan(0);
+    fake.emit("SIGINT");
+    await sleep(100);
+    expect(resolved).toBe(false);
+    expect(await resultPromise).toBe(0);
+    expect(fake.listenerCount()).toBe(0);
+    expect(readdirSync(root)).toHaveLength(0);
+    expect(stdout.join("")).toContain("Claude Code exited");
+  }, 30_000);
+
+  it("forwards SIGTERM to the running child and still cleans up before returning", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const env = sandbox.env({
+      ANTHROPIC_AUTH_TOKEN: "test-token-not-real",
+      MOCK_CLAUDE_DELAY_MS: "2000",
+    });
+    const fake = fakeSignalHub();
+    const root = tempRoot();
+    const { io } = capture();
+    const startedAt = Date.now();
+    const resultPromise = runWrapClaude([], io, {
+      env,
+      cwd: sandbox.root,
+      tempRoot: root,
+      cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+      signalHub: fake.hub,
+      signalGraceMs: 500,
+    });
+    for (let attempt = 0; attempt < 300 && fake.listenerCount() === 0; attempt += 1) {
+      await sleep(10);
+    }
+    expect(fake.listenerCount()).toBe(1);
+    fake.emit("SIGTERM");
+    fake.emit("SIGTERM");
+    const code = await resultPromise;
+    const elapsed = Date.now() - startedAt;
+    if (process.platform === "win32") {
+      // Windows has no POSIX signals: terminating the shim yields a non-zero
+      // exit rather than a signal status.
+      expect(code).not.toBe(0);
+    } else {
+      expect(code).toBe(143);
+    }
+    expect(elapsed).toBeLessThan(2000);
+    expect(fake.listenerCount()).toBe(0);
+    expect(readdirSync(root)).toHaveLength(0);
+  }, 30_000);
+
+  it("installs and removes default process signal listeners while supervising the child", async () => {
+    const sandbox = makeSandbox();
+    makeCliEntry(sandbox);
+    const env = sandbox.env({
+      ANTHROPIC_AUTH_TOKEN: "test-token-not-real",
+      MOCK_CLAUDE_DELAY_MS: "600",
+    });
+    const root = tempRoot();
+    const { io } = capture();
+    const sigintBefore = process.listenerCount("SIGINT");
+    const sigtermBefore = process.listenerCount("SIGTERM");
+    const resultPromise = runWrapClaude([], io, {
+      env,
+      cwd: sandbox.root,
+      tempRoot: root,
+      cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
+    });
+    let sawListeners = false;
+    for (let attempt = 0; attempt < 300; attempt += 1) {
+      if (
+        process.listenerCount("SIGINT") > sigintBefore &&
+        process.listenerCount("SIGTERM") > sigtermBefore
+      ) {
+        sawListeners = true;
+        break;
+      }
+      await sleep(10);
+    }
+    expect(await resultPromise).toBe(0);
+    expect(sawListeners).toBe(true);
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
+    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
+  }, 30_000);
 });

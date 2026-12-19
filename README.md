@@ -572,8 +572,9 @@ skimroom wrap claude --help
    are removed after the session ends.
 8. Launches Claude Code with `--settings <temp>` and, when storage is configured,
    `--mcp-config <temp>`, inheriting STDIN/STDOUT/STDERR for an interactive terminal.
-9. Waits for Claude Code to exit (the parent does not exit while the child runs; Ctrl+C reaches
-   Claude Code directly), stops the proxy gracefully, removes the temporary files, and returns
+9. Waits for Claude Code to exit (the parent stays alive while the child runs; Ctrl+C reaches
+   Claude Code directly and the parent returns the child's actual status, while SIGTERM is
+   forwarded to the child), stops the proxy gracefully, removes the temporary files, and returns
    Claude Code's actual exit code (or `128 + signal` when it was terminated by a signal).
 
 If any step before launch fails, Claude Code is not started.
@@ -605,12 +606,13 @@ this session` instead of claiming MCP is configured.
 session routes through `http://127.0.0.1:<port>`, so Claude Code must send a credential that
 Skimroom's Anthropic adapter forwards verbatim to the upstream API:
 
-| Credential                                                                                              | Status             | Notes                                                                                                                                                                                |
-| ------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ANTHROPIC_AUTH_TOKEN` (Bearer)                                                                         | Supported          | Sent in place of any saved subscription login. Subscription limits and billing do not apply.                                                                                         |
-| `ANTHROPIC_API_KEY` (`x-api-key`)                                                                       | Supported          | Console API usage, billed separately from a Claude subscription. If you are also logged in with a subscription, Claude Code may ask once interactively to approve using the API key. |
-| Claude Code `apiKeyHelper` (or an `api_key` / `api_key_helper` status from `claude auth status --json`) | Supported          | The helper supplies the key; Skimroom never sees or copies it.                                                                                                                       |
-| Subscription OAuth login (`claude.ai` / `oauth_token`) with no gateway credential                       | **Not compatible** | The wrapper stops before launching Claude Code and explains what to configure. A subscription login is not forwarded to a custom endpoint.                                           |
+| Credential                                                                                              | Status             | Notes                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ANTHROPIC_AUTH_TOKEN` (Bearer)                                                                         | Supported          | Sent in place of any saved subscription login. Subscription limits and billing do not apply.                                                                                                                                                                                                               |
+| `ANTHROPIC_API_KEY` (`x-api-key`)                                                                       | Supported          | Console API usage, billed separately from a Claude subscription. If you are also logged in with a subscription, Claude Code may ask once interactively to approve using the API key.                                                                                                                       |
+| Claude Code `apiKeyHelper` (or an `api_key` / `api_key_helper` status from `claude auth status --json`) | Supported          | The helper supplies the key; Skimroom never sees or copies it.                                                                                                                                                                                                                                             |
+| Subscription OAuth login (`claude.ai` / `oauth_token`) with no gateway credential                       | **Not compatible** | The wrapper stops before launching Claude Code and explains what to configure. A subscription login is not forwarded to a custom endpoint.                                                                                                                                                                 |
+| `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) with no higher-precedence gateway credential           | **Not compatible** | This is a long-lived subscription OAuth token, not a gateway credential. Unset it for the session (Skimroom will not) and use one of the supported credentials above. When `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is also set, those documented-higher-precedence variables win and a note says so. |
 
 Skimroom never prints API keys or OAuth tokens, never copies credentials into temporary
 configuration, never generates or injects credentials, never runs `claude login` or `logout`,
@@ -683,9 +685,11 @@ Claude Code launches that server itself over STDIO; Skimroom does not start a se
 The registration is not persisted in global or project MCP configuration, other MCP servers are
 not overwritten, and `--strict-mcp-config` is never passed. If you pass your own `--mcp-config`
 or `--settings`, the wrapper composes them into the session files: your settings are merged with
-the session `env.ANTHROPIC_BASE_URL` override taking precedence, and your MCP configs are passed
-alongside Skimroom's. If a `--mcp-config` value cannot be identified as a config file or inline
-JSON, the wrapper stops with an error instead of silently dropping your servers.
+the session `env.ANTHROPIC_BASE_URL` override taking precedence, credential-bearing `env` keys
+(names such as `*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`) from your `--settings` are not
+copied into the temporary file, and your MCP configs are passed alongside Skimroom's. If a
+`--mcp-config` value cannot be identified as a config file or inline JSON, the wrapper stops with
+an error instead of silently dropping your servers.
 
 #### Verifying routing and stopping the session
 
@@ -698,7 +702,9 @@ documented managed keys where it can and refuses to launch when routing cannot b
 but always verify with `/status`.
 
 To stop, exit Claude Code normally (or press Ctrl+C once — it goes to Claude Code directly). The
-proxy is stopped and temporary files are removed when Claude Code exits.
+proxy is stopped and temporary files are removed when Claude Code exits. Sending SIGTERM to the
+wrapper is forwarded to Claude Code; the wrapper still waits for Claude Code to exit and cleans
+up afterwards.
 
 #### `skimroom doctor`
 

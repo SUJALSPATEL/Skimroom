@@ -24,6 +24,7 @@ import {
   findClaudeExecutable,
   probeClaudeCommand,
   readClaudeAuthStatus,
+  sanitizeVersionLine,
   type ClaudeExecutable,
 } from "./agents/claude.js";
 import { inspectStoragePath } from "./agents/wrap.js";
@@ -291,11 +292,11 @@ async function checkClaude(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
   ];
   const version = await probeClaudeCommand(executable, ["--version"], env, 5_000);
   if (version.kind === "ok") {
-    const first = version.stdout.split(/\r?\n/, 1)[0]?.trim();
+    const first = sanitizeVersionLine(version.stdout);
     checks.push({
       status: "PASS",
       label: "Claude Code invocation",
-      detail: `--version succeeded${first === undefined || first === "" ? "" : `: ${first}`}`,
+      detail: `--version succeeded${first === undefined ? "" : `: ${first}`}`,
     });
   } else {
     checks.push({

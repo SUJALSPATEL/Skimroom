@@ -215,6 +215,59 @@ describe("skimroom doctor", () => {
     );
   });
 
+  it("flags CLAUDE_CODE_OAUTH_TOKEN as an incompatible subscription credential without printing it", async () => {
+    const sandbox = makeSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const incompatible = await buildDoctorReport(
+      doctorRuntime(
+        sandbox,
+        sandbox.env({ CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret-token-value" }),
+        { cliEntrypoint: entry },
+      ),
+    );
+    const authCheck = check(incompatible, "Gateway-compatible authentication");
+    expect(authCheck?.status).toBe("FAIL");
+    expect(authCheck?.detail).toContain("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(authCheck?.hints?.join(" ")).toContain("ANTHROPIC_API_KEY");
+    expect(reportText(incompatible)).not.toContain("oauth-secret-token-value");
+
+    const overridden = await buildDoctorReport(
+      doctorRuntime(
+        sandbox,
+        sandbox.env({
+          CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret-token-value",
+          ANTHROPIC_API_KEY: "sk-ant-doctor-secret",
+        }),
+        { cliEntrypoint: entry },
+      ),
+    );
+    expect(check(overridden, "Gateway-compatible authentication")?.status).toBe("PASS");
+    expect(
+      check(overridden, "Gateway-compatible authentication")?.hints?.join(" "),
+    ).toContain("CLAUDE_CODE_OAUTH_TOKEN is also set");
+    const text = reportText(overridden);
+    expect(text).not.toContain("oauth-secret-token-value");
+    expect(text).not.toContain("sk-ant-doctor-secret");
+  });
+
+  it("does not echo control characters from Claude Code --version output", async () => {
+    const sandbox = makeSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const env = sandbox.env({
+      ANTHROPIC_AUTH_TOKEN: "x",
+      MOCK_CLAUDE_VERSION: "2.1.999\u001b[31m (Claude Code)\n",
+    });
+    const report = await buildDoctorReport(
+      doctorRuntime(sandbox, env, { cliEntrypoint: entry }),
+    );
+    const invocation = check(report, "Claude Code invocation");
+    expect(invocation?.status).toBe("PASS");
+    expect(invocation?.detail).toBe("--version succeeded");
+    expect(reportText(report)).not.toContain("\u001b");
+  });
+
   it("warns about conflicting provider configuration without printing values", async () => {
     const sandbox = makeSandbox();
     const entry = join(sandbox.root, "cli.js");

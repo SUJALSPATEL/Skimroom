@@ -52,14 +52,19 @@ in one process (`src/agents/wrap.ts`):
    stays in the same process; there is no detached daemon.
 7. Create a private per-session temp directory (`src/agents/session.ts`) holding
    `settings.json` (`{ "env": { "ANTHROPIC_BASE_URL": "<proxy url>" } }`, merged with a user
-   `--settings` if supplied) and, when storage is configured, `mcp.json` registering the
-   `skimroom` MCP server as `<node> <cli entrypoint> mcp serve --storage-dir <absolute dir>`.
+   `--settings` if supplied, without copying credential-bearing `env` keys such as `*_API_KEY`,
+   `*_TOKEN`, `*_SECRET`, or `*_PASSWORD`; the child inherits the user's environment unchanged)
+   and, when storage is configured, `mcp.json` registering the `skimroom` MCP server as
+   `<node> <cli entrypoint> mcp serve --storage-dir <absolute dir>`.
 8. Launch Claude Code with `--settings <temp>` and, when applicable, `--mcp-config <temp>`
    (plus any user `--mcp-config` values appended to the same flag). `--strict-mcp-config` is
    never passed. The child inherits the terminal's STDIN/STDOUT/STDERR, so interactive use and
-   Ctrl+C behave as a direct `claude` invocation; the parent waits for the child, stops the
-   proxy cleanly, removes the temp directory, and returns the child's exit code (or
-   `128 + signal` for signal termination).
+   Ctrl+C behave as a direct `claude` invocation. While the child runs the parent installs its
+   own SIGINT/SIGTERM (and SIGBREAK on Windows) listeners so it never exits before cleanup:
+   Ctrl+C is delivered to Claude Code by the shared console/process group and may only cancel
+   its current operation, so the parent waits for the child's real exit status; SIGTERM is
+   forwarded to the child. After the child exits the parent stops the proxy cleanly, removes the
+   temp directory, and returns the child's exit code (or `128 + signal` for signal termination).
 9. Any failure before launch stops the proxy, removes temp files, and exits non-zero without
    starting Claude.
 
@@ -72,9 +77,10 @@ in one process (`src/agents/wrap.ts`):
   session routing (or reject gateway credentials), the wrapper refuses to launch and explains
   why. Because managed policy cannot be overridden from the user side, the wrapper stops rather
   than claiming success.
-- The temp settings file contains no credentials; it holds only the local proxy URL (and the
-  user's own `--settings` content if they supplied one). It is written with `0600` permissions
-  where supported and deleted on exit.
+- The temp settings file contains no credentials. It holds only the local proxy URL (and the
+  user's own `--settings` content if they supplied one, minus credential-bearing `env` keys,
+  which are dropped rather than copied). It is written with `0600` permissions where supported
+  and deleted on exit.
 - The MCP registration exists only in the temp `--mcp-config`; Claude Code launches the server
   over STDIO. No global or project MCP configuration is modified, and no second manually managed
   MCP server is started.
@@ -93,10 +99,15 @@ Gateway compatibility (`classifyGatewayAuth`):
   that it is being sent in place of that login and, for `ANTHROPIC_API_KEY`, that Claude Code
   may ask for a one-time interactive approval.
 - `apiKeyHelper` and an `api_key` status reported by `claude auth status --json` are compatible.
+- `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived subscription OAuth token from
+  `claude setup-token`) is incompatible on its own: it authenticates with the Claude
+  subscription, not a gateway. Because Claude Code's documented precedence puts
+  `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` above it, those win when both are set and a
+  note says the OAuth token is ignored for the session.
 - `oauth_token`/`claude.ai` (subscription login) and `not-logged-in` are incompatible with a
   custom gateway: the wrapper stops before starting the proxy and prints exactly which
-  environment variable or setting to configure. It never runs `logout`/`login` and never
-  writes credentials.
+  environment variable or setting to configure. It never runs `logout`/`login`, never unsets
+  variables, and never writes credentials.
 - Request-level verification of the subscription path is out of scope: the decision is based
   on Claude Code's documented precedence and the `auth status` report, not on sending a
   subscription OAuth token to a third-party endpoint.

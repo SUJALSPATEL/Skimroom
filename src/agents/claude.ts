@@ -232,11 +232,15 @@ export function probeClaudeCommand(
         windowsVerbatimArguments: command.windowsVerbatimArguments,
       });
     } catch {
-      finish({ kind: "failed", reason: "spawn-failed" });
+      settled = true;
+      resolvePromise({ kind: "failed", reason: "spawn-failed" });
       return;
     }
     const chunks: Buffer[] = [];
     let total = 0;
+    // Declared after spawn succeeds so `finish` always has a live timer to
+    // clear; child events are asynchronous, so the binding is initialised
+    // before any handler can call `finish`.
     const timer = setTimeout(() => {
       try {
         child.kill();
@@ -271,7 +275,12 @@ export function probeClaudeCommand(
   });
 }
 
-function sanitizeVersionLine(output: string): string | undefined {
+/**
+ * Reduces `--version` output to a single printable version identifier, or
+ * `undefined` when the line is empty, too long, or contains control
+ * characters. Keeps untrusted child output out of terminal status lines.
+ */
+export function sanitizeVersionLine(output: string): string | undefined {
   const firstLine = (output.split(/\r?\n/, 1)[0] ?? "").trim();
   if (firstLine.length === 0 || firstLine.length > 120) {
     return undefined;
@@ -385,12 +394,16 @@ export async function readClaudeAuthStatus(
         windowsVerbatimArguments: command.windowsVerbatimArguments,
       });
     } catch {
-      finish({ kind: "unavailable", reason: "spawn-failed" });
+      settled = true;
+      resolvePromise({ kind: "unavailable", reason: "spawn-failed" });
       return;
     }
     const chunks: Buffer[] = [];
     let total = 0;
     let overflow = false;
+    // Declared after spawn succeeds so `finish` always has a live timer to
+    // clear; child events are asynchronous, so the binding is initialised
+    // before any handler can call `finish`.
     const timer = setTimeout(() => {
       try {
         child.kill();

@@ -29,6 +29,7 @@ import {
   findClaudeExecutable,
   probeClaudeCommand,
   readClaudeAuthStatus,
+  sanitizeVersionLine,
   type ClaudeExecutable,
 } from "./claude.js";
 import {
@@ -69,6 +70,41 @@ export interface WrapRuntime {
     args: readonly string[],
     options: SpawnOptions,
   ) => ChildProcess;
+  /** Test hook: signal hub used to observe termination requests. */
+  readonly signalHub?: SignalHub | undefined;
+  /** Test hook: grace period before a signalled child is force-killed. */
+  readonly signalGraceMs?: number | undefined;
+}
+
+/** Process-signal hook used while the wrapped child is running. */
+export interface SignalHub {
+  /** Registers listeners; returns a function that removes them. */
+  readonly listen: (handler: (signal: NodeJS.Signals) => void) => () => void;
+}
+
+function defaultSignalHub(platform: NodeJS.Platform): SignalHub {
+  return {
+    listen: (handler) => {
+      const signals: NodeJS.Signals[] =
+        platform === "win32" ? ["SIGINT", "SIGTERM", "SIGBREAK"] : ["SIGINT", "SIGTERM"];
+      const listeners = new Map<NodeJS.Signals, () => void>();
+      for (const signal of signals) {
+        const listener = (): void => {
+          handler(signal);
+        };
+        listeners.set(signal, listener);
+        // `prependListener` runs before any runtime-installed handler so the
+        // parent never exits before cleanup, while the child still receives
+        // the same terminal signal through the shared console/process group.
+        process.prependListener(signal, listener);
+      }
+      return () => {
+        for (const [signal, listener] of listeners) {
+          process.removeListener(signal, listener);
+        }
+      };
+    },
+  };
 }
 
 /** Parsed options for `skimroom wrap claude`. */
@@ -156,6 +192,21 @@ interface ParseError {
   readonly error: string;
 }
 
+function isFlagLikeValue(value: string): boolean {
+  return value.startsWith("-") && value !== "-";
+}
+
+/** Returns an error when a path/URL option was given another option's name. */
+function optionValueError(option: string, value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return `${option} requires a value`;
+  }
+  if (isFlagLikeValue(value)) {
+    return `${option} requires a value (received option-like "${value}")`;
+  }
+  return undefined;
+}
+
 function parseIntegerOption(
   option: string,
   value: string | undefined,
@@ -205,8 +256,9 @@ export function parseWrapArguments(args: readonly string[]): ParseOk | ParseErro
     const option = ownArgs[index];
     const value = ownArgs[index + 1];
     if (option === "--host") {
-      if (value === undefined) {
-        return { ok: false, error: "--host requires a value" };
+      const error = optionValueError("--host", value);
+      if (error !== undefined) {
+        return { ok: false, error };
       }
       host = value;
       index += 1;
@@ -218,8 +270,9 @@ export function parseWrapArguments(args: readonly string[]): ParseOk | ParseErro
       port = parsed.value;
       index += 1;
     } else if (option === "--upstream-url") {
-      if (value === undefined) {
-        return { ok: false, error: "--upstream-url requires a value" };
+      const error = optionValueError("--upstream-url", value);
+      if (error !== undefined) {
+        return { ok: false, error };
       }
       upstreamBaseUrl = value;
       index += 1;
@@ -228,8 +281,9 @@ export function parseWrapArguments(args: readonly string[]): ParseOk | ParseErro
     } else if (option === "--override-base-url") {
       overrideBaseUrl = true;
     } else if (option === "--tool-result-strategies") {
-      if (value === undefined) {
-        return { ok: false, error: "--tool-result-strategies requires a value" };
+      const error = optionValueError("--tool-result-strategies", value);
+      if (error !== undefined || value === undefined) {
+        return { ok: false, error: error ?? "--tool-result-strategies requires a value" };
       }
       const entries = value
         .split(",")
@@ -285,6 +339,12 @@ export function parseWrapArguments(args: readonly string[]): ParseOk | ParseErro
     } else if (option === "--storage-dir") {
       if (value === undefined || value.includes("\0") || value.trim().length === 0) {
         return { ok: false, error: "--storage-dir requires a directory path" };
+      }
+      if (isFlagLikeValue(value)) {
+        return {
+          ok: false,
+          error: `--storage-dir requires a directory path (received option-like "${value}")`,
+        };
       }
       storageDir = value;
       index += 1;
@@ -392,21 +452,34 @@ export function inspectStoragePath(
 interface UserSettingsComposition {
   readonly ok: true;
   readonly document: Readonly<Record<string, unknown>>;
+  /** Names of credential-bearing `env` keys that were not copied. */
+  readonly strippedCredentialKeys: readonly string[];
 }
 interface UserSettingsError {
   readonly ok: false;
   readonly error: string;
 }
 
+/** Env key name patterns whose values are credentials and never copied. */
+const CREDENTIAL_KEY_PATTERN =
+  /(?:API_KEY|AUTH_TOKEN|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_KEY$|PRIVATE_KEY)/i;
+
+function isCredentialSettingKey(name: string): boolean {
+  return CREDENTIAL_KEY_PATTERN.test(name);
+}
+
 /**
  * Merges the user's own inline `--settings` arguments and `--settings <file>`
  * documents with the session routing override. The session `env` object is
  * layered over every user `env` object so `ANTHROPIC_BASE_URL` always points
- * at this session's local proxy. JSON from files may contain user-chosen
- * secrets (for example a settings `env` credential); Skimroom copies it only
- * in memory into the private session file, never logs it, and never adds any
- * credential of its own. Only string values already in user settings are
- * preserved.
+ * at this session's local proxy.
+ *
+ * Credential-bearing `env` keys in user settings (for example
+ * `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`) are deliberately not copied
+ * into the temporary session file. The wrapped child inherits the parent's
+ * environment, so credentials already set there remain available unchanged;
+ * refusing to duplicate them keeps the promise that temporary configuration
+ * contains no credentials.
  */
 function composeUserSettings(
   claudeArgs: readonly string[],
@@ -472,11 +545,20 @@ function composeUserSettings(
 
   const merged: Record<string, unknown> = {};
   const mergedEnv: Record<string, unknown> = {};
+  const strippedCredentials = new Set<string>();
   for (const part of parts) {
     for (const [key, value] of Object.entries(part)) {
       if (key === "env") {
         if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-          Object.assign(mergedEnv, value as Record<string, unknown>);
+          for (const [envKey, envValue] of Object.entries(
+            value as Record<string, unknown>,
+          )) {
+            if (isCredentialSettingKey(envKey)) {
+              strippedCredentials.add(envKey);
+              continue;
+            }
+            mergedEnv[envKey] = envValue;
+          }
         }
         continue;
       }
@@ -485,7 +567,11 @@ function composeUserSettings(
   }
   mergedEnv["ANTHROPIC_BASE_URL"] = sessionBaseUrl;
   merged["env"] = mergedEnv;
-  return { ok: true, document: merged };
+  return {
+    ok: true,
+    document: merged,
+    strippedCredentialKeys: [...strippedCredentials].sort(),
+  };
 }
 
 interface ClaudeInvocation {
@@ -539,6 +625,7 @@ function splitClaudeInvocation(
     } else if (argument === "--mcp-config") {
       const start = index + 1;
       let cursor = start;
+      let added = 0;
       while (cursor < claudeArgs.length) {
         const value = claudeArgs[cursor];
         if (value === undefined || value.startsWith("-")) {
@@ -551,10 +638,11 @@ function splitClaudeInvocation(
           };
         }
         mcpConfigs.push(value);
+        added += 1;
         cursor += 1;
         continue;
       }
-      if (mcpConfigs.length === 0) {
+      if (added === 0) {
         return { ok: false, error: "--mcp-config requires at least one value" };
       }
       index = cursor - 1;
@@ -614,6 +702,7 @@ const SIGNAL_NUMBERS: Partial<Record<NodeJS.Signals, number>> = {
   SIGABRT: 6,
   SIGKILL: 9,
   SIGTERM: 15,
+  SIGBREAK: 21,
 };
 
 function isRegularFile(path: string): boolean {
@@ -622,6 +711,10 @@ function isRegularFile(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+function sanitizeClaudeVersion(output: string): string | undefined {
+  return sanitizeVersionLine(output);
 }
 
 function reportConflict(io: WrapIO, conflict: RoutingConflict): void {
@@ -671,7 +764,7 @@ export async function runWrapClaude(
     );
     return 1;
   }
-  const version = versionProbe.stdout.split(/\r?\n/, 1)[0]?.trim();
+  const version = sanitizeClaudeVersion(versionProbe.stdout);
 
   // ---- Step 2: authentication compatibility ------------------------------
   const authStatus = await readClaudeAuthStatus(executable, env, 10_000);
@@ -720,8 +813,14 @@ export async function runWrapClaude(
     return 1;
   }
   const storageDirectory = storageResolution.directory;
+  // A configured durable directory is always initialized, including in
+  // observe-only sessions, because the same store backs the session MCP
+  // registration; "Durable storage ready" is only printed after this succeeds.
+  const store: DurableContentStore | undefined =
+    storageDirectory === undefined
+      ? undefined
+      : new DurableContentStore({ directory: storageDirectory });
   let transformation: ProxyTransformationOptions | undefined;
-  let store: DurableContentStore | undefined;
   if (options.optimizeToolResults) {
     const strategies = options.strategies;
     const includesReversible =
@@ -734,10 +833,6 @@ export async function runWrapClaude(
       );
       return 1;
     }
-    store =
-      storageDirectory === undefined
-        ? undefined
-        : new DurableContentStore({ directory: storageDirectory });
     transformation = {
       mode: "enabled",
       toolResults: {
@@ -933,8 +1028,16 @@ export async function runWrapClaude(
   io.write(`Mode: ${modeLabel}\n`);
   io.write("Provider: Anthropic\n");
   io.write(`Proxy: ${address.url}\n`);
+  for (const note of auth.notes) {
+    io.write(`Note: ${note}\n`);
+  }
   for (const note of allNotes) {
     io.write(`Note: ${note.message}\n`);
+  }
+  if (settingsComposition.strippedCredentialKeys.length > 0) {
+    io.write(
+      `Note: credential settings (${settingsComposition.strippedCredentialKeys.join(", ")}) from the user --settings were not copied into the temporary session settings file; credentials already in the environment are inherited unchanged.\n`,
+    );
   }
   for (const conflict of overridden) {
     io.write(`Override: ${conflict.message}\n`);
@@ -990,6 +1093,39 @@ export async function runWrapClaude(
     return 1;
   }
 
+  // While the child runs, the parent stays alive: it installs its own signal
+  // listeners (which suppresses Node's default exit-on-SIGINT/SIGTERM) and
+  // only reacts after the child has actually exited.
+  const signalHub = runtime.signalHub ?? defaultSignalHub(platform);
+  let forwardedSignal: NodeJS.Signals | undefined;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = signalHub.listen((signal) => {
+    if (signal === "SIGINT" || signal === "SIGBREAK") {
+      // The terminal delivers Ctrl+C to Claude Code too. An interrupt may
+      // only cancel Claude Code's current operation, so the parent must not
+      // kill the child or exit; it waits for the child's real exit status.
+      return;
+    }
+    if (forwardedSignal !== undefined) {
+      return;
+    }
+    forwardedSignal = signal;
+    try {
+      child.kill(signal);
+    } catch {
+      // The child may already have exited.
+    }
+    if (runtime.signalGraceMs !== undefined && runtime.signalGraceMs > 0) {
+      graceTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // The child may already have exited.
+        }
+      }, runtime.signalGraceMs);
+    }
+  });
+
   const exitResult = await new Promise<{
     readonly code: number | null;
     readonly signal: NodeJS.Signals | null;
@@ -1013,6 +1149,11 @@ export async function runWrapClaude(
     child.once("exit", (code, signal) => {
       finish(code, signal, false);
     });
+  }).finally(() => {
+    unsubscribe();
+    if (graceTimer !== undefined) {
+      clearTimeout(graceTimer);
+    }
   });
 
   tempFiles.cleanup();
@@ -1036,9 +1177,6 @@ export async function runWrapClaude(
 
 /** Runtime hooks accepted by the CLI when invoking `wrap` (superset of WrapRuntime). */
 export interface WrapCliRuntime extends WrapRuntime {
-  readonly onSignal?: ((handler: () => void) => () => void) | undefined;
-  readonly probeStatus?:
-    ((statusUrl: string, timeoutMs: number) => Promise<unknown>) | undefined;
   /** Test hook: override the resolved Skimroom CLI entrypoint used for MCP. */
   readonly resolveCliEntrypoint?: (() => string | undefined) | undefined;
 }
