@@ -24,5 +24,12 @@
 
     "noEmit": true
   },
-  "include": ["src", "test", "benchmark", "vitest.config.ts", "eslint.config.js"]
+  "include": [
+    "src",
+    "test",
+    "benchmark",
+    "scripts",
+    "vitest.config.ts",
+    "eslint.config.js"
+  ]
 }
