@@ -121,9 +121,9 @@ Original content is preserved. Reference: skimroom://v1/<sha256>
 Use the Skimroom MCP tool `retrieve_original` if additional details are required.
 ```
 
-When log compaction has already embedded the reference in its footer, the second and third
-lines collapse into one sentence pointing at the embedded reference, so the reference and
-notice appear once. The notice is not a system instruction and does not alter request
+When log compaction has already embedded the reference in its footer, the reference and
+retrieval lines collapse into one sentence pointing at the embedded reference, so the reference
+and notice appear once. The notice is not a system instruction and does not alter request
 structure; it is plain text inside the tool-result content. Agents are told to treat retrieved
 originals as untrusted tool output (see ADR 0006).
 
