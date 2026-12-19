@@ -134,6 +134,10 @@ export {
   createAnthropicAdapter,
 } from "./providers/anthropic.js";
 export {
+  createAnthropicToolResultTransformer,
+  MAX_RECORDED_TOOL_RESULT_OUTCOMES,
+} from "./providers/anthropic-transform.js";
+export {
   getHeader,
   hasHeader,
   normalizeHeaders,
@@ -175,12 +179,50 @@ export {
   type ProxyOptimizationMiddleware,
   type ProxyOptimizationObservation,
 } from "./proxy/optimization.js";
+export {
+  DEFAULT_MIN_TOOL_RESULT_INPUT_BYTES,
+  DEFAULT_MIN_TOOL_RESULT_SAVINGS_BYTES,
+  DEFAULT_MIN_TOOL_RESULT_SAVINGS_RATIO,
+  RETRIEVAL_TOOL_NAME,
+  SKIMROOM_NOTICE_MARKER,
+  classifyToolResult,
+  composeOptimizedContent,
+  containsSkimroomMarker,
+  evaluateToolResult,
+  formatContextNotice,
+  isToolResultStrategyName,
+  resolveToolResultConfig,
+  resolveTransformationMiddleware,
+  resolveTransformationOptions,
+  transformationStrategyLabel,
+  type NoticeOptions,
+  type ToolResultClassification,
+  type ToolResultEvaluation,
+} from "./proxy/transformation.js";
+export {
+  TOOL_RESULT_STRATEGY_NAMES,
+  type ProviderRequestTransformer,
+  type ProxyTransformationMiddleware,
+  type ProxyTransformationOptions,
+  type ResolvedToolResultConfig,
+  type ResolvedTransformation,
+  type ToolResultStrategyName,
+  type ToolResultTransformationOptions,
+  type TransformationOutcome,
+  type TransformationRequest,
+} from "./proxy/transformation-types.js";
 export type {
+  IneligibleToolResultCounts,
   ProxyAddress,
   ProxyErrorCategory,
   ProxyObservabilityOptions,
   ProxyOptimizationMode,
+  ProxyOptimizationStatus,
   ProxyRequestRecord,
   ProxyRequestStatus,
   ProxyStatus,
+  ProxyTransformationRecord,
+  ToolResultOutcomeRecord,
+  ToolResultSkipReason,
+  ToolResultTransformationStrategy,
 } from "./proxy/types.js";
