@@ -1,12 +1,22 @@
 #!/usr/bin/env node
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { SKIMROOM_STORAGE_DIR_ENV } from "./mcp/config.js";
 import { ProxyConfigurationError, ProxyStartupError } from "./proxy/errors.js";
 import { isLoopbackHost, LocalProxy, PROXY_STATUS_PATH } from "./proxy/local-proxy.js";
+import {
+  isToolResultStrategyName,
+  transformationStrategyLabel,
+} from "./proxy/transformation.js";
+import type {
+  ResolvedToolResultConfig,
+  ToolResultStrategyName,
+} from "./proxy/transformation-types.js";
 import type { ProxyStatus } from "./proxy/types.js";
+import { DurableContentStore } from "./storage/durable-content-store.js";
 import { VERSION } from "./version.js";
 
 export interface CommandIO {
@@ -51,17 +61,39 @@ Run "skimroom proxy --help" or "skimroom mcp --help" for command options.
 
 const PROXY_USAGE = `Usage:
   skimroom proxy start [--host <loopback>] [--port <port>] [--upstream-url <url>]
+                       [--optimize-tool-results] [--tool-result-min-bytes <n>]
+                       [--tool-result-min-savings-bytes <n>] [--tool-result-min-savings-ratio <r>]
+                       [--tool-result-strategies <list>] [--storage-dir <absolute-path>]
   skimroom proxy status [--url <loopback-url>]
 
 Commands:
-  start    Start the local proxy in the foreground (observe-only mode)
+  start    Start the local proxy in the foreground (observe-only by default)
   status   Probe a running local proxy's diagnostic endpoint
 
 Options:
   --host <loopback>       Bind address for start (default 127.0.0.1)
   --port <port>           TCP port for start, 0 for ephemeral (default 8787)
   --upstream-url <url>    Trusted upstream origin override for start
+  --optimize-tool-results Enable opt-in live optimization of eligible Anthropic
+                          tool-result string content before forwarding
+  --tool-result-strategies <list>
+                          Comma-separated strategies for live tool-result
+                          optimization: json-compaction,log-compaction
+                          (default both)
+  --tool-result-min-bytes <n>
+                          Minimum tool-result size in bytes to consider
+  --tool-result-min-savings-bytes <n>
+                          Minimum bytes the delivered content must save
+  --tool-result-min-savings-ratio <r>
+                          Minimum fraction [0,1) of original bytes saved
+  --storage-dir <absolute-path>
+                          Durable content directory shared with the MCP server;
+                          required for reversible log compaction
   --url <loopback-url>    Proxy origin for status (default http://127.0.0.1:8787)
+
+Environment:
+  ${SKIMROOM_STORAGE_DIR_ENV}  Persistent storage directory used when --storage-dir
+                        is omitted. There is no default storage directory.
 `;
 
 const DEFAULT_STATUS_URL = "http://127.0.0.1:8787";
@@ -167,11 +199,15 @@ function parseProxyStatusPayload(value: unknown): ProxyStatus | undefined {
   const providerName = record["providerName"];
   const address = record["address"];
   const uptimeMs = record["uptimeMs"];
+  const mode = record["mode"];
+  const optimization = record["optimization"];
+  const validMode =
+    (mode === "observe-only" && optimization === "none") ||
+    (mode === "tool-results" && optimization === "tool-results");
   if (
     record["name"] !== "skimroom" ||
     record["status"] !== "running" ||
-    record["mode"] !== "observe-only" ||
-    record["optimization"] !== "none" ||
+    !validMode ||
     typeof version !== "string" ||
     typeof provider !== "string" ||
     typeof providerName !== "string" ||
@@ -187,20 +223,21 @@ function parseProxyStatusPayload(value: unknown): ProxyStatus | undefined {
     provider,
     providerName,
     address,
-    mode: "observe-only",
-    optimization: "none",
+    mode,
+    optimization,
     uptimeMs,
   };
 }
 
 function formatProxyStatus(status: ProxyStatus): string {
+  const toolResults = status.mode === "tool-results";
   return [
     "Skimroom Local Proxy",
     "Status: Running",
     `Provider: ${status.providerName}`,
     `Address: ${status.address}`,
-    "Mode: Observe-only",
-    "Optimization: No request transformations",
+    `Mode: ${toolResults ? "Tool-result optimization" : "Observe-only"}`,
+    `Optimization: ${toolResults ? "Live tool-result optimization" : "No request transformations"}`,
     `Version: ${status.version}`,
     "",
   ].join("\n");
@@ -210,16 +247,88 @@ interface StartArguments {
   readonly host?: string;
   readonly port?: number;
   readonly upstreamBaseUrl?: string;
+  readonly transformation?: {
+    readonly mode: "enabled";
+    readonly toolResults: {
+      readonly enabled: true;
+      readonly strategies?: readonly ToolResultStrategyName[];
+      readonly minInputBytes?: number;
+      readonly minSavingsBytes?: number;
+      readonly minSavingsRatio?: number;
+      readonly storage?: DurableContentStore;
+    };
+  };
+}
+
+function parseStrategies(
+  value: string,
+):
+  | { readonly ok: true; readonly strategies: readonly ToolResultStrategyName[] }
+  | { readonly ok: false; readonly error: string } {
+  const entries = value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (entries.length === 0) {
+    return {
+      ok: false,
+      error: "--tool-result-strategies requires at least one strategy name",
+    };
+  }
+  const strategies: ToolResultStrategyName[] = [];
+  for (const entry of entries) {
+    if (!isToolResultStrategyName(entry)) {
+      return {
+        ok: false,
+        error: `Unknown tool-result strategy "${entry}". Supported: json-compaction, log-compaction`,
+      };
+    }
+    if (!strategies.includes(entry)) {
+      strategies.push(entry);
+    }
+  }
+  return { ok: true, strategies };
 }
 
 function parseStartArguments(
   args: readonly string[],
+  env?: Readonly<Record<string, string | undefined>>,
 ):
   | { readonly ok: true; readonly options: StartArguments }
   | { readonly ok: false; readonly error: string } {
   let host: string | undefined;
   let port: number | undefined;
   let upstreamBaseUrl: string | undefined;
+  let optimizeToolResults = false;
+  let strategies: readonly ToolResultStrategyName[] | undefined;
+  let minInputBytes: number | undefined;
+  let minSavingsBytes: number | undefined;
+  let minSavingsRatio: number | undefined;
+  let storageDir: string | undefined;
+
+  const readInteger = (
+    option: string,
+    value: string | undefined,
+    minimum: number,
+  ):
+    | { readonly ok: true; readonly value: number }
+    | { readonly ok: false; readonly error: string } => {
+    if (value === undefined || !/^\d+$/.test(value)) {
+      return {
+        ok: false,
+        error: `${option} requires an integer greater than or equal to ${String(minimum)}`,
+      };
+    }
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < minimum) {
+      return {
+        ok: false,
+        error: `${option} requires an integer greater than or equal to ${String(minimum)}`,
+      };
+    }
+    return { ok: true, value: parsed };
+  };
+
   for (let index = 0; index < args.length; index += 1) {
     const option = args[index];
     const value = args[index + 1];
@@ -245,18 +354,117 @@ function parseStartArguments(
       }
       upstreamBaseUrl = value;
       index += 1;
+    } else if (option === "--optimize-tool-results") {
+      optimizeToolResults = true;
+    } else if (option === "--tool-result-strategies") {
+      if (value === undefined) {
+        return { ok: false, error: "--tool-result-strategies requires a value" };
+      }
+      const parsed = parseStrategies(value);
+      if (!parsed.ok) {
+        return parsed;
+      }
+      strategies = parsed.strategies;
+      index += 1;
+    } else if (option === "--tool-result-min-bytes") {
+      const parsed = readInteger(option, value, 1);
+      if (!parsed.ok) {
+        return parsed;
+      }
+      minInputBytes = parsed.value;
+      index += 1;
+    } else if (option === "--tool-result-min-savings-bytes") {
+      const parsed = readInteger(option, value, 0);
+      if (!parsed.ok) {
+        return parsed;
+      }
+      minSavingsBytes = parsed.value;
+      index += 1;
+    } else if (option === "--tool-result-min-savings-ratio") {
+      if (value === undefined || value.trim() === "") {
+        return { ok: false, error: "--tool-result-min-savings-ratio requires a value" };
+      }
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed >= 1) {
+        return {
+          ok: false,
+          error: "--tool-result-min-savings-ratio must be a finite number in [0, 1)",
+        };
+      }
+      minSavingsRatio = parsed;
+      index += 1;
+    } else if (option === "--storage-dir") {
+      if (value === undefined) {
+        return { ok: false, error: "--storage-dir requires an absolute path" };
+      }
+      if (value.includes("\0") || value.trim().length === 0 || !isAbsolute(value)) {
+        return {
+          ok: false,
+          error: "--storage-dir must be an absolute path to a durable storage directory",
+        };
+      }
+      storageDir = value;
+      index += 1;
     } else {
       return { ok: false, error: `Unknown option "${option ?? ""}"` };
     }
   }
-  return {
-    ok: true,
-    options: {
-      ...(host === undefined ? {} : { host }),
-      ...(port === undefined ? {} : { port }),
-      ...(upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl }),
-    },
+
+  const options: StartArguments = {
+    ...(host === undefined ? {} : { host }),
+    ...(port === undefined ? {} : { port }),
+    ...(upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl }),
   };
+
+  if (optimizeToolResults) {
+    // Fall back to the same environment variable the MCP server uses so both
+    // processes resolve the same durable store. There is no implicit default,
+    // and an ambient variable has no effect on observe-only runs.
+    if (storageDir === undefined) {
+      const environmentValue = env?.[SKIMROOM_STORAGE_DIR_ENV];
+      if (environmentValue !== undefined && environmentValue.trim().length > 0) {
+        if (!isAbsolute(environmentValue) || environmentValue.includes("\0")) {
+          return {
+            ok: false,
+            error: `${SKIMROOM_STORAGE_DIR_ENV} must be an absolute path to a durable storage directory`,
+          };
+        }
+        storageDir = environmentValue;
+      }
+    }
+    const store =
+      storageDir === undefined
+        ? undefined
+        : new DurableContentStore({ directory: storageDir });
+    const toolResults: NonNullable<StartArguments["transformation"]>["toolResults"] = {
+      enabled: true,
+      ...(strategies === undefined ? {} : { strategies }),
+      ...(minInputBytes === undefined ? {} : { minInputBytes }),
+      ...(minSavingsBytes === undefined ? {} : { minSavingsBytes }),
+      ...(minSavingsRatio === undefined ? {} : { minSavingsRatio }),
+      ...(store === undefined ? {} : { storage: store }),
+    };
+    return {
+      ok: true,
+      options: {
+        ...options,
+        transformation: { mode: "enabled", toolResults },
+      },
+    };
+  } else if (
+    storageDir !== undefined ||
+    strategies !== undefined ||
+    minInputBytes !== undefined ||
+    minSavingsBytes !== undefined ||
+    minSavingsRatio !== undefined
+  ) {
+    return {
+      ok: false,
+      error: "tool-result optimization options require --optimize-tool-results",
+    };
+  }
+
+  return { ok: true, options };
 }
 
 function parseStatusArguments(
@@ -286,7 +494,7 @@ async function runProxyStart(
   io: CommandIO,
   runtime: CliRuntime,
 ): Promise<number> {
-  const parsed = parseStartArguments(args);
+  const parsed = parseStartArguments(args, runtime.env ?? process.env);
   if (!parsed.ok) {
     io.writeError(`skimroom: ${parsed.error}\n`);
     io.writeError(PROXY_USAGE);
@@ -317,6 +525,42 @@ async function runProxyStart(
     await proxy.stop();
     io.writeError("skimroom: local proxy failed to report its listening address\n");
     return 1;
+  }
+
+  const transformationConfig: ResolvedToolResultConfig | undefined =
+    proxy.toolResultConfig;
+  if (transformationConfig !== undefined) {
+    io.writeError(
+      `Skimroom live tool-result optimization: ${transformationStrategyLabel(transformationConfig)}\n`,
+    );
+    if (transformationConfig.storage !== undefined) {
+      const storageDirectory =
+        "directory" in transformationConfig.storage &&
+        typeof (transformationConfig.storage as { directory?: unknown }).directory ===
+          "string"
+          ? ` at ${(transformationConfig.storage as { directory: string }).directory}`
+          : "";
+      if (transformationConfig.strategies.includes("log-compaction")) {
+        io.writeError(
+          `Reversible log compaction retains originals in durable storage${storageDirectory}.\n` +
+            "Retrieval requires the Skimroom MCP server to be registered with this same " +
+            "storage directory (SKIMROOM_STORAGE_DIR or --storage-dir). The proxy cannot " +
+            "verify whether your agent has the MCP server connected; if it is not connected, " +
+            "original content will not be retrievable through retrieve_original.\n",
+        );
+      } else {
+        io.writeError(
+          `Durable storage configured${storageDirectory}; retrieval requires the Skimroom MCP ` +
+            "server to be registered with the same storage directory.\n",
+        );
+      }
+    } else if (transformationConfig.strategies.includes("log-compaction")) {
+      io.writeError(
+        "No durable storage directory configured: reversible log compaction is skipped. " +
+          "Pass --storage-dir <absolute-path> or set SKIMROOM_STORAGE_DIR to the same " +
+          "directory used by the Skimroom MCP server.\n",
+      );
+    }
   }
 
   const onSignal = runtime.onSignal ?? defaultOnSignal;

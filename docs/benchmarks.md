@@ -16,6 +16,7 @@ none of the benchmarks below report monetary savings or use provider pricing.
 | `benchmark/optimization.bench.ts`        | `npx tsx benchmark/optimization.bench.ts [--model \| --encoding]` | Per-fixture bytes, tokens, latency, retrieval cost, correctness        |
 | `benchmark/tokenizer.bench.ts`           | `npx tsx benchmark/tokenizer.bench.ts [--passes 10]`              | Cold init, warm throughput, large inputs, per-encoding speed, overhead |
 | `benchmark/storage-scalability.bench.ts` | `npx tsx benchmark/storage-scalability.bench.ts`                  | Durable store latency and footprint at 100 / 1,000 / 10,000 entries    |
+| `benchmark/tool-result.bench.ts`         | `npx tsx benchmark/tool-result.bench.ts`                          | Live tool-result threshold outcomes on representative tool payloads    |
 
 `npm run check` runs typecheck, lint, format check, tests, and build — not benchmarks. Each
 benchmark is a plain TypeScript script executed with the development-only `tsx` runner.
@@ -153,6 +154,83 @@ The table shows both ratios side by side; they move together in direction but no
   `log/large-tool-output`) because a collapsed run removes whole line templates.
 - Byte reduction alone would not predict these numbers: the ratio depends on content and on the
   encoding. The benchmark therefore always prints both, and only for one named tokenizer.
+
+## Live tool-result threshold benchmark
+
+`benchmark/tool-result.bench.ts` runs representative Anthropic `tool_result` string payloads
+through the same classification and evaluation path the live transformer uses
+(`classifyToolResult` → `evaluateToolResult`) with the default configuration and a durable store
+in a temporary directory. It reports delivered byte savings only; no token savings are claimed
+because no verified local Anthropic tokenizer exists. The run fails with a non-zero exit code if
+any fixture's outcome differs from its declared expectation.
+
+### Dataset
+
+`benchmark/tool-result-fixtures.ts` defines 30 fixtures: the 23 general fixtures from
+`benchmark/fixtures.ts` re-labelled as tool output, plus seven tool-specific payloads — a
+pretty-printed service listing just above and just below the 1,024-byte floor, a 14-line
+repetition run whose raw savings barely exceed the notice overhead, a 4-line run below the floor,
+a unified diff, a CSV export, and single-line prose. Generic fixtures inherit the 1,024-byte
+floor: payloads below it are skipped before any strategy runs.
+
+### Results
+
+Run on **Node v24.16.0 (win32/x64)**, defaults `minInputBytes=1024`, `minSavingsBytes=128`,
+`minSavingsRatio=0.05`. Every row matched its declared expectation (30/30). "Delivered" bytes
+include the Skimroom notice.
+
+| Input                               |  Orig B | Deliv B | Saved B | Ratio | Outcome                     |
+| ----------------------------------- | ------: | ------: | ------: | ----: | --------------------------- |
+| `tool/json-services-just-above-min` |   1,048 |     650 |     398 | 38.0% | optimized (json-compaction) |
+| `tool/json-services-below-min`      |     416 |     416 |       0 |  0.0% | skipped (below-min-input)   |
+| `tool/log-repeat-14-lines`          |   1,049 |     532 |     517 | 49.3% | optimized (log-compaction)  |
+| `tool/log-repeat-4-lines`           |     299 |     299 |       0 |  0.0% | skipped (below-min-input)   |
+| `tool/git-diff`                     |   3,181 |   3,181 |       0 |  0.0% | skipped (no benefit)        |
+| `tool/csv-rows`                     |   3,152 |   3,152 |       0 |  0.0% | skipped (no benefit)        |
+| `tool/prose-explanation`            |     400 |     400 |       0 |  0.0% | skipped (below-min-input)   |
+| `json/pretty-nested`                |   2,826 |   1,917 |     909 | 32.2% | optimized (json-compaction) |
+| `json/large-array`                  |  48,263 |  34,331 |  13,932 | 28.9% | optimized (json-compaction) |
+| `json/repeated-records`             |  18,015 |  11,662 |   6,353 | 35.3% | optimized (json-compaction) |
+| `json/repeated-keys`                |  14,504 |  10,003 |   4,501 | 31.0% | optimized (json-compaction) |
+| `json/nested-deep`                  |   3,003 |     920 |   2,083 | 69.4% | optimized (json-compaction) |
+| `json/unicode`                      |     531 |     531 |       0 |  0.0% | skipped (below-min-input)   |
+| `json/unicode-escaped`              |     201 |     201 |       0 |  0.0% | skipped (below-min-input)   |
+| `json/escapes`                      |     184 |     184 |       0 |  0.0% | skipped (below-min-input)   |
+| `json/compact`                      |     544 |     544 |       0 |  0.0% | skipped (below-min-input)   |
+| `json/no-benefit`                   |      91 |      91 |       0 |  0.0% | skipped (below-min-input)   |
+| `json/tiny-array`                   |      17 |      17 |       0 |  0.0% | skipped (below-min-input)   |
+| `log/low-repetition`                |  76,129 |  76,129 |       0 |  0.0% | skipped (no benefit)        |
+| `log/highly-repetitive`             | 326,735 |   2,089 | 324,646 | 99.4% | optimized (log-compaction)  |
+| `log/structured-json`               | 131,359 | 131,359 |       0 |  0.0% | skipped (no benefit)        |
+| `log/stack-traces`                  |  40,083 |  40,083 |       0 |  0.0% | skipped (no benefit)        |
+| `log/crlf`                          |  16,798 |   1,794 |  15,004 | 89.3% | optimized (log-compaction)  |
+| `log/multiline-stack-trace`         |  19,387 |  19,387 |       0 |  0.0% | skipped (no benefit)        |
+| `log/diagnostic-fields`             |  28,500 |   3,662 |  24,838 | 87.2% | optimized (log-compaction)  |
+| `log/numeric-differences`           |   7,744 |   7,744 |       0 |  0.0% | skipped (no benefit)        |
+| `log/volatile-fields`               |  67,269 |   2,471 |  64,798 | 96.3% | optimized (log-compaction)  |
+| `log/large-tool-output`             | 139,616 | 103,294 |  36,322 | 26.0% | optimized (log-compaction)  |
+| `log/short`                         |     121 |     121 |       0 |  0.0% | skipped (below-min-input)   |
+| `log/json-mixed-statuses`           |   1,663 |   1,663 |       0 |  0.0% | skipped (no benefit)        |
+
+Summary for this run: 30 fixtures, 12 optimized, 18 skipped; smallest optimized savings 398 B
+(`tool/json-services-just-above-min`); smallest optimized ratio 26.0% (`log/large-tool-output`);
+smallest optimized input 1,048 B; largest skipped input 131,359 B (`log/structured-json`, no
+redundancy to remove).
+
+### Findings behind the default thresholds
+
+- **`minInputBytes = 1024`**: below roughly a kilobyte, even successful transformations save only
+  tens to a couple hundred bytes, and the notice overhead is a meaningful share of the result.
+  The 1,048-byte listing and 1,049-byte log both clear the floor and save 398–517 bytes; payloads
+  just under it (416–544 B) would save little or nothing.
+- **`minSavingsBytes = 128` and `minSavingsRatio = 0.05`**: every fixture that clears the input
+  floor and has removable redundancy saves at least 398 bytes and at least 26% in this dataset,
+  while payloads without redundancy save exactly zero. The 128-byte floor prevents tiny absolute
+  wins on unusual inputs near the size boundary, and the 5% ratio remains far below the observed
+  minimum for genuine wins. The thresholds are evaluated on the _delivered_ content including the
+  notice, so the notice can only make a result fail, never pass.
+- The dataset is synthetic and small; it justifies conservative defaults, not a claim about every
+  workload. Thresholds are configurable and should be tuned against a team's own tool output.
 
 ## Tokenizer performance benchmark
 

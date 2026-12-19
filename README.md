@@ -7,11 +7,13 @@ the content means, and to report measurements instead of claims.
 Skimroom is at an early stage. The current release implements the core optimization engine, two
 strategies, reversible retention of original content, durable storage, token measurement with an
 optional model-aware OpenAI-compatible token estimator, a **local proxy foundation** for the
-Anthropic Messages API (loopback-only, observe-only, streaming-preserving), and a **native
-read-only MCP server over STDIO** for bounded context retrieval from the shared durable store
-(`skimroom/mcp` export and `skimroom mcp serve`). The proxy does not transform provider requests
-yet. Proxy optimization transforms, dashboard, framework middleware, and agent wrappers
-described in [ARCHITECTURE.md](ARCHITECTURE.md) are planned and are **not** available yet.
+Anthropic Messages API (loopback-only, observe-only by default, streaming-preserving) with
+**opt-in, reversible live optimization of eligible Anthropic `tool_result` content**, and a
+**native read-only MCP server over STDIO** for bounded context retrieval from the shared durable
+store (`skimroom/mcp` export and `skimroom mcp serve`). The proxy does not transform any other
+request content and does not support OpenAI or Google transformations. A dashboard, framework
+middleware, and agent wrappers described in [ARCHITECTURE.md](ARCHITECTURE.md) are planned and
+are **not** available yet.
 
 ## What works today
 
@@ -48,8 +50,9 @@ described in [ARCHITECTURE.md](ARCHITECTURE.md) are planned and are **not** avai
   proxy using native Node HTTP, transparent forwarding of original request bytes and headers
   with sanitization, faithful streaming passthrough with backpressure and cancellation
   propagation, provider-shaped errors, content-free in-memory observability, and an
-  observe-only optimization middleware extension point (no request transformations and no
-  token-savings claims).
+  observe-only optimization middleware extension point. **Observe-only is the default**; an
+  explicit opt-in mode optimizes eligible plain-string `tool_result` content before forwarding
+  (see [Live tool-result optimization](#live-tool-result-optimization-opt-in-reversible)).
 - A **native read-only MCP server over STDIO** using the official MCP TypeScript SDK v2
   (`@modelcontextprotocol/server` `2.6.0`): `retrieve_original` (bounded, UTF-8-safe paginated
   retrieval; 16 KiB default, 64 KiB maximum), `inspect_reference`, and `storage_statistics`,
@@ -247,13 +250,14 @@ if (result.tokenEstimate) {
   Rationale and measurements: [docs/adr/0004-token-estimation.md](docs/adr/0004-token-estimation.md)
   and [docs/benchmarks.md](docs/benchmarks.md).
 
-### Local proxy (observe-only foundation)
+### Local proxy (observe-only by default)
 
-The local proxy is an HTTP server that sits between an AI agent and an LLM provider. In this
-milestone it is a **transparent observe-only forwarder** for Anthropic's Messages API: it
-records content-free traffic metadata and exposes an extension point for future optimization
-stages, but it never rewrites provider requests or converts streaming responses. It makes no
-optimization or token-saving claim.
+The local proxy is an HTTP server that sits between an AI agent and an LLM provider. By default
+it is a **transparent observe-only forwarder** for Anthropic's Messages API: it records
+content-free traffic metadata and exposes an extension point for optimization stages, but it
+never rewrites provider requests or converts streaming responses. It makes no optimization or
+token-saving claim. Live optimization of eligible `tool_result` content is **opt-in** (see
+[Live tool-result optimization](#live-tool-result-optimization-opt-in-reversible)).
 
 ```bash
 skimroom proxy start
@@ -312,11 +316,12 @@ await proxy.stop();
   the proxy. The internal `GET /__skimroom/status` endpoint reports runtime diagnostics.
 - **Optimization boundary:** `createObserveOnlyOptimizationMiddleware()` receives only
   content-free request metadata, reports candidate areas (`system`, `messages`, `tools`), and
-  always sets `transformed: false`. An attached `Skimroom` engine is never invoked in this
-  mode. An async observer is cancelled when the client disconnects or forced shutdown begins,
-  so it cannot trigger an upstream request after cancellation or shutdown. No live request
-  transformation, JSON compaction, tool-schema compression, or SSE rewriting happens in the
-  proxy.
+  always sets `transformed: false`. An attached `Skimroom` engine is never invoked in
+  observe-only mode. An async observer is cancelled when the client disconnects or forced
+  shutdown begins, so it cannot trigger an upstream request after cancellation or shutdown. In
+  observe-only mode no live request transformation happens in the proxy. When live tool-result
+  optimization is explicitly enabled, it runs through a separate transformation stage that
+  only that stage can use to rewrite the request; the observer still sees metadata only.
 - **Security assumptions and limitations:** there is no TLS termination and no authentication
   on the local port beyond loopback binding — any process on the same machine that can reach
   the port can use the proxy. Loopback-only binding, loopback `Host` validation, origin-form
@@ -332,9 +337,180 @@ await proxy.stop();
   ignores late results. Forced-shutdown cancellation is recorded as
   `aborted`/`client-disconnected`. See
   [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md) for decisions and rationale.
-- **Not implemented:** request optimization transforms, OpenAI/Google adapters, daemon mode,
-  configuration files, persistent observability, token counting, and agent wrappers (`wrap
-claude`/`wrap codex`).
+- **Not implemented:** optimization of anything other than eligible `tool_result` string
+  content, OpenAI/Google adapters or transformations, daemon mode, configuration files,
+  persistent observability, token counting in the proxy, and agent wrappers
+  (`wrap claude`/`wrap codex`). See
+  [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md) for decisions and rationale.
+
+### Live tool-result optimization (opt-in, reversible)
+
+When explicitly enabled, the proxy inspects Anthropic Messages API requests (`POST /v1/messages`
+and `POST /v1/messages/count_tokens`) and optimizes **eligible `tool_result` content** before
+forwarding. Nothing else in the request is rewritten. See
+[docs/adr/0007-live-tool-result-optimization.md](docs/adr/0007-live-tool-result-optimization.md)
+for the full design and decision record.
+
+**What is eligible**
+
+- A `tool_result` content block inside a `user` message, whose `is_error` is not `true`, whose
+  `content` is a non-empty plain **string**, and whose string is at least `minInputBytes`
+  (default 1,024 UTF-8 bytes).
+- String bytes without binary control characters, classifying as either valid JSON or text
+  containing line breaks. Single-line prose is not eligible.
+- Strings that do not already contain a Skimroom notice, `[skimroom:` footer, or
+  `skimroom://v1/<sha256>` reference.
+
+**What is never touched**
+
+Assistant messages, user-authored text, `tool_use` blocks, system instructions, tool
+definitions, thinking/redacted-thinking blocks, images, documents, and array-style `tool_result`
+content (text/image/document/mixed multimodal blocks), failed tool results (`is_error: true`),
+and every other field of the request. When a block is replaced, only its `content` string
+changes; `tool_use_id`, `is_error`, `cache_control`, unknown fields, message roles, block
+order, and top-level configuration are preserved exactly. When nothing is optimized, the
+original request body is forwarded byte-for-byte, including `Content-Length`. When something
+is optimized, the request is re-serialized as JSON, so insignificant whitespace outside the
+replaced tool-result strings is normalized. If the parsed request contains a number that cannot be
+re-serialized exactly (an integer beyond `Number.MAX_SAFE_INTEGER`, a non-finite value, or `-0`),
+the request is forwarded byte-for-byte unchanged instead of risking silent rounding.
+
+**Strategies and thresholds**
+
+- `json-compaction` (lossless in JSON semantics, no retention): for eligible JSON strings. No
+  notice or reference is added, because nothing is lost.
+- `log-compaction` (reversible, requires durable storage): for eligible text containing line
+  breaks. The shared engine retains the exact original, and the optimized output embeds a
+  footer with the `skimroom://v1/<sha256>` reference. A concise notice is prepended that states
+  the tool output was optimized, gives the reference (not repeated when already embedded),
+  and names the MCP tool `retrieve_original`.
+- A transformation is applied only when the **delivered** string (notice + optimized content)
+  is at least `minSavingsBytes` (default 128) bytes and `minSavingsRatio` (default 0.05)
+  smaller than the original. Otherwise the original is forwarded unchanged.
+- If durable storage is not configured or a retention write fails, lossy `log-compaction` is
+  skipped and the original log is forwarded unchanged; JSON compaction can still run on JSON
+  results in the same request. A lossy reference is never delivered unless retention succeeded.
+
+**Enabling it (CLI)**
+
+```bash
+# 1. Start the MCP server with the shared durable directory (see MCP server above).
+#    For example, in Claude Code:
+claude mcp add --transport stdio skimroom -- node /absolute/path/to/Skimroom/dist/cli.js mcp serve --storage-dir /absolute/path/to/skimroom-store
+
+# 2. Start the proxy with optimization and the SAME directory:
+skimroom proxy start --optimize-tool-results --storage-dir /absolute/path/to/skimroom-store
+# Mode: Tool-result optimization
+# Optimization: Live tool-result optimization
+
+# Optional tuning:
+skimroom proxy start --optimize-tool-results \
+  --tool-result-strategies json-compaction,log-compaction \
+  --tool-result-min-bytes 1024 \
+  --tool-result-min-savings-bytes 128 \
+  --tool-result-min-savings-ratio 0.05 \
+  --storage-dir /absolute/path/to/skimroom-store
+```
+
+- `--optimize-tool-results` is required to opt in; without it the proxy is observe-only and
+  ignores `--storage-dir` and an ambient `SKIMROOM_STORAGE_DIR`.
+- `--storage-dir <absolute-path>` (or `SKIMROOM_STORAGE_DIR` when `--storage-dir` is omitted)
+  configures the durable store used for lossy retention. There is no default directory, and
+  the in-memory store is never selected implicitly for live lossy transformation. Use the
+  **same directory** for the proxy and the MCP server; otherwise the agent cannot retrieve
+  originals the proxy retained.
+- When reversible log compaction is enabled without a durable directory, the CLI prints a
+  warning on STDERR and skips lossy optimization; JSON compaction may still run.
+- When optimization is enabled, the CLI prints on STDERR which storage directory (if any) is
+  configured and states that retrieval requires the Skimroom MCP server to be registered with
+  that directory. **The proxy cannot verify whether your agent has the MCP server connected.**
+  If it is not connected, references still exist in durable storage and are retrievable later
+  by any MCP server pointed at the same directory, but the agent cannot fetch them during the
+  session.
+
+**Enabling it (library)**
+
+```ts
+import { createLocalProxy, DurableContentStore } from "skimroom";
+
+const store = new DurableContentStore({ directory: "/absolute/path/to/skimroom-store" });
+const proxy = createLocalProxy({
+  transformation: {
+    mode: "enabled",
+    toolResults: {
+      enabled: true,
+      strategies: ["json-compaction", "log-compaction"],
+      minInputBytes: 1024,
+      minSavingsBytes: 128,
+      minSavingsRatio: 0.05,
+      storage: store, // durable store over the shared directory; omit for lossless-only
+    },
+  },
+});
+```
+
+`mode: "enabled"` alone enables no transformation; `toolResults.enabled` must also be `true`.
+Invalid configuration throws `ProxyConfigurationError` with code `invalid-transformation`. The
+proxy awaits `storage.initialize()` before accepting requests; if initialization fails it keeps
+serving with lossy strategies disabled. (The legacy `optimization` middleware option also
+accepts a validated `mode: "tool-results"` object, but new code should use `transformation`.)
+
+**Retrieval workflow**
+
+1. The agent's tool returns a large result; the agent sends it in an Anthropic Messages API
+   request.
+2. The proxy finds eligible `tool_result` strings, applies the appropriate strategy, retains
+   the original when lossy (durable store), and forwards the transformed request.
+3. The provider response streams back unchanged.
+4. If the agent needs the full original, it calls the MCP tool `retrieve_original` with the
+   reference from the notice (bounded 16 KiB chunks by default, 64 KiB max) and treats the
+   returned content as untrusted tool output. `inspect_reference` checks availability.
+
+**Count tokens**
+
+`POST /v1/messages/count_tokens` goes through the same transformer, so Anthropic counts the
+same transformed request that `/v1/messages` would forward. The proxy makes no extra provider
+calls to measure transformations.
+
+**Measurement limitation**
+
+There is no verified local Anthropic tokenizer, and the live path never calls Anthropic's
+token-counting endpoint. The proxy reports **UTF-8 bytes only** (`originalBytes`,
+`optimizedBytes`, `bytesSaved` per eligible result and in aggregate) and does **not** claim or
+estimate token savings. The optional OpenAI estimator is not used for Anthropic traffic.
+
+**Observability and privacy**
+
+When optimization is enabled, content-free records gain an optional `transformation` summary:
+examined/eligible/optimized counts, ineligible counts by category (`failed`, `nonStringContent`,
+`unsupported`, `belowMinInputBytes`, `alreadyOptimized`), bounded per-result outcomes (max 64)
+with message/block indices, strategy, original/optimized/saved bytes, skip reason,
+`originalRetained`, `retrievalReferenceAvailable`, duration, forwarded body size when
+rewritten, and total bytes saved. Records never contain original or optimized tool output,
+notices, references, headers, credentials, prompts, or request bodies. The `transformed` flag
+is `true` only when the forwarded body differs from the incoming body. Records stay in the
+bounded in-memory buffer and are not persisted.
+
+**Idempotency and prompt cache**
+
+- Already-optimized content (notice, footer, or reference) is never optimized again, so
+  re-sent conversation history is not recursively rewritten.
+- References are content-addressed and output is deterministic; identical original content
+  produces the same rewritten history bytes on later requests, keeping cached prefixes stable
+  after the first optimization.
+- Requests with no eligible or beneficial result are forwarded byte-for-byte.
+- **Caveat:** the first request that replaces a tool result changes the bytes at that position
+  and invalidates any prompt-cache prefix extending past it. The provider caches the optimized
+  form, not the original. Skimroom does not claim prompt-cache preservation or universal
+  Anthropic request compression.
+
+**Failure and skip behavior**
+
+Malformed JSON, a body without a `messages` array, no eligible tool result, a disabled
+strategy, unsupported content, an invalid-JSON string routed to log handling, insufficient
+savings, unavailable storage, a failed retention write, a strategy error, or client
+cancellation all leave the affected tool result unchanged. Any unexpected transformer error
+forwards the original request body.
 
 ### MCP server (read-only context retrieval over STDIO)
 
@@ -383,8 +559,11 @@ On Windows PowerShell, use an absolute Windows path, for example
 All tools are read-only, annotated read-only/non-destructive/idempotent/closed-world, validate
 typed inputs, return typed successes and stable error codes with static messages, and never
 accept filesystem paths or expose storage directory contents. Retain originals with the same
-durable directory (see [Durable storage across restarts](#durable-storage-across-restarts)).
-The optimized payload includes the `skimroom://v1/<sha256>` reference the agent passes to the
+durable directory — from the library (see [Durable storage across restarts](#durable-storage-across-restarts))
+or from the local proxy's opt-in live tool-result optimization
+(see [Live tool-result optimization](#live-tool-result-optimization-opt-in-reversible)), which
+must be started with the same `--storage-dir`/`SKIMROOM_STORAGE_DIR` as this server. The
+optimized payload includes the `skimroom://v1/<sha256>` reference the agent passes to the
 tools.
 
 | Tool                 | Input                                                                                            | Output                                                                                                                                     |
@@ -558,7 +737,8 @@ What it does not claim:
   and treat them as plain-text counts for that tokenizer and encoding — not as full API-request
   token counts, and not as interchangeable across tokenizers.
 - No claim is made about Anthropic Claude or Google Gemini token counts. No monetary savings or
-  provider pricing is reported.
+  provider pricing is reported. The proxy's live tool-result records report UTF-8 bytes only;
+  no token savings are claimed or estimated for Anthropic traffic.
 - JSON compaction is not reversible; original whitespace is not recoverable. Strategies that
   are reversible say so in their metadata, and their originals are retained.
 - Persistence is opt-in. Nothing is written to disk unless you configure a durable store.
@@ -577,6 +757,9 @@ What it does not claim:
 skimroom --version
 skimroom --help
 skimroom proxy start [--host <loopback-host>] [--port <port>] [--upstream-url <url>]
+                     [--optimize-tool-results] [--tool-result-strategies <list>]
+                     [--tool-result-min-bytes <n>] [--tool-result-min-savings-bytes <n>]
+                     [--tool-result-min-savings-ratio <r>] [--storage-dir <absolute-path>]
 skimroom proxy status [--url <loopback-url>]
 skimroom proxy --help
 skimroom mcp serve [--storage-dir <absolute-path>]
@@ -584,13 +767,13 @@ skimroom mcp --help
 skimroom mcp serve --help
 ```
 
-`proxy start` runs in the foreground and stops gracefully on `SIGINT`/`SIGTERM`. `proxy status`
-probes a running proxy's loopback status endpoint (default `http://127.0.0.1:8787`) and exits
-non-zero if none is reachable. `mcp serve` runs the native MCP server on STDIO (no HTTP server,
-daemon, or configuration generator) and stops cleanly on client disconnect or
-`SIGINT`/`SIGTERM`; persistent storage must be configured explicitly with `--storage-dir`
-(precedence) or `SKIMROOM_STORAGE_DIR`, with no default directory. Other commands are not
-implemented yet.
+`proxy start` runs in the foreground and stops gracefully on `SIGINT`/`SIGTERM`. It is
+observe-only unless `--optimize-tool-results` is passed. `proxy status` probes a running
+proxy's loopback status endpoint (default `http://127.0.0.1:8787`) and exits non-zero if none
+is reachable. `mcp serve` runs the native MCP server on STDIO (no HTTP server, daemon, or
+configuration generator) and stops cleanly on client disconnect or `SIGINT`/`SIGTERM`;
+persistent storage must be configured explicitly with `--storage-dir` (precedence) or
+`SKIMROOM_STORAGE_DIR`, with no default directory. Other commands are not implemented yet.
 
 ## Development
 
@@ -612,11 +795,14 @@ Additional benchmarks (run directly with the development-only `tsx` runner; see
 npx tsx benchmark/optimization.bench.ts            # bytes + tokens per fixture (--model gpt-4o default)
 npx tsx benchmark/tokenizer.bench.ts               # cold init, warm throughput, large inputs, overhead
 npx tsx benchmark/storage-scalability.bench.ts     # durable store at 100 / 1,000 / 10,000 entries
+npx tsx benchmark/tool-result.bench.ts             # live tool-result threshold outcomes (bytes only)
 ```
 
 The optimization benchmark requires the dev dependency `gpt-tokenizer` (installed by `npm ci`).
-See [CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0006
+The tool-result benchmark justifies the default live thresholds over 30 deterministic
+tool-result fixtures and reports bytes only (no local Anthropic tokenizer exists). See
+[CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
+[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0007
 in [docs/adr/](docs/adr/)).
 
 ## License

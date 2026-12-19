@@ -156,6 +156,10 @@ the README against current official host documentation.
 - Ordinary engine, storage, tokenizer, proxy, and CLI users do not load the MCP SDK or zod.
 - The durable store is the single source of truth between optimization processes and MCP
   server processes; results depend on both using the same directory and on retention limits.
+  The local proxy's opt-in live tool-result optimization (ADR 0007) is now one such writer: it
+  resolves `--storage-dir`/`SKIMROOM_STORAGE_DIR` with the same rules and warns that retrieval
+  requires this MCP server to be configured with the same directory (the proxy cannot verify
+  that the agent has connected it).
 - `retrieve_original` returns an agent-visible original that may itself contain sensitive
   data; the local storage directory should be treated as sensitive and access-controlled at
   the OS level.
@@ -166,7 +170,9 @@ the README against current official host documentation.
 - Tests cover protocol initialization and tool discovery through the official client,
   bounded retrieval and UTF-8 reconstruction, invalid/missing/expired/corrupted inputs,
   STDIO output hygiene, CLI help/configuration/exit codes, and a real two-process
-  optimize-then-retrieve flow after the writer exits.
+  optimize-then-retrieve flow after the writer exits. `test/proxy-mcp-e2e.test.ts` extends this
+  to the live proxy: a transformed request's reference is retrieved byte-exactly through the
+  MCP server against the same durable directory, including after a proxy restart.
 
 ## Alternatives considered
 

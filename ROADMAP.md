@@ -31,11 +31,14 @@ Status values:
 - **Local proxy foundation (merged).** Provider adapter contract and Anthropic adapter,
   loopback-only HTTP proxy transport, request/response security, transparent streaming,
   observe-only optimization boundary, content-free observability, and `skimroom proxy
-start`/`status` CLI (ADR 0005). Proxy request optimization transforms are not implemented.
+start`/`status` CLI (ADR 0005).
+- **MCP integration (merged).** Native read-only MCP server over STDIO (`retrieve_original`,
+  `inspect_reference`, `storage_statistics`) sharing the durable store, the `skimroom/mcp`
+  export, `skimroom mcp serve`, and agent configuration documentation (ADR 0006).
 
 ---
 
-## IMPLEMENTED (current branch: `mcp-integration`)
+## IMPLEMENTED (current branch: `tool-result-optimization`; prior branch `mcp-integration`)
 
 - **MCP server (read-only STDIO retrieval).** Native MCP server built on the official
   TypeScript SDK v2 (`@modelcontextprotocol/server` `2.6.0`, `zod` `4.6.7`) over STDIO only
@@ -51,24 +54,38 @@ start`/`status` CLI (ADR 0005). Proxy request optimization transforms are not im
   CLI with dynamic loading so the root import and ordinary CLI commands never load the MCP SDK
   or zod. Protocol-level, CLI, STDIO hygiene, package-boundary, and real cross-process
   optimize-then-retrieve tests.
-- **Documentation.** ADR 0006, README agent configuration for Claude Code and Codex, and
-  updated ARCHITECTURE and ROADMAP.
+- **Live reversible Anthropic tool-result optimization (opt-in).** Separate transformation
+  pipeline behind the proxy (observed content-free boundary unchanged; ADR 0007). Eligible
+  plain-string `tool_result` blocks in Anthropic `user` messages (`/v1/messages` and
+  `/v1/messages/count_tokens`) can be compacted with the existing `json-compaction` (lossless,
+  no retention) or `log-compaction` (reversible via the shared durable store) before
+  forwarding. Observe-only remains the default; opt-in via
+  `--optimize-tool-results`/`optimization: { mode: "enabled", toolResults: { enabled: true, ... } }`.
+  Reversible output carries a concise `[Skimroom Context Notice]` with the exact
+  `skimroom://v1/<sha256>` reference and MCP `retrieve_original` guidance. Content
+  preservation, idempotency, byte-identical forwarding when unchanged, storage-failure skip,
+  content-free observability, CLI validation, end-to-end retrieval after proxy restart, and a
+  threshold benchmark (30 tool-result fixtures, bytes only) are covered by tests and docs.
+- **Documentation.** ADR 0006, ADR 0007, README agent configuration for Claude Code and Codex,
+  README proxy live-optimization section and dual storage configuration, updated ARCHITECTURE,
+  ROADMAP, and benchmark results.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. The local proxy foundation is merged; the MCP integration above is complete
-  and validated on the branch, pending independent review and merge.
+- Nothing open. The local proxy foundation and MCP integration are merged; live reversible
+  Anthropic tool-result optimization above is complete and validated on the branch, pending
+  independent review and merge.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Design validated proxy optimization transforms** behind the observe-only middleware
-   boundary: provider-specific, reversible (retention-backed), measurable, opt-in, and
-   fail-safe. Start with safe, whitelisted content (for example eligible tool results) rather
-   than whole-request JSON compaction.
+1. **Now live: opt-in Anthropic tool-result optimization (ADR 0007).** Start with safe,
+   whitelisted content (eligible `tool_result` strings) rather than whole-request JSON
+   compaction; other request areas (system, tools, user text) and other providers remain
+   future work with their own eligibility and preservation guarantees.
 2. **Additional optimization strategies with measured token results.** The benchmark harness can
    evaluate new strategies directly (for example HTML-to-text or source-code whitespace
    handling); any information-dropping strategy must be reversible via retention.
@@ -95,8 +112,11 @@ start`/`status` CLI (ADR 0005). Proxy request optimization transforms are not im
 
 ## UPCOMING
 
-- **Proxy optimization transforms** applying the engine to validated, eligible request content,
-  preserving streaming, tool calls, and auth headers; fail-safe, never silent.
+- **Broader proxy optimization** applying the engine to additional validated, eligible request
+  content (beyond Anthropic `tool_result` strings) and other providers, preserving streaming,
+  tool calls, and auth headers; fail-safe, never silent.
+- **Anthropic token measurement option** (for example an explicit opt-in remote counting
+  integration) if a verified measurement is needed; no token savings are claimed today.
 - **Framework middleware** for agent frameworks, building on `createSkimroom`.
 - **Dashboard** for optimization analytics, reading recorded statistics.
 - **Agent wrappers** (`wrap` / `unwrap`) for Claude Code, Codex, and similar tools.

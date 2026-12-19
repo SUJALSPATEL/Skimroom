@@ -267,4 +267,163 @@ describe("skimroom CLI: proxy start and status lifecycle", () => {
     expect(code).toBe(1);
     expect(stderr.join("")).toContain("unexpected response");
   });
+
+  it("formats a tool-result optimization status payload", async () => {
+    const { io, stdout, stderr } = capture();
+    const code = await run(["proxy", "status"], io, {
+      probeStatus: () =>
+        Promise.resolve({
+          name: "skimroom",
+          version: "2026.1.0",
+          status: "running",
+          provider: "anthropic",
+          providerName: "Anthropic",
+          address: "http://127.0.0.1:8787",
+          mode: "tool-results",
+          optimization: "tool-results",
+          uptimeMs: 5,
+        }),
+    });
+    expect(code).toBe(0);
+    expect(stdout.join("")).toContain("Mode: Tool-result optimization");
+    expect(stdout.join("")).toContain("Optimization: Live tool-result optimization");
+    expect(stderr.join("")).toBe("");
+
+    // Mismatched mode/optimization pairs are rejected as unexpected payloads.
+    const mismatched = capture();
+    expect(
+      await run(["proxy", "status"], mismatched.io, {
+        probeStatus: () =>
+          Promise.resolve({
+            name: "skimroom",
+            version: "2026.1.0",
+            status: "running",
+            provider: "anthropic",
+            providerName: "Anthropic",
+            address: "http://127.0.0.1:8787",
+            mode: "tool-results",
+            optimization: "none",
+            uptimeMs: 5,
+          }),
+      }),
+    ).toBe(1);
+    expect(mismatched.stderr.join("")).toContain("unexpected response");
+  });
+});
+
+describe("skimroom CLI: tool-result optimization options", () => {
+  it("requires --optimize-tool-results for optimization options and a valid storage path", async () => {
+    const cases: readonly [readonly string[], string][] = [
+      [["--storage-dir", "relative/path"], "--optimize-tool-results"],
+      [["--tool-result-strategies", "json-compaction"], "--optimize-tool-results"],
+      [["--tool-result-min-bytes", "100"], "--optimize-tool-results"],
+      [
+        ["--optimize-tool-results", "--storage-dir", "relative/path"],
+        "--storage-dir must be an absolute path",
+      ],
+      [
+        ["--optimize-tool-results", "--tool-result-strategies", "bogus"],
+        'Unknown tool-result strategy "bogus"',
+      ],
+      [
+        ["--optimize-tool-results", "--tool-result-min-bytes", "0"],
+        "--tool-result-min-bytes requires an integer",
+      ],
+      [
+        ["--optimize-tool-results", "--tool-result-min-savings-ratio", "1"],
+        "--tool-result-min-savings-ratio must be a finite number in [0, 1)",
+      ],
+    ];
+    for (const [args, expected] of cases) {
+      const { io, stdout, stderr } = capture();
+      expect(await run(["proxy", "start", ...args], io, {}), args.join(" ")).toBe(1);
+      expect(stderr.join(""), args.join(" ")).toContain(expected);
+      expect(stdout.join(""), args.join(" ")).not.toContain("Status: Running");
+    }
+  });
+
+  it("rejects a relative SKIMROOM_STORAGE_DIR when optimization is enabled", async () => {
+    const { io, stderr } = capture();
+    const code = await run(
+      [
+        "proxy",
+        "start",
+        "--port",
+        "0",
+        "--upstream-url",
+        "http://127.0.0.1:9",
+        "--optimize-tool-results",
+      ],
+      io,
+      { env: { SKIMROOM_STORAGE_DIR: "relative" } },
+    );
+    expect(code).toBe(1);
+    expect(stderr.join("")).toContain(
+      "SKIMROOM_STORAGE_DIR must be an absolute path to a durable storage directory",
+    );
+  });
+
+  it("ignores an ambient SKIMROOM_STORAGE_DIR for observe-only starts", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const { io, stdout, stderr } = capture();
+    let triggerSignal: (() => void) | undefined;
+    const runtime: CliRuntime = {
+      env: { SKIMROOM_STORAGE_DIR: "relative" },
+      onSignal: (handler) => {
+        triggerSignal = handler;
+        return () => undefined;
+      },
+    };
+    const outcome = run(
+      ["proxy", "start", "--port", "0", "--upstream-url", upstream.url],
+      io,
+      runtime,
+    );
+    if (typeof outcome === "number") {
+      throw new Error("expected proxy start to return a promise");
+    }
+    await waitFor(() => stdout.join("").includes("Status: Running"));
+    expect(stdout.join("")).toContain("Mode: Observe-only");
+    expect(stdout.join("")).toContain("Optimization: No request transformations");
+    expect(stderr.join("")).toBe("");
+    triggerSignal?.();
+    expect(await outcome).toBe(0);
+  });
+
+  it("warns when log compaction is enabled without durable storage", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const { io, stdout, stderr } = capture();
+    let triggerSignal: (() => void) | undefined;
+    const runtime: CliRuntime = {
+      onSignal: (handler) => {
+        triggerSignal = handler;
+        return () => undefined;
+      },
+    };
+    const outcome = run(
+      [
+        "proxy",
+        "start",
+        "--port",
+        "0",
+        "--upstream-url",
+        upstream.url,
+        "--optimize-tool-results",
+      ],
+      io,
+      runtime,
+    );
+    if (typeof outcome === "number") {
+      throw new Error("expected proxy start to return a promise");
+    }
+    await waitFor(() => stdout.join("").includes("Status: Running"));
+    expect(stdout.join("")).toContain("Mode: Tool-result optimization");
+    expect(stderr.join("")).toContain("No durable storage directory configured");
+    expect(stderr.join("")).toContain("reversible log compaction is skipped");
+    expect(stderr.join("")).toContain("SKIMROOM_STORAGE_DIR");
+    triggerSignal?.();
+    expect(await outcome).toBe(0);
+  });
 });

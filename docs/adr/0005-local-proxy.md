@@ -112,8 +112,8 @@ intended for local development and tests; clients can never influence it.
 
 - Adding OpenAI or Google adapters requires a new `ProviderAdapter` implementation and CLI or
   library wiring, not transport changes.
-- The proxy makes no optimization or token-saving claim. Byte records measure traffic; no
-  token counts are reported.
+- The observe-only proxy makes no optimization or token-saving claim. Byte records measure
+  traffic; no token counts are reported.
 - There is no TLS termination, no authentication on the local port beyond binding to loopback,
   and no multi-user isolation. Other local processes can reach the proxy on the loopback port,
   just as they can reach other local services.
@@ -126,6 +126,17 @@ intended for local development and tests; clients can never influence it.
   optimization transforms are intentionally out of scope for this milestone.
 - Streaming correctness is verified against local mock upstreams; no real provider credits are
   used in tests.
+
+## Addendum (2026-12-19): live tool-result transformation stage
+
+The observe-only default and its content-free contract are unchanged. A separate, explicitly
+enabled transformation stage was added for Anthropic `tool_result` string content; it is
+opt-in, bypasses the observe-only middleware for rewriting, reuses the shared engine, requires
+durable storage for lossy output, and preserves exact original bytes whenever no transformation
+applies. It is documented in [ADR 0007](0007-live-tool-result-optimization.md), which supersedes
+the "no live transformation" statements above only for that whitelisted content. Whole-request
+JSON compaction, tool-schema compression, SSE rewriting, other content areas, and other
+providers remain unimplemented.
 
 ## Alternatives considered
 

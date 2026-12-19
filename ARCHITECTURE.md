@@ -24,8 +24,11 @@ streaming, observe-only optimization integration, content-free observability, an
 start`/`proxy status` CLI commands (ADR 0005). **MCP integration** adds a native read-only MCP
 server over STDIO exposing retained original content retrieval, reference inspection, and
 storage statistics against the shared durable store, with the `skimroom/mcp` package export
-and `skimroom mcp serve` CLI command (ADR 0006). Proxy request transformations and every other
-surface described here are **PLANNED** or **DEFERRED**.
+and `skimroom mcp serve` CLI command (ADR 0006). **Live tool-result optimization** adds the
+first live, reversible request transformation: opt-in, explicitly configured optimization of
+eligible Anthropic `tool_result` string content through a separate transformation pipeline
+(distinct from the content-free observer), backed by the shared durable store and MCP
+retrieval (ADR 0007). Every other surface described here is **PLANNED** or **DEFERRED**.
 
 ---
 
@@ -73,9 +76,12 @@ repository. Earlier revisions of this document proposed them; that proposal is s
 
 The `skimroom` binary shares the engine and proxy with the library API. It supports `--version`,
 `--help`, `proxy start` (foreground, graceful `SIGINT`/`SIGTERM` shutdown, loopback-only
-`--host`, `--port`, trusted `--upstream-url`), `proxy status` (loopback-only status probe), and
-`mcp serve` (native MCP over STDIO, `--storage-dir`/`SKIMROOM_STORAGE_DIR`, dynamic MCP module
-loading). It owns no optimization or transport logic of its own; commands delegate to the library.
+`--host`, `--port`, trusted `--upstream-url`, opt-in `--optimize-tool-results` with
+`--tool-result-strategies`, `--tool-result-min-bytes`, `--tool-result-min-savings-bytes`,
+`--tool-result-min-savings-ratio`, and `--storage-dir`/`SKIMROOM_STORAGE_DIR`), `proxy status`
+(loopback-only status probe), and `mcp serve` (native MCP over STDIO,
+`--storage-dir`/`SKIMROOM_STORAGE_DIR`, dynamic MCP module loading). It owns no optimization or
+transport logic of its own; commands delegate to the library.
 
 Planned commands: setup, `doctor`, `wrap`/`unwrap` agents, daemon lifecycle, dashboard,
 statistics, cache inspection, MCP installation, benchmarks, policy management.
@@ -120,11 +126,13 @@ Middleware for agent frameworks and session scoping remain **PLANNED**.
 
 **Status: IMPLEMENTED (convenience API) / PLANNED (framework middleware)**
 
-### E. Local Proxy - IMPLEMENTED (observe-only foundation)
+### E. Local Proxy - IMPLEMENTED (observe-only default + opt-in Anthropic tool-result optimization)
 
-A loopback-only local HTTP proxy for provider-compatible requests (ADR 0005). This milestone is
-a correctness-first foundation that forwards traffic transparently; it does **not** yet apply
-optimization transforms or claim token savings.
+A loopback-only local HTTP proxy for provider-compatible requests (ADR 0005, ADR 0007). By
+default it is a correctness-first foundation that forwards traffic transparently and does
+**not** apply optimization transforms. An explicit, opt-in transformation mode optimizes
+eligible Anthropic `tool_result` string content before forwarding; it makes no token-savings
+claim (bytes only).
 
 - **Transport (`src/proxy/local-proxy.ts`).** Native `node:http`/`node:https`, no runtime
   dependencies. `LocalProxy`/`createLocalProxy` bind to loopback only (`127.0.0.1` default;
@@ -163,27 +171,53 @@ optimization transforms or claim token savings.
   `ProxyOptimizationMiddleware` receives content-free request metadata only (never body or
   headers) and returns candidates and `transformed: false`. The default middleware reports
   candidate areas (`system`, `messages`, `tools`). A Skimroom engine may be attached but is
-  never invoked in this milestone. Pending asynchronous observers are cancelled on client
-  disconnect or forced shutdown so late results cannot forward a request. This is the extension
-  point for a future explicit, validated transformation stage.
+  never invoked. Pending asynchronous observers are cancelled on client disconnect or forced
+  shutdown so late results cannot forward a request. This remains the observe-only path.
+- **Live tool-result transformation (`src/proxy/transformation.ts`,
+  `src/proxy/transformation-types.ts`, `src/providers/anthropic-transform.ts`).** A separate,
+  explicitly enabled pipeline (ADR 0007). The generic module owns configuration validation and
+  defaults, Skimroom-marker detection for idempotency, JSON/log classification, evaluation
+  through the existing engine and strategies, delivered-content savings thresholds
+  (`minInputBytes` default 1,024, `minSavingsBytes` default 128, `minSavingsRatio` default
+  0.05), storage gating, and the context notice. The Anthropic transformer owns provider
+  semantics: only `tool_result` blocks in `user` messages with a plain string `content`, not
+  `is_error: true`, not already optimized, and above the size floor are candidates; only the
+  block's `content` changes; all other fields, block/message order, roles, and top-level
+  configuration are preserved; rebuilt bodies occur only when something changed, otherwise the
+  original `Buffer` is forwarded byte-for-byte. `json-compaction` is applied losslessly without
+  retention or a notice; `log-compaction` is applied only with a configured durable store,
+  retains the exact original, and delivers a concise notice naming the
+  `skimroom://v1/<sha256>` reference (not duplicated when the strategy footer already embeds
+  it) and the MCP tool `retrieve_original`. Storage is initialized before the proxy listens;
+  failed initialization keeps the proxy serving with lossy strategies disabled. Malformed
+  bodies, no eligible result, insufficient savings, storage/retention failure, strategy error,
+  or cancellation forward the original bytes. `POST /v1/messages/count_tokens` uses the same
+  transformer. No additional provider calls are made.
 - **Observability (`src/proxy/observability.ts`).** Content-free, in-memory, bounded ring
   buffer (or disabled; optional `onRecord` callback whose exceptions are swallowed). Records
   carry request ID, provider, model when available (length-capped), method, the matched provider
   route path or a placeholder for unsupported requests, supported-endpoint flag, request status,
   response status, request/response bytes, time to first byte, duration, streaming flag, error
-  category, optimization mode, `transformed: false`, and bounded candidate areas. They never
-  contain bodies, headers, query strings, prompts, responses, credentials, or arbitrary
-  request-path text. The local status endpoint `GET /__skimroom/status` reports runtime
-  diagnostics and is not recorded.
+  category, optimization mode, `transformed` (true only when the forwarded body differs), and
+  bounded candidate areas. When live tool-result transformation is enabled and the request
+  reached the stage, an optional bounded `transformation` record adds examined/eligible/
+  optimized counts, ineligible counts by category, per-result outcomes (at most 64: message/
+  block indices, status, strategy, original/optimized/saved bytes, skip reason,
+  `originalRetained`, `retrievalReferenceAvailable`), stage duration, forwarded body size, and
+  total bytes saved. Records never contain bodies, headers, query strings, prompts, responses,
+  credentials, notices, references, or arbitrary request-path text. The local status endpoint
+  `GET /__skimroom/status` reports runtime diagnostics and is not recorded.
 
 ```
 Agent -> Skimroom Local Proxy (loopback) -> target parse -> route match -> body limits
-      -> provider validation -> observe-only middleware -> upstream request (sanitized headers)
-      -> streamed response pipe -> content-free record
+      -> provider validation -> content-free observer (metadata only)
+      -> [opt-in] Anthropic tool-result transformer -> shared engine/strategies -> durable store
+      -> upstream request (sanitized headers)
+      -> streamed response pipe -> content-free record (+ transformation summary when enabled)
 ```
 
-**Status: IMPLEMENTED (observe-only foundation, Anthropic) / PLANNED (transforms, other
-providers, daemon, wrappers)**
+**Status: IMPLEMENTED (observe-only default; opt-in Anthropic tool-result optimization) /
+PLANNED (other content families, other providers, daemon, wrappers)**
 
 ### F. MCP Server - IMPLEMENTED (read-only STDIO retrieval surface)
 
@@ -204,7 +238,11 @@ and the CLI command is `skimroom mcp serve [--storage-dir <absolute-path>]`.
 - **Shared durable store and configuration (`src/mcp/config.ts`, `src/mcp/cli.ts`).** Reuses
   `DurableContentStore` and its cross-process lock and integrity checks. Precedence:
   `--storage-dir` over `SKIMROOM_STORAGE_DIR`; both must be absolute; no default directory;
-  missing/invalid configuration exits 1 with an actionable STDERR message.
+  missing/invalid configuration exits 1 with an actionable STDERR message. The proxy's opt-in
+  live tool-result optimization (ADR 0007) uses the same store and the same
+  `--storage-dir`/`SKIMROOM_STORAGE_DIR` resolution, so both processes must be configured with
+  the same directory for the agent to retrieve originals the proxy retained. The proxy cannot
+  verify whether the agent has this server connected and says so when optimization is enabled.
 - **Package boundary.** `src/mcp/index.ts` backs the `skimroom/mcp` export. The root entry,
   ordinary CLI commands, engine, storage, and tokenizer do not load the MCP SDK; the CLI
   dynamically imports the MCP command module only for `mcp`.
@@ -214,7 +252,7 @@ and the CLI command is `skimroom mcp serve [--storage-dir <absolute-path>]`.
   storage directory can access content with a valid reference. Content-addressed references
   are not authentication or access control and provide no cross-user isolation.
 
-**Status: IMPLEMENTED (read-only STDIO retrieval surface, not yet merged to main) / PLANNED
+**Status: IMPLEMENTED (read-only STDIO retrieval surface, merged to main) / PLANNED
 (dashboard, semantic search, write/destructive tools)**
 
 ### G. Dashboard - PLANNED
@@ -247,10 +285,13 @@ skimroom/
 │   ├── providers/
 │   │   ├── provider.ts        # ProviderAdapter contract
 │   │   ├── anthropic.ts       # Anthropic Messages API adapter
+│   │   ├── anthropic-transform.ts # Anthropic tool-result request transformer
 │   │   └── headers.ts         # header normalization and sanitization
 │   ├── proxy/
 │   │   ├── local-proxy.ts     # loopback HTTP proxy, forwarding, streaming, lifecycle
 │   │   ├── optimization.ts    # observe-only optimization middleware boundary
+│   │   ├── transformation.ts  # generic opt-in tool-result pipeline (config, eligibility, notice)
+│   │   ├── transformation-types.ts # transformation contracts
 │   │   ├── observability.ts   # content-free in-memory record collector
 │   │   ├── errors.ts          # typed configuration and startup errors
 │   │   └── types.ts           # proxy request records and status contracts
@@ -297,6 +338,9 @@ skimroom/
 │   ├── proxy-security.test.ts # header stripping, target rejection, redaction
 │   ├── proxy-observability.test.ts # content-free records and bounds
 │   ├── proxy-optimization.test.ts # observe-only boundary and candidates
+│   ├── proxy-transformation.test.ts # live tool-result transformation end to end
+│   ├── transformation.test.ts # eligibility, classification, notice, thresholds, storage gating
+│   ├── proxy-mcp-e2e.test.ts  # proxy → durable store → MCP retrieval across processes/restarts
 │   ├── proxy-cli.test.ts      # proxy start/status CLI behavior
 │   ├── tokenizer.test.ts      # model mappings, counts, errors, lazy loading, determinism
 │   ├── benchmark.test.ts      # harness correctness gates over the full fixture set
@@ -312,7 +356,9 @@ skimroom/
 │   ├── harness.ts             # token-aware benchmark runner with correctness gates
 │   ├── optimization.bench.ts  # per-fixture bytes, tokens, latency, retrieval
 │   ├── tokenizer.bench.ts     # cold init, warm throughput, large inputs, overhead
-│   └── storage-scalability.bench.ts # durable store latency and footprint by entry count
+│   ├── storage-scalability.bench.ts # durable store latency and footprint by entry count
+│   ├── tool-result-fixtures.ts # 30 representative tool-result payloads for live thresholds
+│   └── tool-result.bench.ts   # live threshold outcomes (bytes only)
 ├── docs/
 │   ├── adr/0001-typescript-first-runtime.md
 │   ├── adr/0002-reversible-optimization.md
@@ -320,6 +366,7 @@ skimroom/
 │   ├── adr/0004-token-estimation.md
 │   ├── adr/0005-local-proxy.md
 │   ├── adr/0006-mcp-integration.md
+│   ├── adr/0007-live-tool-result-optimization.md
 │   └── benchmarks.md          # methodology and measured results
 ├── .github/workflows/ci.yml
 ├── package.json
@@ -601,7 +648,7 @@ the first reversible strategy and the reference shape for information-dropping t
 
 ## 9. Benchmarks
 
-Methodology and full measured results live in [docs/benchmarks.md](docs/benchmarks.md). Four
+Methodology and full measured results live in [docs/benchmarks.md](docs/benchmarks.md). Five
 scripts are committed; each is a plain TypeScript file run with the development-only `tsx`
 runner.
 
@@ -655,6 +702,15 @@ runner.
   ~140 ms per operation at 10,000 entries, while at the default 1,000-entry cap operations cost
   9–37 ms. Based on these measurements a segmented or log-structured index is **not**
   implemented; see the addendum in [ADR 0003](docs/adr/0003-durable-content-storage.md).
+- **`benchmark/tool-result.bench.ts`** runs 30 deterministic tool-result fixtures (23 generic
+  fixtures re-labelled as tool output plus JSON service listings, short polling logs, a git
+  diff, CSV rows, and prose) through the live classification and evaluation path with the
+  default configuration, and checks each fixture against its expected optimized/skipped
+  outcome. It reports UTF-8 bytes only — no local Anthropic tokenizer exists, so token savings
+  are not claimed — and its results justify the default `minInputBytes`, `minSavingsBytes`,
+  and `minSavingsRatio` values (ADR 0007). Latest run: 12 optimized, 18 skipped, 30/30
+  expectations matched; smallest optimized savings 398 B, smallest optimized ratio 26.0%,
+  smallest optimized input 1,048 B, largest skipped input 131,359 B.
 
 Durable writes include a temp-file write, `fsync`, atomic rename, and a full index rewrite;
 reads re-hash the stored bytes for integrity and persist LRU recency. The durable store is
@@ -730,9 +786,11 @@ The MCP integration adds two required runtime dependencies, pinned to exact vers
   ~214 B/entry and its full rewrite dominates cost only well above the default 1,000-entry cap,
   so a segmented or log-structured index is not justified today and remains an internal option
   behind the unchanged interface.
-- Proxy optimization transformation stages (validated, reversible/provider-safe changes behind
-  the observe-only boundary), additional provider adapters, daemon lifecycle if needed, and
-  local-port access policy beyond loopback binding.
+- Proxy optimization for content other than eligible Anthropic `tool_result` strings (system
+  prompts, tool schemas, other message content, response rewriting), additional provider
+  adapters and transformations (OpenAI, Google), daemon lifecycle if needed, and local-port
+  access policy beyond loopback binding. The first live tool-result transformation is recorded
+  in ADR 0007.
 - MCP surface beyond read-only STDIO retrieval: HTTP/remote transport, authentication and
   multi-user isolation, search or semantic retrieval, write/destructive tools, and automatic
   agent configuration or installation conventions. The current read-only STDIO decision is
@@ -747,24 +805,25 @@ The MCP integration adds two required runtime dependencies, pinned to exact vers
 Status summary (components not marked IMPLEMENTED or DEFERRED are **PLANNED** and absent
 from the codebase):
 
-| Component                                        | Status                               |
-| ------------------------------------------------ | ------------------------------------ |
-| Local proxy foundation (Anthropic, observe-only) | IMPLEMENTED (observe-only)           |
-| Proxy optimization transforms                    | PLANNED                              |
-| Additional provider adapters (OpenAI, Google)    | PLANNED                              |
-| Framework middleware / session scoping           | PLANNED                              |
-| MCP server (read-only STDIO retrieval)           | IMPLEMENTED (not yet merged to main) |
-| Dashboard                                        | PLANNED                              |
-| Agent wrappers (`wrap`/`unwrap`)                 | PLANNED                              |
-| Web crawling / webpage extraction                | PLANNED                              |
-| Persistent caching                               | PLANNED                              |
-| Exact and semantic deduplication                 | PLANNED                              |
-| Session-aware context reuse                      | PLANNED                              |
-| Provider prompt-cache awareness                  | PLANNED                              |
-| Additional strategies (HTML, source code)        | PLANNED                              |
-| Rust extensions                                  | PLANNED (only if profiling demands)  |
-| Python runtime                                   | DEFERRED                             |
-| Hosted infrastructure, auth, multi-user          | DEFERRED                             |
+| Component                                                | Status                              |
+| -------------------------------------------------------- | ----------------------------------- |
+| Local proxy foundation (Anthropic, observe-only default) | IMPLEMENTED                         |
+| Live Anthropic tool-result optimization (opt-in)         | IMPLEMENTED                         |
+| Proxy optimization of other content / other providers    | PLANNED                             |
+| Additional provider adapters (OpenAI, Google)            | PLANNED                             |
+| Framework middleware / session scoping                   | PLANNED                             |
+| MCP server (read-only STDIO retrieval)                   | IMPLEMENTED                         |
+| Dashboard                                                | PLANNED                             |
+| Agent wrappers (`wrap`/`unwrap`)                         | PLANNED                             |
+| Web crawling / webpage extraction                        | PLANNED                             |
+| Persistent caching                                       | PLANNED                             |
+| Exact and semantic deduplication                         | PLANNED                             |
+| Session-aware context reuse                              | PLANNED                             |
+| Provider prompt-cache awareness                          | PLANNED                             |
+| Additional strategies (HTML, source code)                | PLANNED                             |
+| Rust extensions                                          | PLANNED (only if profiling demands) |
+| Python runtime                                           | DEFERRED                            |
+| Hosted infrastructure, auth, multi-user                  | DEFERRED                            |
 
 ---
 
