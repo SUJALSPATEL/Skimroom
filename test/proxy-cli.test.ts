@@ -77,7 +77,7 @@ describe("skimroom CLI: proxy help and validation", () => {
     expect(help).toContain("proxy start");
     expect(help).toContain("proxy status");
     expect(help).toContain("wrap claude");
-    expect(help).not.toContain("wrap codex");
+    expect(help).toContain("wrap codex");
     expect(help).toContain("doctor");
   });
 

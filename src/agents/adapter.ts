@@ -311,6 +311,8 @@ export interface AgentPreflightContext {
   readonly overrideBaseUrl: boolean;
   readonly overrideProvider: boolean;
   readonly forwardedArgs: readonly string[];
+  /** True when durable storage was requested for this session. */
+  readonly storageRequested: boolean;
 }
 
 /** Result of adapter preflight checks. */
@@ -327,6 +329,11 @@ export type AgentPreflightResult =
       readonly conflictNotes: readonly string[];
       /** Messages of conflicts the user explicitly overrode. */
       readonly overrides: readonly string[];
+      /**
+       * Adapter-private state carried from preflight to session preparation
+       * (for example a classified auth plan) without re-running probes.
+       */
+      readonly sessionState?: unknown;
     }
   | {
       readonly ok: false;
@@ -345,6 +352,8 @@ export interface AgentSessionContext {
   readonly forwardedArgs: readonly string[];
   readonly tempRoot?: string | undefined;
   readonly optimizeToolResults: boolean;
+  /** Adapter-private state produced by preflight, when provided. */
+  readonly sessionState?: unknown;
 }
 
 /** Result of adapter session-scoped configuration. */

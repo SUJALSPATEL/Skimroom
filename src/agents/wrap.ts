@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildAgentSpawnCommand, type AgentAdapter } from "./adapter.js";
 import { buildClaudeSessionArgs, createClaudeAdapter } from "./claude-adapter.js";
+import { createCodexAdapter } from "./codex-adapter.js";
 import { buildSkimroomMcpServerEntry } from "./session.js";
 import { SKIMROOM_STORAGE_DIR_ENV } from "../mcp/config.js";
 import { ProxyConfigurationError, ProxyStartupError } from "../proxy/errors.js";
@@ -593,6 +594,8 @@ export async function runWrapSession(
   const displayName = adapter.displayName;
 
   // ---- Steps 1-3: adapter preflight --------------------------------------
+  const storageRequested =
+    (options.storageDir ?? env[SKIMROOM_STORAGE_DIR_ENV] ?? "").trim().length > 0;
   const preflight = await adapter.preflight({
     env,
     cwd,
@@ -600,6 +603,7 @@ export async function runWrapSession(
     overrideBaseUrl: options.overrideBaseUrl,
     overrideProvider: options.overrideProvider,
     forwardedArgs: options.claudeArgs,
+    storageRequested,
   });
   if (!preflight.ok) {
     for (const line of preflight.errorLines) {
@@ -771,6 +775,9 @@ export async function runWrapSession(
     forwardedArgs: options.claudeArgs,
     ...(runtime.tempRoot === undefined ? {} : { tempRoot: runtime.tempRoot }),
     optimizeToolResults,
+    ...(preflight.sessionState === undefined
+      ? {}
+      : { sessionState: preflight.sessionState }),
   });
   if (!session.ok) {
     await stopProxy();
@@ -973,6 +980,25 @@ export async function runWrapClaude(
   return runWrapSession(createClaudeAdapter(), parsed.options, io, runtime);
 }
 
+/**
+ * Runs `skimroom wrap codex` and resolves with the exit code to report to
+ * Skimroom's caller. Codex runs observe-only; OpenAI Responses API requests
+ * are forwarded unchanged.
+ */
+export async function runWrapCodex(
+  args: readonly string[],
+  io: WrapIO,
+  runtime: WrapRuntime,
+): Promise<number> {
+  const parsed = parseCodexWrapArguments(args);
+  if (!parsed.ok) {
+    io.writeError(`skimroom: ${parsed.error}\n`);
+    io.writeError(WRAP_USAGE);
+    return 1;
+  }
+  return runWrapSession(createCodexAdapter(), parsed.options, io, runtime);
+}
+
 /** Runtime hooks accepted by the CLI when invoking `wrap` (superset of WrapRuntime). */
 export interface WrapCliRuntime extends WrapRuntime {
   /** Test hook: override the resolved Skimroom CLI entrypoint used for MCP. */
@@ -1013,10 +1039,9 @@ function defaultResolveCliEntrypoint(): string | undefined {
 }
 
 /**
- * CLI entrypoint for `skimroom wrap ...`. Supports the `claude` (and, once
- * wired, `codex`) targets, `--help`/`-h` before `--` (and for the target
- * itself), and rejects unsupported targets without pretending they are
- * supported.
+ * CLI entrypoint for `skimroom wrap ...`. Supports the `claude` and `codex`
+ * targets, `--help`/`-h` before `--` (and for the target itself), and rejects
+ * unsupported targets without pretending they are supported.
  */
 export function runWrapCommand(
   argv: readonly string[],
@@ -1035,10 +1060,10 @@ export function runWrapCommand(
     io.write(WRAP_USAGE);
     return 0;
   }
-  if (target !== "claude") {
+  if (target !== "claude" && target !== "codex") {
     io.writeError(`skimroom: unsupported wrap target "${target}"\n`);
     io.writeError(
-      'Only "claude" is supported in this release: skimroom wrap claude [options] [-- <claude args>]\n',
+      'Only "claude" and "codex" are supported: skimroom wrap <claude|codex> [options] [-- <agent args>]\n',
     );
     return 1;
   }
@@ -1053,5 +1078,7 @@ export function runWrapCommand(
       : {}),
     ...(runtime.platform === undefined ? { platform: process.platform } : {}),
   };
-  return runWrapClaude(rest, io, fullRuntime);
+  return target === "claude"
+    ? runWrapClaude(rest, io, fullRuntime)
+    : runWrapCodex(rest, io, fullRuntime);
 }
