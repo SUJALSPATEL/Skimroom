@@ -13,10 +13,13 @@ import { join } from "node:path";
 const STRIPPED_ENV_PREFIXES = [
   "ANTHROPIC_",
   "CLAUDE_CODE_",
+  "CODEX_",
+  "OPENAI_",
   "AWS_",
   "CLOUD_ML_",
   "SKIMROOM_",
   "MOCK_CLAUDE_",
+  "MOCK_CODEX_",
 ];
 
 export interface Sandbox {
@@ -128,6 +131,7 @@ export function createSandbox(): Sandbox {
   mkdirSync(binDir, { recursive: true });
   mkdirSync(configDir, { recursive: true });
   mkdirSync(emptyManaged, { recursive: true });
+  mkdirSync(join(root, "codex-home"), { recursive: true });
   const scriptPath = join(binDir, "claude-mock.mjs");
   writeFileSync(scriptPath, MOCK_SCRIPT, "utf8");
   const logPath = join(root, "invocations.jsonl");
@@ -163,6 +167,8 @@ export function createSandbox(): Sandbox {
       // developer machine can never be launched by these tests.
       environment["PATH"] = binDir;
       environment["CLAUDE_CONFIG_DIR"] = configDir;
+      // Keep Codex diagnostics isolated from the developer's real CODEX_HOME.
+      environment["CODEX_HOME"] = join(root, "codex-home");
       environment["MOCK_CLAUDE_LOG"] = logPath;
       environment["MOCK_CLAUDE_RESPONSE_OUT"] = responsePath;
       if (process.platform === "win32") {
