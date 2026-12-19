@@ -35,37 +35,23 @@ start`/`status` CLI (ADR 0005).
 - **MCP integration (merged).** Native read-only MCP server over STDIO (`retrieve_original`,
   `inspect_reference`, `storage_statistics`) sharing the durable store, the `skimroom/mcp`
   export, `skimroom mcp serve`, and agent configuration documentation (ADR 0006).
-
----
-
-## IMPLEMENTED (current branch: `tool-result-optimization`; prior branch `mcp-integration`)
-
-- **MCP server (read-only STDIO retrieval).** Native MCP server built on the official
-  TypeScript SDK v2 (`@modelcontextprotocol/server` `2.6.0`, `zod` `4.6.7`) over STDIO only
-  (ADR 0006). Tools: `retrieve_original` (bounded UTF-8-safe paginated retrieval, 16 KiB
-  default / 64 KiB max, byte offsets, exact reconstruction), `inspect_reference` (`hasOriginal`
-  availability), and `storage_statistics` (optional read-only `ContentStore.statistics?()`
-  implemented by both built-in stores). Reuses the existing durable content store across
-  processes with explicit `--storage-dir`/`SKIMROOM_STORAGE_DIR` configuration (option
-  precedence, absolute paths, no default directory). STDOUT is protocol-only; diagnostics go to
-  STDERR. No filesystem-path arguments, destructive tools, content logging, or HTTP MCP
-  transport.
-- **MCP package boundary and CLI.** `skimroom/mcp` subpath export and `skimroom mcp serve`
-  CLI with dynamic loading so the root import and ordinary CLI commands never load the MCP SDK
-  or zod. Protocol-level, CLI, STDIO hygiene, package-boundary, and real cross-process
-  optimize-then-retrieve tests.
-- **Live reversible Anthropic tool-result optimization (opt-in).** Separate transformation
-  pipeline behind the proxy (observed content-free boundary unchanged; ADR 0007). Eligible
-  plain-string `tool_result` blocks in Anthropic `user` messages (`/v1/messages` and
+- **Live reversible Anthropic tool-result optimization (merged, opt-in).** Separate
+  transformation pipeline behind the proxy (observed content-free boundary unchanged; ADR 0007).
+  Eligible plain-string `tool_result` blocks in Anthropic `user` messages (`/v1/messages` and
   `/v1/messages/count_tokens`) can be compacted with the existing `json-compaction` (lossless,
   no retention) or `log-compaction` (reversible via the shared durable store) before
   forwarding. Observe-only remains the default; opt-in via
-  `--optimize-tool-results`/`optimization: { mode: "enabled", toolResults: { enabled: true, ... } }`.
+  `--optimize-tool-results`/`transformation: { mode: "enabled", toolResults: { enabled: true, ... } }`.
   Reversible output carries a concise `[Skimroom Context Notice]` with the exact
   `skimroom://v1/<sha256>` reference and MCP `retrieve_original` guidance. Content
   preservation, idempotency, byte-identical forwarding when unchanged, storage-failure skip,
   content-free observability, CLI validation, end-to-end retrieval after proxy restart, and a
   threshold benchmark (30 tool-result fixtures, bytes only) are covered by tests and docs.
+
+---
+
+## IMPLEMENTED (current branch: `main`)
+
 - **Documentation.** ADR 0006, ADR 0007, README agent configuration for Claude Code and Codex,
   README proxy live-optimization section and dual storage configuration, updated ARCHITECTURE,
   ROADMAP, and benchmark results.
@@ -74,9 +60,8 @@ start`/`status` CLI (ADR 0005).
 
 ## IN PROGRESS
 
-- Nothing open. The local proxy foundation and MCP integration are merged; live reversible
-  Anthropic tool-result optimization above is complete and validated on the branch, pending
-  independent review and merge.
+- Nothing open. Live reversible Anthropic tool-result optimization is merged to `main` and
+  validated on Node 22 and Node 24.
 
 ---
 
