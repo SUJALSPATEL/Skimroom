@@ -410,21 +410,6 @@ function parseStartArguments(
     }
   }
 
-  // Fall back to the same environment variable the MCP server uses so both
-  // processes resolve the same durable store. There is no implicit default.
-  if (storageDir === undefined) {
-    const environmentValue = env?.[SKIMROOM_STORAGE_DIR_ENV];
-    if (environmentValue !== undefined && environmentValue.trim().length > 0) {
-      if (!isAbsolute(environmentValue) || environmentValue.includes("\0")) {
-        return {
-          ok: false,
-          error: `${SKIMROOM_STORAGE_DIR_ENV} must be an absolute path to a durable storage directory`,
-        };
-      }
-      storageDir = environmentValue;
-    }
-  }
-
   const options: StartArguments = {
     ...(host === undefined ? {} : { host }),
     ...(port === undefined ? {} : { port }),
@@ -432,6 +417,21 @@ function parseStartArguments(
   };
 
   if (optimizeToolResults) {
+    // Fall back to the same environment variable the MCP server uses so both
+    // processes resolve the same durable store. There is no implicit default,
+    // and an ambient variable has no effect on observe-only runs.
+    if (storageDir === undefined) {
+      const environmentValue = env?.[SKIMROOM_STORAGE_DIR_ENV];
+      if (environmentValue !== undefined && environmentValue.trim().length > 0) {
+        if (!isAbsolute(environmentValue) || environmentValue.includes("\0")) {
+          return {
+            ok: false,
+            error: `${SKIMROOM_STORAGE_DIR_ENV} must be an absolute path to a durable storage directory`,
+          };
+        }
+        storageDir = environmentValue;
+      }
+    }
     const store =
       storageDir === undefined
         ? undefined
