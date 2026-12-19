@@ -7,7 +7,8 @@ export type ProxyConfigurationErrorCode =
   | "invalid-request-limit"
   | "invalid-timeout"
   | "invalid-observability"
-  | "invalid-optimization";
+  | "invalid-optimization"
+  | "invalid-transformation";
 
 /** Raised when proxy configuration is invalid. */
 export class ProxyConfigurationError extends Error {
