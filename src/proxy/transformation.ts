@@ -29,9 +29,9 @@ import { logCompactionStrategy } from "../strategies/log-compaction.js";
 import type { OptimizationStrategy } from "../strategies/strategy.js";
 import { OptimizationInputError, type ContentType } from "../types.js";
 import { ProxyConfigurationError } from "./errors.js";
+import type { ProxyOptimizationMiddleware } from "./optimization.js";
 import {
   TOOL_RESULT_STRATEGY_NAMES,
-  type ProxyTransformationMiddleware,
   type ProxyTransformationOptions,
   type ResolvedToolResultConfig,
   type ResolvedTransformation,
@@ -264,7 +264,7 @@ export function resolveTransformationOptions(
  * Returns `undefined` when the middleware is not a transformation middleware.
  */
 export function resolveTransformationMiddleware(
-  middleware: ProxyTransformationMiddleware | undefined,
+  middleware: ProxyOptimizationMiddleware | undefined,
 ): ResolvedTransformation | undefined {
   if (middleware === undefined) {
     return undefined;

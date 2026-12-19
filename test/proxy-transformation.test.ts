@@ -81,7 +81,7 @@ function capturedBody(upstream: MockUpstream, index: number): CapturedBody {
   return JSON.parse(request.body.toString("utf8")) as CapturedBody;
 }
 
-function logToolResultMessage(log: string): Record<string, unknown> {
+function logToolResultMessage(log: string): CapturedBody {
   return {
     model: "claude-sonnet-5",
     max_tokens: 512,
@@ -105,7 +105,7 @@ function logToolResultMessage(log: string): Record<string, unknown> {
   };
 }
 
-function jsonToolResultMessage(json: string): Record<string, unknown> {
+function jsonToolResultMessage(json: string): CapturedBody {
   return {
     model: "claude-sonnet-5",
     max_tokens: 512,
@@ -328,7 +328,9 @@ describe("LocalProxy: live tool-result optimization", () => {
     upstreams.push(upstream);
     const failing = new InMemoryContentStore();
     const originalPut = failing.put.bind(failing);
-    failing.put = () => Promise.reject(new Error("simulated store failure"));
+    failing.put = () => {
+      throw new Error("simulated store failure");
+    };
     expect(originalPut).toBeDefined();
 
     const { proxy, url } = await startTestProxy(
