@@ -666,18 +666,33 @@ describe("DurableContentStore: statistics", () => {
 });
 
 describe("DurableContentStore: concurrency and interrupted writes", () => {
-  it("serializes many concurrent puts and reads on one instance", async () => {
-    const store = openStore(makeDirectory());
-    const values = Array.from({ length: 25 }, (_, i) => `concurrent value ${String(i)}`);
-    const retained = await Promise.all(values.map((value) => store.put(value)));
-    expect(new Set(retained.map((entry) => entry.reference)).size).toBe(values.length);
-    expect(await store.size()).toBe(25);
+  it(
+    "serializes many concurrent puts and reads on one instance",
+    async () => {
+      const store = openStore(makeDirectory());
+      const values = Array.from(
+        { length: 25 },
+        (_, i) => `concurrent value ${String(i)}`,
+      );
+      const retained = await Promise.all(values.map((value) => store.put(value)));
+      expect(new Set(retained.map((entry) => entry.reference)).size).toBe(values.length);
+      expect(await store.size()).toBe(25);
 
-    const reads = await Promise.all(retained.map((entry) => store.get(entry.reference)));
-    for (let i = 0; i < values.length; i += 1) {
-      expect(reads[i]?.content).toBe(values[i]);
-    }
-  });
+      const reads = await Promise.all(
+        retained.map((entry) => store.get(entry.reference)),
+      );
+      for (let i = 0; i < values.length; i += 1) {
+        expect(reads[i]?.content).toBe(values[i]);
+      }
+    },
+    // This test deliberately serializes 25 puts and 25 recency touches, each
+    // with a synced temporary file and atomic rename (about 75 fsyncs). On
+    // Windows CI runners fsync latency is several times slower than on Linux,
+    // so the default 5s budget leaves too little headroom and produces
+    // intermittent timeouts despite no lock wait or logical race. Only this
+    // fsync-bound test gets a larger budget.
+    30_000,
+  );
 
   it("serializes concurrent puts of identical content into one entry", async () => {
     const store = openStore(makeDirectory());
