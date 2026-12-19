@@ -345,11 +345,9 @@ describe("Codex configuration conflict inspection", () => {
       "/custom/codex",
     );
     expect(resolveCodexHome({ HOME: "/home/user" }, "linux")).toBe("/home/user/.codex");
-    expect(
-      resolveCodexHome({ USERPROFILE: "C:\\Users\\user" }, "win32").endsWith(
-        join("Users", "user", ".codex"),
-      ),
-    ).toBe(true);
+    expect(resolveCodexHome({ USERPROFILE: "C:\\Users\\user" }, "win32")).toBe(
+      "C:\\Users\\user\\.codex",
+    );
   });
 });
 
