@@ -104,7 +104,7 @@ export function buildSkimroomMcpServerEntry(
     return {
       ok: false,
       error:
-        "the Skimroom CLI path or storage directory contains characters that cannot be passed safely to Claude Code MCP configuration",
+        "the Skimroom CLI path or storage directory contains characters that cannot be passed safely to MCP configuration",
     };
   }
   return { ok: true, server: { command, args } };

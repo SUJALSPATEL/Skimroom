@@ -858,9 +858,12 @@ describe("skimroom wrap claude lifecycle", () => {
     const claudeHelp = capture();
     expect(runWrapCommand(["claude", "--help"], claudeHelp.io)).toBe(0);
     expect(claudeHelp.stdout.join("")).toContain("--override-base-url");
-    const codex = capture();
-    expect(runWrapCommand(["codex"], codex.io)).toBe(1);
-    expect(codex.stderr.join("")).toContain('unsupported wrap target "codex"');
+    const codexHelp = capture();
+    expect(runWrapCommand(["codex", "--help"], codexHelp.io)).toBe(0);
+    expect(codexHelp.stdout.join("")).toContain("--override-provider");
+    const unsupported = capture();
+    expect(runWrapCommand(["gemini"], unsupported.io)).toBe(1);
+    expect(unsupported.stderr.join("")).toContain('unsupported wrap target "gemini"');
     const unknown = capture();
     expect(await runWrapCommand(["claude", "--nope"], unknown.io)).toBe(1);
   });

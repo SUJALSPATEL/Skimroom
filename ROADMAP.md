@@ -47,12 +47,7 @@ start`/`status` CLI (ADR 0005).
   preservation, idempotency, byte-identical forwarding when unchanged, storage-failure skip,
   content-free observability, CLI validation, end-to-end retrieval after proxy restart, and a
   threshold benchmark (30 tool-result fixtures, bytes only) are covered by tests and docs.
-
----
-
-## IMPLEMENTED (current branch: `claude-code-integration`)
-
-- **Claude Code integration and runtime orchestration (ADR 0008).**
+- **Claude Code integration and runtime orchestration (merged, ADR 0008).**
   - `skimroom wrap claude [Skimroom options] [-- <claude arguments>]` runs one interactive
     Claude Code session behind a programmatically managed in-process Skimroom proxy: Claude Code
     discovery (native executables and npm `.cmd` shims, safe Windows quoting), auth
@@ -77,47 +72,105 @@ start`/`status` CLI (ADR 0005).
   - Tests cover argument parsing, config composition, lifecycle, cleanup, concurrent-session
     isolation, MCP STDIO registration with a shared store, Windows `.cmd` shims, failure paths,
     and doctor checks; validated on Node 22 and Node 24.
-- **Documentation.** ADR 0006, ADR 0007, ADR 0008, README agent configuration for Claude Code,
-  README Claude Code integration (wrap/doctor) section, proxy live-optimization section, updated
-  ARCHITECTURE, ROADMAP, and benchmark results.
+
+---
+
+## IMPLEMENTED (current branch: `codex-integration`)
+
+- **OpenAI Responses API provider adapter (ADR 0009).** `src/providers/openai.ts` implements the
+  existing `ProviderAdapter` contract for `POST /v1/responses` only: byte-for-byte body
+  forwarding (no Responses <-> Chat Completions or Anthropic translation, no invented endpoints),
+  `Authorization: Bearer` and `api-key` header passthrough without logging or storage, accurate
+  provider error forwarding, no automatic retries, content-free observability, and the existing
+  transparent SSE streaming pipe (no parsing/reserialization, comments and ordering preserved,
+  backpressure/cancellation unchanged). Always observe-only; no OpenAI request optimization.
+- **Shared agent adapter abstraction (ADR 0009).** `src/agents/adapter.ts` + `wrap.ts` share one
+  lifecycle (preflight, storage, proxy, MCP resolution, child spawn/stdio, signals, cleanup,
+  exit status) across agents, with `claude-adapter.ts` and `codex-adapter.ts` isolating
+  agent-specific discovery, auth, conflict detection, and session configuration. Claude Code
+  behavior and tests are unchanged; no duplicated orchestrator.
+- **Codex integration (`skimroom wrap codex`, ADR 0009).**
+  - Session-scoped custom provider `skimroom` via `-c`/`--config` (`wire_api = "responses"`,
+    `supports_websockets = false`, `requires_openai_auth = true` or `env_key =
+OPENAI_API_KEY|CODEX_API_KEY`) and provider selection, with no Codex configuration file,
+    `CODEX_HOME`, auth file, existing MCP server, or shell profile modified and no parent env
+    mutation.
+  - Auth planning from `codex login status` classification (raw output discarded; `auth.json`
+    never read) and environment variable names only; preserves stored sign-in, never switches
+    billing or runs login/logout, refuses `CODEX_ACCESS_TOKEN` alone, and states that
+    ChatGPT-subscription authentication is not request-level verified through the proxy.
+  - Read-only TOML/config conflict inspection (`codex-config.ts`): custom `model_provider`,
+    `openai_base_url`, inline `model_providers`, forwarded provider overrides require
+    `--override-provider`; forwarded `mcp_servers.skimroom` override with storage configured and
+    unreadable configs are hard refusals; values are never printed.
+  - Session-scoped MCP registration via `-c mcp_servers.skimroom={ command, args }` sharing the
+    same durable directory when `--storage-dir`/`SKIMROOM_STORAGE_DIR` is configured; no
+    `codex mcp add`, no temporary `CODEX_HOME`; observe-only works without storage.
+  - Codex CLI `0.20.0` minimum version check, native/PATH and Windows `.cmd`/`.bat` shim
+    spawning with safe quoting, argument forwarding after `--` unchanged and in order, real
+    `SIGINT`/`SIGTERM` handling, proxy shutdown, exit-code propagation.
+  - Pinned real Codex CLI (`0.172.0`) integration test against a local mock Responses endpoint
+    with an isolated temporary `CODEX_HOME` and dummy credentials, skipped when absent and kept
+    distinct from mock-wrapper tests.
+- **Doctor Codex diagnostics (ADR 0009).** Read-only Codex section: executable discovery,
+  version compatibility, `CODEX_HOME` availability, authentication status/mode notes, provider
+  configuration conflicts, OpenAI adapter availability, and MCP integration compatibility, with
+  no credential values, directory creation, `CODEX_HOME` changes, or upstream calls.
+- **Cross-platform CI and test reliability (ADR 0009).** Six-combination GitHub Actions matrix
+  (Ubuntu, Windows, macOS x Node 22, 24) running `npm ci`, typecheck, ESLint, Prettier check,
+  full Vitest suite, build, and `npm run smoke`; real-platform wrapper integration tests
+  (`test/wrap-platform.test.ts`) covering native discovery, Windows `.cmd`/`.bat` shims,
+  POSIX `X_OK` and real `SIGINT`/`SIGTERM`, inherited streams, temp cleanup, paths with spaces,
+  and proxy cleanup. Durable-storage fsync-bound concurrency test given a targeted 30 s budget
+  after tracing intermittent Windows timeouts to fsync latency rather than a race.
+- **Documentation.** ADR 0009, README Codex integration/OpenAI proxy/auth/MCP sections, updated
+  ARCHITECTURE and ROADMAP.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. Claude Code integration and live reversible Anthropic tool-result optimization
-  are merged to `main` and validated on Node 22 and Node 24.
+- Nothing open. Codex integration, OpenAI Responses adapter, doctor diagnostics, and the
+  cross-platform CI matrix are implemented on `codex-integration`; pending review and merge to
+  `main`.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Real Claude Code session validation and request-level auth checks (ADR 0008).**
-   Exercise wrapped sessions against live Claude Code installs on Windows and Linux, confirm
-   `/status` routing and auth lines for `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and
-   `apiKeyHelper`, and record any Claude Code flag or `auth status` behavior changes.
-2. **Broader proxy optimization** applying the engine to additional validated, eligible request
+1. **Request-level verification of Codex authentication modes (ADR 0009).** Exercise wrapped
+   real Codex CLI sessions against live OpenAI endpoints to verify each supported auth path,
+   especially ChatGPT-subscription sign-in preserved via `requires_openai_auth` through the local
+   HTTP proxy. Until then that path is preserved but not claimed as verified.
+2. **OpenAI Responses API request optimization (separate design).** If added, design explicit
+   eligibility, preservation, observability, and reversible retrieval comparable to ADR 0007;
+   never translate to/from Chat Completions or Anthropic Messages. Streaming output rewriting
+   is out of scope.
+3. **WebSocket proxy evaluation.** Only if real Codex usage requires WebSocket transport to
+   `openai_base_url`: design and test a transparent WebSocket proxy separately before enabling
+   WebSockets in any provider configuration.
+4. **Broader proxy optimization** applying the engine to additional validated, eligible request
    content (beyond Anthropic `tool_result` strings — system, tools, user text) with explicit
    eligibility and preservation guarantees per content area.
-3. **Additional optimization strategies with measured token results.** The benchmark harness can
+5. **Additional optimization strategies with measured token results.** The benchmark harness can
    evaluate new strategies directly (for example HTML-to-text or source-code whitespace
    handling); any information-dropping strategy must be reversible via retention.
-4. **Additional provider adapters** (OpenAI, Google) implementing the `ProviderAdapter`
+6. **Additional provider adapters** (for example Google) implementing the `ProviderAdapter`
    contract without transport changes.
-5. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
+7. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
    as the data source for the future dashboard and cache inspection; keep provider pricing out
    of it.
-6. **Provider token counting as opt-in remote integrations.** Design separate, explicit,
+8. **Provider token counting as opt-in remote integrations.** Design separate, explicit,
    asynchronous integrations for Anthropic `messages.count_tokens` and Google Gemini
    `countTokens` only if users need them, with per-request or per-session consent, provider
    credentials, and clear scope metadata. The local core never calls a provider.
-7. **Revisit durable storage at very large entry counts** only if a concrete use case requires
+9. **Revisit durable storage at very large entry counts** only if a concrete use case requires
    tens of thousands of live entries with low write/recency-read latency; measurements at
    100–10,000 entries do not justify a segmented or log-structured index today.
-8. **Extend the MCP surface only after real usage feedback:** for example opt-in search or
-   retrieval guidance, additional read-only inspection tools, or installation helpers — keeping
-   the existing read-only, bounded, STDIO-only security model unless a separate design justifies
-   otherwise.
+10. **Extend the MCP surface only after real usage feedback:** for example opt-in search or
+    retrieval guidance, additional read-only inspection tools, or installation helpers — keeping
+    the existing read-only, bounded, STDIO-only security model unless a separate design justifies
+    otherwise.
 
 ---
 
@@ -127,8 +180,9 @@ start`/`status` CLI (ADR 0005).
   integration) if a verified measurement is needed; no token savings are claimed today.
 - **Framework middleware** for agent frameworks, building on `createSkimroom`.
 - **Dashboard** for optimization analytics, reading recorded statistics.
-- **Wrappers for other agents** (for example Codex). Claude Code is the first supported agent
-  (`skimroom wrap claude`); nothing else is wrapped today and there is no `unwrap` command.
+- **Wrappers for other agents** (for example Gemini). Claude Code and Codex are supported
+  (`skimroom wrap claude`, `skimroom wrap codex`); nothing else is wrapped today and there is no
+  `unwrap` command.
 - **Additional strategies**: HTML-to-text, source-code whitespace/comment handling, tool-output
   normalization. Any that drop information must be reversible via retention.
 - **Provider prompt-cache awareness** so stable prefixes stay stable.

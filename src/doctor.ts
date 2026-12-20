@@ -1,10 +1,11 @@
 /**
  * `skimroom doctor`: read-only, actionable diagnostics for running Claude
- * Code behind the Skimroom local proxy.
+ * Code or Codex behind the Skimroom local proxy.
  *
- * Doctor never creates directories, edits settings, prints credential
- * values, or performs network requests. Every check reports PASS, WARNING,
- * FAIL, or NOT CONFIGURED based on something actually observed.
+ * Doctor never creates directories, edits settings or Codex configuration,
+ * reads auth.json, prints credential values, or performs network requests.
+ * Every check reports PASS, WARNING, FAIL, or NOT CONFIGURED based on
+ * something actually observed.
  */
 import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -27,9 +28,20 @@ import {
   sanitizeVersionLine,
   type ClaudeExecutable,
 } from "./agents/claude.js";
+import { planCodexAuth } from "./agents/codex-adapter.js";
+import {
+  findCodexExecutable,
+  isSupportedCodexVersion,
+  MINIMUM_CODEX_VERSION_LABEL,
+  parseCodexVersion,
+  probeCodexCommand,
+  readCodexLoginStatus,
+} from "./agents/codex.js";
+import { inspectCodexConfiguration, resolveCodexHome } from "./agents/codex-config.js";
 import { inspectStoragePath } from "./agents/wrap.js";
 import { SKIMROOM_STORAGE_DIR_ENV } from "./mcp/config.js";
 import { anthropicAdapter } from "./providers/anthropic.js";
+import { openAiAdapter } from "./providers/openai.js";
 import { builtinStrategies } from "./skimroom.js";
 import { isLoopbackHost } from "./proxy/local-proxy.js";
 import { VERSION } from "./version.js";
@@ -232,6 +244,14 @@ function isFile(path: string): boolean {
   }
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function checkNode(runtime: DoctorRuntime): DoctorCheck[] {
   const checks: DoctorCheck[] = [];
   const version = runtime.nodeVersion ?? process.version;
@@ -367,6 +387,193 @@ async function checkAuth(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
   return checks;
 }
 
+async function checkCodex(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
+  const env = runtime.env ?? process.env;
+  const platform = runtime.platform ?? process.platform;
+  const cwd = runtime.cwd ?? process.cwd();
+  const checks: DoctorCheck[] = [];
+
+  // ---- Executable discovery and version compatibility --------------------
+  const executable = findCodexExecutable({ env, platform });
+  if (executable === undefined) {
+    checks.push({
+      status: "NOT CONFIGURED",
+      label: "Codex executable",
+      detail: "`codex` was not found on PATH; the Codex integration is optional",
+      hints: [
+        "Install the Codex CLI and make sure `codex --version` runs in this terminal to use `skimroom wrap codex`.",
+      ],
+    });
+  } else {
+    checks.push({
+      status: "PASS",
+      label: "Codex executable",
+      detail: executable.path,
+    });
+    const versionProbe = await probeCodexCommand(executable, ["--version"], env, 5_000);
+    if (versionProbe.kind !== "ok") {
+      checks.push({
+        status: "FAIL",
+        label: "Codex version",
+        detail: `--version failed (${versionProbe.reason})`,
+        hints: ["Check that the Codex CLI installation is complete and runnable."],
+      });
+    } else {
+      const version = parseCodexVersion(versionProbe.stdout);
+      if (version === undefined) {
+        checks.push({
+          status: "WARNING",
+          label: "Codex version",
+          detail: "`codex --version` succeeded but the version could not be parsed",
+          hints: [
+            `skimroom wrap codex requires Codex ${MINIMUM_CODEX_VERSION_LABEL} or newer.`,
+          ],
+        });
+      } else if (!isSupportedCodexVersion(version)) {
+        checks.push({
+          status: "FAIL",
+          label: "Codex version",
+          detail: `${version.label} is older than the minimum supported version (${MINIMUM_CODEX_VERSION_LABEL})`,
+          hints: ["Upgrade the Codex CLI, then run `skimroom doctor` again."],
+        });
+      } else {
+        checks.push({
+          status: "PASS",
+          label: "Codex version",
+          detail: `${version.label} (minimum supported: ${MINIMUM_CODEX_VERSION_LABEL})`,
+        });
+      }
+    }
+  }
+
+  // ---- CODEX_HOME availability (read-only; never created) ----------------
+  const codexHomeConfigured = (env["CODEX_HOME"] ?? "").trim().length > 0;
+  const codexHome = resolveCodexHome(env, platform);
+  if (isDirectory(codexHome)) {
+    checks.push({
+      status: "PASS",
+      label: "CODEX_HOME availability",
+      detail: `${codexHome} exists and is left unmodified by Skimroom (auth.json is never read)`,
+    });
+  } else if (codexHomeConfigured) {
+    checks.push({
+      status: "FAIL",
+      label: "CODEX_HOME availability",
+      detail: `CODEX_HOME is set to ${codexHome}, which does not exist or is not a directory`,
+      hints: ["Create the directory yourself or unset CODEX_HOME, then try again."],
+    });
+  } else {
+    checks.push({
+      status: "NOT CONFIGURED",
+      label: "CODEX_HOME availability",
+      detail: `default CODEX_HOME ${codexHome} does not exist yet; Codex creates it on first use (doctor did not create it)`,
+      hints: ["Run `codex` once or create the directory yourself before wrapping Codex."],
+    });
+  }
+
+  // ---- Authentication (CLI diagnostics only; auth.json never read) --------
+  if (executable === undefined) {
+    checks.push({
+      status: "NOT CONFIGURED",
+      label: "Codex authentication",
+      detail:
+        "the Codex CLI is not on PATH, so authentication status could not be inspected",
+    });
+  } else {
+    const loginStatus = await readCodexLoginStatus(executable, env, 10_000);
+    const authPlan = planCodexAuth(env, loginStatus);
+    if (authPlan.ok) {
+      checks.push({
+        status: "PASS",
+        label: "Codex authentication",
+        detail: authPlan.plan.label,
+        ...(authPlan.plan.notes.length === 0 ? {} : { hints: authPlan.plan.notes }),
+      });
+    } else {
+      const hasAccessToken = (env["CODEX_ACCESS_TOKEN"] ?? "").trim().length > 0;
+      const statusReason =
+        loginStatus.kind === "unavailable"
+          ? `login status could not be read (${loginStatus.reason})`
+          : loginStatus.status === "unknown"
+            ? "login status returned an unrecognized response"
+            : "not logged in";
+      checks.push({
+        status: "FAIL",
+        label: "Codex authentication",
+        detail: hasAccessToken
+          ? `CODEX_ACCESS_TOKEN is set, but no stored login or API-key environment variable is usable (${statusReason})`
+          : `no usable Codex credential: ${statusReason} and neither OPENAI_API_KEY nor CODEX_API_KEY is set`,
+        hints: [
+          "Run `codex login` yourself (Skimroom never runs login or logout), or set OPENAI_API_KEY or CODEX_API_KEY.",
+          "Skimroom never reads or copies auth.json and never switches authentication or billing modes.",
+        ],
+      });
+    }
+  }
+  checks.push({
+    status: "PASS",
+    label: "Codex credential modes",
+    detail:
+      "stored Codex sign-in (preserved via requires_openai_auth), OPENAI_API_KEY, CODEX_API_KEY",
+    hints: [
+      "ChatGPT-subscription authentication through the local proxy has not been request-level verified; Skimroom keeps the stored sign-in and never switches modes automatically.",
+      "CODEX_ACCESS_TOKEN alone is not used because its attachment to custom-provider requests cannot be verified.",
+    ],
+  });
+
+  // ---- Provider configuration compatibility (read-only inspection) --------
+  const storageConfigured = (env[SKIMROOM_STORAGE_DIR_ENV] ?? "").trim().length > 0;
+  const inspection = inspectCodexConfiguration({
+    env,
+    cwd,
+    platform,
+    forwardedArgs: [],
+    storageRequested: storageConfigured,
+  });
+  if (inspection.conflicts.length === 0) {
+    const notes = inspection.notes.map((note) => note.message);
+    checks.push({
+      status: "PASS",
+      label: "Codex provider configuration",
+      detail: isFile(inspection.configPath)
+        ? `existing model provider configuration in ${inspection.configPath} is compatible`
+        : `no Codex user configuration at ${inspection.configPath}; defaults are compatible`,
+      ...(notes.length === 0 ? {} : { hints: notes }),
+    });
+  } else {
+    for (const conflict of inspection.conflicts) {
+      checks.push({
+        status: conflict.overridable ? "WARNING" : "FAIL",
+        label: `Codex config conflict: ${conflict.code}`,
+        detail: conflict.message,
+        hints: conflict.guidance,
+      });
+    }
+  }
+
+  // ---- Session MCP integration compatibility ------------------------------
+  if (storageConfigured) {
+    checks.push({
+      status: "PASS",
+      label: "Codex MCP integration",
+      detail:
+        "wrap codex will share the configured durable storage and register mcp_servers.skimroom for the session only, preserving existing MCP servers",
+    });
+  } else {
+    checks.push({
+      status: "NOT CONFIGURED",
+      label: "Codex MCP integration",
+      detail:
+        "no durable storage configured; observe-only wrap codex works without retrieval, but the Skimroom MCP server is not registered",
+      hints: [
+        "Pass --storage-dir <directory> to `skimroom wrap codex` or set SKIMROOM_STORAGE_DIR to enable MCP retrieval.",
+      ],
+    });
+  }
+
+  return checks;
+}
+
 async function checkProxy(runtime: DoctorRuntime): Promise<{
   readonly checks: DoctorCheck[];
   readonly host: string;
@@ -405,6 +612,15 @@ async function checkProxy(runtime: DoctorRuntime): Promise<{
     detail: adapterAvailable
       ? `available (${anthropicAdapter.displayName})`
       : "the Anthropic provider adapter is unavailable",
+  });
+  const openAiAvailable =
+    openAiAdapter.id === "openai" && openAiAdapter.displayName === "OpenAI";
+  checks.push({
+    status: openAiAvailable ? "PASS" : "FAIL",
+    label: "OpenAI provider adapter",
+    detail: openAiAvailable
+      ? `available (${openAiAdapter.displayName}; POST /v1/responses observe-only)`
+      : "the OpenAI provider adapter is unavailable",
   });
   return { checks, host, portAvailable };
 }
@@ -587,10 +803,11 @@ function checkMcp(runtime: DoctorRuntime, cliEntrypointOk: boolean): DoctorCheck
 const DOCTOR_USAGE = `Usage:
   skimroom doctor
 
-Runs read-only diagnostics for using Claude Code with Skimroom: installation,
-Node runtime, Claude Code discovery, authentication compatibility, proxy
-readiness, durable storage, and MCP integration. Doctor never creates
-directories, edits settings, prints credential values, or calls a network
+Runs read-only diagnostics for using Claude Code and Codex with Skimroom:
+installation, Node runtime, agent discovery and versions, authentication
+compatibility, provider configuration, proxy readiness, durable storage, and
+MCP integration. Doctor never creates directories, edits settings or Codex
+configuration, reads auth.json, prints credential values, or calls a network
 upstream.
 
 Options:
@@ -607,6 +824,7 @@ export async function buildDoctorReport(runtime: DoctorRuntime): Promise<DoctorR
   const node = checkNode(runtime);
   const claude = await checkClaude(runtime);
   const auth = await checkAuth(runtime);
+  const codex = await checkCodex(runtime);
   const proxy = await checkProxy(runtime);
   const storage = checkStorage(runtime);
   const cliEntrypointOk = installation.some(
@@ -618,6 +836,7 @@ export async function buildDoctorReport(runtime: DoctorRuntime): Promise<DoctorR
     { title: "Node environment", checks: node },
     { title: "Claude Code", checks: claude },
     { title: "Authentication compatibility", checks: auth },
+    { title: "Codex", checks: codex },
     { title: "Proxy readiness", checks: proxy.checks },
     { title: "Durable storage", checks: storage },
     { title: "MCP integration", checks: mcp },
@@ -628,7 +847,7 @@ export async function buildDoctorReport(runtime: DoctorRuntime): Promise<DoctorR
   const notConfigured = all.filter((check) => check.status === "NOT CONFIGURED").length;
   const summary =
     failures > 0
-      ? `Summary: ${String(failures)} check(s) failed, ${String(warnings)} warning(s), ${String(notConfigured)} not configured. Fix failures before wrapping Claude Code.`
+      ? `Summary: ${String(failures)} check(s) failed, ${String(warnings)} warning(s), ${String(notConfigured)} not configured. Fix failures before wrapping Claude Code or Codex.`
       : warnings > 0
         ? `Summary: all blocking checks passed with ${String(warnings)} warning(s), ${String(notConfigured)} not configured.`
         : `Summary: all checks passed (${String(notConfigured)} not configured).`;

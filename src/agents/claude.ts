@@ -5,63 +5,38 @@
  * credentials. It locates an installation and reads a minimal, typed subset
  * of `claude auth status --json`; raw auth output is never returned or
  * logged because it may contain account or credential metadata.
+ *
+ * The platform helpers (PATH discovery, safe `.cmd` shim quoting, spawn
+ * construction, bounded probes) live in `adapter.ts` and are shared with
+ * other agent integrations; the exported names here are kept for existing
+ * callers and tests.
  */
 import { spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+
+import {
+  buildAgentSpawnCommand,
+  findExecutableOnPath,
+  probeAgentCommand,
+  sanitizeVersionLine,
+  type AgentExecutable,
+  type AgentSpawnCommand,
+  type CommandProbeResult,
+  type FindExecutableOptions,
+} from "./adapter.js";
+
+export { quoteCmdArgument, sanitizeVersionLine } from "./adapter.js";
+export type { CommandProbeResult } from "./adapter.js";
 
 /** Kind of discovered Claude Code launcher. */
 export type ClaudeExecutableKind = "native" | "cmd-shim";
 
 /** A located Claude Code executable. */
-export interface ClaudeExecutable {
-  /** Absolute path of the discovered launcher. */
-  readonly path: string;
-  /** `native` runs directly; `cmd-shim` runs through `cmd.exe` on Windows. */
-  readonly kind: ClaudeExecutableKind;
-}
+export type ClaudeExecutable = AgentExecutable;
 
 /** Inputs for {@link findClaudeExecutable}. */
-export interface FindClaudeOptions {
-  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  readonly platform?: NodeJS.Platform | undefined;
-}
+export type FindClaudeOptions = FindExecutableOptions;
 
 const CLAUDE_COMMAND = "claude";
-const WINDOWS_NATIVE_NAMES = ["claude.exe", "claude.com"] as const;
-const WINDOWS_SHIM_NAMES = ["claude.cmd", "claude.bat"] as const;
-
-function isRegularFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function isExecutableFile(path: string): boolean {
-  try {
-    if (!statSync(path).isFile()) {
-      return false;
-    }
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function splitSearchPath(
-  environment: Readonly<Record<string, string | undefined>>,
-  platform: NodeJS.Platform,
-): string[] {
-  const raw = environment["PATH"] ?? environment["Path"] ?? "";
-  const separator = platform === "win32" ? ";" : delimiter;
-  return raw
-    .split(separator)
-    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
-    .filter((entry) => entry.length > 0);
-}
 
 /**
  * Searches `PATH` for the Claude Code CLI. On Windows a native `.exe` is
@@ -71,83 +46,11 @@ function splitSearchPath(
 export function findClaudeExecutable(
   options: FindClaudeOptions = {},
 ): ClaudeExecutable | undefined {
-  const environment = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const directories = splitSearchPath(environment, platform);
-
-  if (platform === "win32") {
-    for (const directory of directories) {
-      for (const name of WINDOWS_NATIVE_NAMES) {
-        const candidate = join(directory, name);
-        if (isAbsolute(candidate) && isRegularFile(candidate)) {
-          return { path: candidate, kind: "native" };
-        }
-      }
-    }
-    for (const directory of directories) {
-      for (const name of WINDOWS_SHIM_NAMES) {
-        const candidate = join(directory, name);
-        if (isAbsolute(candidate) && isRegularFile(candidate)) {
-          return { path: candidate, kind: "cmd-shim" };
-        }
-      }
-    }
-    return undefined;
-  }
-
-  for (const directory of directories) {
-    const candidate = join(directory, CLAUDE_COMMAND);
-    if (isAbsolute(candidate) && isExecutableFile(candidate)) {
-      return { path: candidate, kind: "native" };
-    }
-  }
-  return undefined;
+  return findExecutableOnPath(CLAUDE_COMMAND, options);
 }
 
 /** Description of how to launch a Claude Code child process safely. */
-export interface ClaudeSpawnCommand {
-  readonly command: string;
-  readonly args: readonly string[];
-  readonly windowsVerbatimArguments: boolean;
-}
-
-const CMD_UNSAFE_ARGUMENT = /[\0\r\n%]/;
-const CMD_NEEDS_QUOTING = /[\s"&|<>^()]/;
-
-/**
- * Escapes one argument for `cmd.exe` using the same quoting rules as the
- * widely used `cross-spawn` package. Arguments containing NUL, newlines, or
- * `%` are rejected because `%` cannot be escaped reliably inside a batch
- * shim and would allow unsafe expansion.
- */
-export function quoteCmdArgument(argument: string): string | undefined {
-  if (CMD_UNSAFE_ARGUMENT.test(argument)) {
-    return undefined;
-  }
-  if (argument.length === 0) {
-    return '""';
-  }
-  if (!CMD_NEEDS_QUOTING.test(argument)) {
-    return argument;
-  }
-  let escaped = "";
-  let backslashes = 0;
-  for (const character of argument) {
-    if (character === "\\") {
-      backslashes += 1;
-      continue;
-    }
-    if (character === '"') {
-      escaped += "\\".repeat(backslashes * 2 + 1) + '"';
-      backslashes = 0;
-      continue;
-    }
-    escaped += "\\".repeat(backslashes) + character;
-    backslashes = 0;
-  }
-  escaped += "\\".repeat(backslashes * 2);
-  return `"${escaped}"`;
-}
+export type ClaudeSpawnCommand = AgentSpawnCommand;
 
 /**
  * Builds the spawn command for a discovered Claude Code executable.
@@ -161,44 +64,8 @@ export function buildClaudeSpawnCommand(
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ClaudeSpawnCommand | undefined {
-  if (executable.kind === "native") {
-    return {
-      command: executable.path,
-      args: [...args],
-      windowsVerbatimArguments: false,
-    };
-  }
-  if (executable.path.includes('"') || CMD_UNSAFE_ARGUMENT.test(executable.path)) {
-    return undefined;
-  }
-  const quoted: string[] = [];
-  for (const argument of args) {
-    const escaped = quoteCmdArgument(argument);
-    if (escaped === undefined) {
-      return undefined;
-    }
-    quoted.push(escaped);
-  }
-  const comspecRaw = env["ComSpec"] ?? env["COMSPEC"];
-  const comspec =
-    comspecRaw !== undefined && comspecRaw.trim().length > 0 ? comspecRaw : "cmd.exe";
-  const line = `"${[`"${executable.path}"`, ...quoted].join(" ")}"`;
-  return {
-    command: comspec,
-    args: ["/d", "/s", "/c", line],
-    windowsVerbatimArguments: true,
-  };
+  return buildAgentSpawnCommand(executable, args, env);
 }
-
-/** Result of running a short, bounded Claude Code CLI probe. */
-export type CommandProbeResult =
-  | { readonly kind: "ok"; readonly stdout: string }
-  | {
-      readonly kind: "failed";
-      readonly reason: "spawn-failed" | "timeout" | "exit" | "too-large";
-    };
-
-const PROBE_MAX_OUTPUT_BYTES = 64 * 1024;
 
 /**
  * Runs a Claude Code CLI command with captured STDOUT/STDERR and a bounded
@@ -210,87 +77,10 @@ export function probeClaudeCommand(
   env: Readonly<Record<string, string | undefined>>,
   timeoutMs: number,
 ): Promise<CommandProbeResult> {
-  const command = buildClaudeSpawnCommand(executable, args, env);
-  if (command === undefined) {
-    return Promise.resolve({ kind: "failed", reason: "spawn-failed" });
-  }
-  return new Promise<CommandProbeResult>((resolvePromise) => {
-    let settled = false;
-    const finish = (result: CommandProbeResult): void => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      resolvePromise(result);
-    };
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(command.command, [...command.args], {
-        env: { ...env },
-        stdio: ["ignore", "pipe", "ignore"],
-        windowsVerbatimArguments: command.windowsVerbatimArguments,
-      });
-    } catch {
-      settled = true;
-      resolvePromise({ kind: "failed", reason: "spawn-failed" });
-      return;
-    }
-    const chunks: Buffer[] = [];
-    let total = 0;
-    // Declared after spawn succeeds so `finish` always has a live timer to
-    // clear; child events are asynchronous, so the binding is initialised
-    // before any handler can call `finish`.
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        // The process may already have exited.
-      }
-      finish({ kind: "failed", reason: "timeout" });
-    }, timeoutMs);
-    child.stdout?.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > PROBE_MAX_OUTPUT_BYTES) {
-        try {
-          child.kill();
-        } catch {
-          // The process may already have exited.
-        }
-        finish({ kind: "failed", reason: "too-large" });
-        return;
-      }
-      chunks.push(chunk);
-    });
-    child.on("error", () => {
-      finish({ kind: "failed", reason: "spawn-failed" });
-    });
-    child.on("close", (code) => {
-      if (code === 0) {
-        finish({ kind: "ok", stdout: Buffer.concat(chunks).toString("utf8") });
-      } else {
-        finish({ kind: "failed", reason: "exit" });
-      }
-    });
-  });
+  return probeAgentCommand(executable, args, env, timeoutMs);
 }
 
-/**
- * Reduces `--version` output to a single printable version identifier, or
- * `undefined` when the line is empty, too long, or contains control
- * characters. Keeps untrusted child output out of terminal status lines.
- */
-export function sanitizeVersionLine(output: string): string | undefined {
-  const firstLine = (output.split(/\r?\n/, 1)[0] ?? "").trim();
-  if (firstLine.length === 0 || firstLine.length > 120) {
-    return undefined;
-  }
-  // Keep only a printable single-line version identifier.
-  if (/[^ -~]/.test(firstLine)) {
-    return undefined;
-  }
-  return firstLine;
-}
+const PROBE_MAX_OUTPUT_BYTES = 64 * 1024;
 
 /** Reads the installed Claude Code version string, or `undefined` if unavailable. */
 export async function readClaudeVersion(

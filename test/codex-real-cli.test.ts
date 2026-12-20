@@ -1,0 +1,560 @@
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import type { ServerResponse } from "node:http";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { runWrapCodex, type WrapRuntime } from "../src/agents/wrap.js";
+import { startMockUpstream, type MockUpstream } from "./helpers/proxy.js";
+
+/**
+ * End-to-end compatibility tests that run the official Codex CLI behind
+ * `skimroom wrap codex` against a local mock OpenAI Responses endpoint.
+ *
+ * These tests are opt-in and skipped unless `SKIMROOM_CODEX_REAL_CLI` points
+ * at an installed Codex CLI executable (for example the npm `codex` shim or
+ * the native binary). They use an isolated temporary `CODEX_HOME`, a
+ * temporary working directory bounded by a `.git` marker, and a dummy API key,
+ * so the developer's real Codex configuration and credentials are never read
+ * or modified, and no external API credits are consumed. The mock-wrapper
+ * tests in `codex-wrapper.test.ts` cover orchestration with a fake executable;
+ * these tests distinguish actual Codex CLI compatibility from those mocks.
+ */
+
+const configuredRealCli = process.env["SKIMROOM_CODEX_REAL_CLI"]?.trim();
+const realCodexPath =
+  configuredRealCli !== undefined &&
+  configuredRealCli.length > 0 &&
+  existsSync(configuredRealCli)
+    ? configuredRealCli
+    : undefined;
+
+const DUMMY_API_KEY = "sk-skimroom-real-cli-test-dummy-key";
+const MOCK_RESPONSE_TEXT = "Hello from the Skimroom mock.";
+
+/** Env vars stripped so tests never see real Codex or OpenAI configuration. */
+const STRIPPED_ENV_PREFIXES = [
+  "CODEX_",
+  "OPENAI_",
+  "SKIMROOM_",
+  "ANTHROPIC_",
+  "CLAUDE_CODE_",
+  "MOCK_CODEX_",
+  "AWS_",
+];
+
+interface RealCodexSandbox {
+  readonly root: string;
+  readonly workDir: string;
+  readonly codexHome: string;
+  readonly binDir: string;
+  readonly env: Record<string, string>;
+  cleanup(): void;
+}
+
+function launcherContent(realPath: string): string {
+  if (process.platform === "win32") {
+    const escaped = realPath.replace(/"/g, '""');
+    const invocation = /\.(cmd|bat)$/i.test(realPath)
+      ? `call "${escaped}" %*`
+      : `"${escaped}" %*`;
+    return `@echo off\r\n${invocation}\r\n`;
+  }
+  const escaped = realPath.replace(/"/g, '\\"');
+  return `#!/bin/sh\nexec "${escaped}" "$@"\n`;
+}
+
+function createRealCodexSandbox(realPath: string): RealCodexSandbox {
+  const root = mkdtempSync(join(tmpdir(), "skimroom-codex-real-"));
+  const binDir = join(root, "bin");
+  const codexHome = join(root, "codex-home");
+  const workDir = join(root, "work");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(codexHome, { recursive: true });
+  mkdirSync(workDir, { recursive: true });
+  // Bound project-config discovery (and Codex's own repository detection) at
+  // the sandbox root so real ancestor `.codex` directories are never read.
+  mkdirSync(join(root, ".git"), { recursive: true });
+
+  const launcher = join(binDir, process.platform === "win32" ? "codex.cmd" : "codex");
+  writeFileSync(launcher, launcherContent(realPath), "utf8");
+  if (process.platform !== "win32") {
+    chmodSync(launcher, 0o755);
+  }
+
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value !== "string") {
+      continue;
+    }
+    if (STRIPPED_ENV_PREFIXES.some((prefix) => key.toUpperCase().startsWith(prefix))) {
+      continue;
+    }
+    env[key] = value;
+  }
+  // Windows env names are case-insensitive; collapse PATH spellings so the
+  // sandbox launcher is always the first `codex` Codex lookup sees.
+  let basePath = "";
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === "PATH") {
+      basePath = env[key] ?? "";
+      Reflect.deleteProperty(env, key);
+    }
+  }
+  const pathEntries = [binDir, dirname(process.execPath)];
+  if (basePath.length > 0) {
+    pathEntries.push(basePath);
+  }
+  env["PATH"] = pathEntries.join(delimiter);
+  env["CODEX_HOME"] = codexHome;
+  env["OPENAI_API_KEY"] = DUMMY_API_KEY;
+
+  return {
+    root,
+    workDir,
+    codexHome,
+    binDir,
+    env,
+    cleanup: () => {
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      } catch {
+        // Best effort test cleanup.
+      }
+    },
+  };
+}
+
+interface SpawnCapture {
+  readonly spawnChild: NonNullable<WrapRuntime["spawnChild"]>;
+  readonly state: {
+    command: string | undefined;
+    stdout: string;
+    stderr: string;
+    closed: Promise<void>;
+  };
+}
+
+/** Captures the child's streams while preserving the spawned command exactly. */
+function capturingSpawn(): SpawnCapture {
+  const state: SpawnCapture["state"] = {
+    command: undefined,
+    stdout: "",
+    stderr: "",
+    closed: Promise.resolve(),
+  };
+  const spawnChild = (
+    command: string,
+    args: readonly string[],
+    options: SpawnOptions,
+  ): ChildProcess => {
+    const child = spawn(command, [...args], {
+      ...options,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    state.command = command;
+    child.stdout.on("data", (chunk: Buffer) => {
+      state.stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      state.stderr += chunk.toString("utf8");
+    });
+    state.closed = new Promise<void>((resolve) => {
+      child.once("close", () => {
+        resolve();
+      });
+    });
+    return child;
+  };
+  return { spawnChild, state };
+}
+
+function captureIo(): {
+  io: { write: (message: string) => void; writeError: (message: string) => void };
+  stdout: string[];
+  stderr: string[];
+} {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  return {
+    io: {
+      write: (message) => {
+        stdout.push(message);
+      },
+      writeError: (message) => {
+        stderr.push(message);
+      },
+    },
+    stdout,
+    stderr,
+  };
+}
+
+function sseEvent(name: string, payload: unknown): string {
+  return `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
+function writeMockResponsesStream(res: ServerResponse): void {
+  const now = Math.floor(Date.now() / 1000);
+  const item = {
+    id: "msg_mock_1",
+    type: "message",
+    role: "assistant",
+    status: "completed",
+    content: [{ type: "output_text", text: MOCK_RESPONSE_TEXT, annotations: [] }],
+  };
+  const events: readonly (readonly [string, unknown])[] = [
+    [
+      "response.created",
+      {
+        type: "response.created",
+        response: {
+          id: "resp_mock_1",
+          object: "response",
+          created_at: now,
+          status: "in_progress",
+          output: [],
+        },
+      },
+    ],
+    [
+      "response.output_item.added",
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: {
+          id: "msg_mock_1",
+          type: "message",
+          role: "assistant",
+          status: "in_progress",
+          content: [],
+        },
+      },
+    ],
+    [
+      "response.content_part.added",
+      {
+        type: "response.content_part.added",
+        item_id: "msg_mock_1",
+        output_index: 0,
+        content_index: 0,
+        part: { type: "output_text", text: "", annotations: [] },
+      },
+    ],
+    [
+      "response.output_text.delta",
+      {
+        type: "response.output_text.delta",
+        item_id: "msg_mock_1",
+        output_index: 0,
+        content_index: 0,
+        delta: "Hello from the ",
+      },
+    ],
+    [
+      "response.output_text.delta",
+      {
+        type: "response.output_text.delta",
+        item_id: "msg_mock_1",
+        output_index: 0,
+        content_index: 0,
+        delta: "Skimroom mock.",
+      },
+    ],
+    [
+      "response.output_text.done",
+      {
+        type: "response.output_text.done",
+        item_id: "msg_mock_1",
+        output_index: 0,
+        content_index: 0,
+        text: MOCK_RESPONSE_TEXT,
+      },
+    ],
+    [
+      "response.content_part.done",
+      {
+        type: "response.content_part.done",
+        item_id: "msg_mock_1",
+        output_index: 0,
+        content_index: 0,
+        part: { type: "output_text", text: MOCK_RESPONSE_TEXT, annotations: [] },
+      },
+    ],
+    [
+      "response.output_item.done",
+      { type: "response.output_item.done", output_index: 0, item },
+    ],
+    [
+      "response.completed",
+      {
+        type: "response.completed",
+        response: {
+          id: "resp_mock_1",
+          object: "response",
+          created_at: now,
+          status: "completed",
+          model: "gpt-5",
+          output: [item],
+          usage: { input_tokens: 3, output_tokens: 5, total_tokens: 8 },
+        },
+      },
+    ],
+  ];
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+    "x-request-id": "req_mock_responses",
+  });
+  for (const [name, payload] of events) {
+    res.write(sseEvent(name, payload));
+  }
+  res.end();
+}
+
+function isPortClosed(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const finish = (closed: boolean): void => {
+      socket.destroy();
+      resolve(closed);
+    };
+    socket.setTimeout(1000, () => {
+      finish(true);
+    });
+    socket.once("connect", () => {
+      finish(false);
+    });
+    socket.once("error", () => {
+      finish(true);
+    });
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseProxyPort(stdout: readonly string[]): number | undefined {
+  for (const line of stdout) {
+    const match = /^Proxy: (http:\/\/127\.0\.0\.1:\d+)/m.exec(line);
+    if (match?.[1] !== undefined) {
+      const port = new URL(match[1]).port;
+      if (port.length > 0) {
+        return Number(port);
+      }
+    }
+  }
+  return undefined;
+}
+
+const sandboxes: RealCodexSandbox[] = [];
+const upstreams: MockUpstream[] = [];
+
+afterEach(async () => {
+  for (const upstream of upstreams.splice(0)) {
+    await upstream.close();
+  }
+  for (const sandbox of sandboxes.splice(0)) {
+    sandbox.cleanup();
+  }
+});
+
+describe.skipIf(realCodexPath === undefined)(
+  "real Codex CLI integration (SKIMROOM_CODEX_REAL_CLI)",
+  () => {
+    it("routes a real Codex `exec` request through the proxy to a mock Responses endpoint", async () => {
+      const realPath = realCodexPath;
+      expect(realPath).toBeDefined();
+      if (realPath === undefined) {
+        return;
+      }
+      const sandbox = createRealCodexSandbox(realPath);
+      sandboxes.push(sandbox);
+      const upstream = await startMockUpstream((request, response) => {
+        if (request.method === "POST" && request.url === "/v1/responses") {
+          writeMockResponsesStream(response);
+          return;
+        }
+        response.writeHead(404, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: "unexpected mock route" } }));
+      });
+      upstreams.push(upstream);
+
+      const lastMessagePath = join(sandbox.workDir, "last-message.txt");
+      const capture = capturingSpawn();
+      const { io, stdout, stderr } = captureIo();
+      const exitCode = await runWrapCodex(
+        [
+          "--upstream-url",
+          upstream.url,
+          "--",
+          "exec",
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "--sandbox",
+          "read-only",
+          "--model",
+          "gpt-5",
+          "--output-last-message",
+          lastMessagePath,
+          "Reply with a short greeting.",
+        ],
+        io,
+        {
+          env: sandbox.env,
+          cwd: sandbox.workDir,
+          spawnChild: capture.spawnChild,
+        },
+      );
+      await capture.state.closed;
+
+      const diagnostics = `${stdout.join("")}\n--- child stderr ---\n${capture.state.stderr}`;
+      expect(exitCode, diagnostics).toBe(0);
+      const output = stdout.join("");
+      expect(output).toContain("✓ Environment validated");
+      expect(output).toContain("✓ Codex detected (codex-cli ");
+      expect(output).toContain(
+        "✓ Authentication compatible (OPENAI_API_KEY environment variable)",
+      );
+      expect(output).toContain("✓ Local proxy started");
+      expect(output).toContain("Mode: Observe-only (no transformations)");
+      expect(output).toContain("Provider: OpenAI");
+      expect(output).toContain("Codex exited; Skimroom Local Proxy stopped.");
+      expect(stderr.join("")).toBe("");
+      expect(output).not.toContain(DUMMY_API_KEY);
+      expect(capture.state.stderr).not.toContain(DUMMY_API_KEY);
+
+      // The mock upstream received the Responses request the proxy forwarded.
+      expect(upstream.requests.length).toBeGreaterThanOrEqual(1);
+      for (const request of upstream.requests) {
+        expect(request.method).toBe("POST");
+        expect(request.url).toBe("/v1/responses");
+      }
+      const first = upstream.requests[0];
+      expect(first).toBeDefined();
+      if (first === undefined) {
+        return;
+      }
+      expect(first.headers.authorization).toBe(`Bearer ${DUMMY_API_KEY}`);
+      expect(first.headers["content-type"]).toContain("application/json");
+      const parsedBody: unknown = JSON.parse(first.body.toString("utf8"));
+      expect(isRecord(parsedBody)).toBe(true);
+      if (!isRecord(parsedBody)) {
+        return;
+      }
+      expect(parsedBody["model"]).toBe("gpt-5");
+      expect(parsedBody["stream"]).toBe(true);
+      expect(JSON.stringify(parsedBody["input"])).toContain(
+        "Reply with a short greeting.",
+      );
+
+      // Real Codex parsed the streamed SSE response through the proxy.
+      expect(readFileSync(lastMessagePath, "utf8").trim()).toBe(MOCK_RESPONSE_TEXT);
+
+      // The session did not write or alter Codex configuration or credentials.
+      const homeEntries = readdirSync(sandbox.codexHome);
+      expect(homeEntries).not.toContain("config.toml");
+      expect(homeEntries).not.toContain("auth.json");
+
+      // The proxy was stopped before the wrapper returned.
+      const proxyPort = parseProxyPort(stdout);
+      expect(proxyPort).toBeDefined();
+      if (proxyPort !== undefined) {
+        expect(await isPortClosed(proxyPort)).toBe(true);
+      }
+    }, 90_000);
+
+    it("registers the Skimroom MCP server via -c overrides that real Codex parses", async () => {
+      const realPath = realCodexPath;
+      expect(realPath).toBeDefined();
+      if (realPath === undefined) {
+        return;
+      }
+      const sandbox = createRealCodexSandbox(realPath);
+      sandboxes.push(sandbox);
+      const upstream = await startMockUpstream();
+      upstreams.push(upstream);
+      const cliEntrypoint = join(sandbox.root, "cli-entry-stub.js");
+      writeFileSync(cliEntrypoint, "// skimroom CLI entrypoint placeholder\n", "utf8");
+      const storageDirectory = join(sandbox.root, "storage dir");
+      const capture = capturingSpawn();
+      const { io, stdout } = captureIo();
+
+      const exitCode = await runWrapCodex(
+        [
+          "--upstream-url",
+          upstream.url,
+          "--storage-dir",
+          storageDirectory,
+          "--",
+          "mcp",
+          "list",
+          "--json",
+        ],
+        io,
+        {
+          env: sandbox.env,
+          cwd: sandbox.workDir,
+          cliEntrypoint,
+          nodeExecutable: process.execPath,
+          spawnChild: capture.spawnChild,
+        },
+      );
+      await capture.state.closed;
+
+      const diagnostics = `${stdout.join("")}\n--- child stderr ---\n${capture.state.stderr}`;
+      expect(exitCode, diagnostics).toBe(0);
+      expect(stdout.join("")).toContain(`✓ Durable storage ready (${storageDirectory})`);
+      expect(stdout.join("")).toContain("✓ Skimroom MCP configured for this session");
+
+      const listOutput: unknown = JSON.parse(capture.state.stdout);
+      expect(Array.isArray(listOutput)).toBe(true);
+      if (!Array.isArray(listOutput)) {
+        return;
+      }
+      const servers = listOutput.filter(isRecord);
+      const skimroom = servers.find((server) => server["name"] === "skimroom");
+      expect(skimroom).toBeDefined();
+      if (skimroom === undefined) {
+        return;
+      }
+      const transport = skimroom["transport"];
+      expect(isRecord(transport)).toBe(true);
+      if (!isRecord(transport)) {
+        return;
+      }
+      expect(transport["type"]).toBe("stdio");
+      expect(transport["command"]).toBe(process.execPath);
+      expect(transport["args"]).toEqual([
+        cliEntrypoint,
+        "mcp",
+        "serve",
+        "--storage-dir",
+        storageDirectory,
+      ]);
+      expect(upstream.requests).toHaveLength(0);
+
+      const homeEntries = readdirSync(sandbox.codexHome);
+      expect(homeEntries).not.toContain("config.toml");
+      expect(homeEntries).not.toContain("auth.json");
+      const proxyPort = parseProxyPort(stdout);
+      expect(proxyPort).toBeDefined();
+      if (proxyPort !== undefined) {
+        expect(await isPortClosed(proxyPort)).toBe(true);
+      }
+    }, 90_000);
+  },
+);

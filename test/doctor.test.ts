@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,13 +21,21 @@ import {
   type DoctorRuntime,
 } from "../src/doctor.js";
 import { createSandbox, type Sandbox } from "./helpers/claude-mock.js";
+import { createCodexSandbox, type CodexSandbox } from "./helpers/codex-mock.js";
 
 const sandboxes: Sandbox[] = [];
+const codexSandboxes: CodexSandbox[] = [];
 const cleanups: (() => void)[] = [];
 
 function makeSandbox(): Sandbox {
   const sandbox = createSandbox();
   sandboxes.push(sandbox);
+  return sandbox;
+}
+
+function makeCodexSandbox(): CodexSandbox {
+  const sandbox = createCodexSandbox();
+  codexSandboxes.push(sandbox);
   return sandbox;
 }
 
@@ -98,6 +114,9 @@ afterEach(() => {
     cleanup();
   }
   for (const sandbox of sandboxes.splice(0)) {
+    sandbox.cleanup();
+  }
+  for (const sandbox of codexSandboxes.splice(0)) {
     sandbox.cleanup();
   }
 });
@@ -508,4 +527,209 @@ describe("skimroom doctor", () => {
     expect(readFileSync(userSettings, "utf8")).toBe(original);
     expect(readFileSync(projectSettings, "utf8")).toBe(original);
   });
+
+  it("reports Codex as NOT CONFIGURED when absent and still exits 0 for a healthy Claude setup", async () => {
+    const sandbox = makeSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const env = sandbox.env({ ANTHROPIC_AUTH_TOKEN: "x" });
+    const report = await buildDoctorReport(
+      doctorRuntime(sandbox, env, { cliEntrypoint: entry }),
+    );
+    expect(check(report, "Codex executable")?.status).toBe("NOT CONFIGURED");
+    expect(check(report, "Codex authentication")?.status).toBe("NOT CONFIGURED");
+    expect(check(report, "Codex provider configuration")?.status).toBe("PASS");
+    expect(check(report, "Codex MCP integration")?.status).toBe("NOT CONFIGURED");
+    expect(check(report, "OpenAI provider adapter")?.status).toBe("PASS");
+    const { io } = capture();
+    expect(
+      await runDoctor([], io, doctorRuntime(sandbox, env, { cliEntrypoint: entry })),
+    ).toBe(0);
+  });
+
+  it("reports Codex checks for a stored API-key sign-in without reading auth.json", async () => {
+    const sandbox = makeCodexSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const authPath = join(sandbox.codexHome, "auth.json");
+    const sentinel = '{"tokens":{"access_token":"doctor-auth-sentinel"}}';
+    writeFileSync(authPath, sentinel, "utf8");
+    const before = readdirSync(sandbox.codexHome).sort();
+    const env = sandbox.env({
+      MOCK_CODEX_LOGIN_STATUS: "API key configured - sk-test-***y-key",
+      MOCK_CODEX_LOGIN_EXIT: "0",
+    });
+    const report = await buildDoctorReport({
+      env,
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    expect(check(report, "Codex executable")?.status).toBe("PASS");
+    const version = check(report, "Codex version");
+    expect(version?.status).toBe("PASS");
+    expect(version?.detail).toContain("codex-cli 0.172.0");
+    expect(check(report, "CODEX_HOME availability")?.status).toBe("PASS");
+    const auth = check(report, "Codex authentication");
+    expect(auth?.status).toBe("PASS");
+    expect(auth?.detail).toBe("Stored Codex API key");
+    expect(check(report, "Codex credential modes")?.status).toBe("PASS");
+    expect(check(report, "Codex provider configuration")?.status).toBe("PASS");
+    expect(check(report, "Codex MCP integration")?.status).toBe("NOT CONFIGURED");
+    const text = reportText(report);
+    expect(text).not.toContain(sentinel);
+    expect(text).not.toContain("sk-test");
+    expect(text).not.toContain("***");
+    expect(readFileSync(authPath, "utf8")).toBe(sentinel);
+    expect(readdirSync(sandbox.codexHome).sort()).toEqual(before);
+  }, 30_000);
+
+  it("reports environment-key auth and Codex MCP integration with configured storage without printing keys", async () => {
+    const sandbox = makeCodexSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const store = join(sandbox.root, "store");
+    const env = sandbox.env({
+      MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+      MOCK_CODEX_LOGIN_EXIT: "1",
+      OPENAI_API_KEY: "sk-doctor-codex-secret",
+      SKIMROOM_STORAGE_DIR: store,
+    });
+    const report = await buildDoctorReport({
+      env,
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    const auth = check(report, "Codex authentication");
+    expect(auth?.status).toBe("PASS");
+    expect(auth?.detail).toBe("OPENAI_API_KEY environment variable");
+    expect(check(report, "Codex MCP integration")?.status).toBe("PASS");
+    expect(check(report, "OpenAI provider adapter")?.status).toBe("PASS");
+    expect(reportText(report)).not.toContain("sk-doctor-codex-secret");
+    expect(existsSync(store)).toBe(false);
+  }, 30_000);
+
+  it("flags old Codex versions, missing CODEX_HOME, and missing credentials without creating anything", async () => {
+    const sandbox = makeCodexSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const oldVersion = await buildDoctorReport({
+      env: sandbox.env({
+        MOCK_CODEX_VERSION: "codex-cli 0.19.0",
+        MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+        MOCK_CODEX_LOGIN_EXIT: "1",
+        OPENAI_API_KEY: "sk-test-key",
+      }),
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    const versionCheck = check(oldVersion, "Codex version");
+    expect(versionCheck?.status).toBe("FAIL");
+    expect(versionCheck?.detail).toContain("older than the minimum supported version");
+
+    const missingHome = join(sandbox.root, "missing-codex-home");
+    const missingReport = await buildDoctorReport({
+      env: sandbox.env({
+        CODEX_HOME: missingHome,
+        MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+        MOCK_CODEX_LOGIN_EXIT: "1",
+        OPENAI_API_KEY: "sk-test-key",
+      }),
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    expect(check(missingReport, "CODEX_HOME availability")?.status).toBe("FAIL");
+    expect(existsSync(missingHome)).toBe(false);
+
+    const noCreds = await buildDoctorReport({
+      env: sandbox.env({
+        MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+        MOCK_CODEX_LOGIN_EXIT: "1",
+      }),
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    const authCheck = check(noCreds, "Codex authentication");
+    expect(authCheck?.status).toBe("FAIL");
+    expect(authCheck?.detail).toContain(
+      "neither OPENAI_API_KEY nor CODEX_API_KEY is set",
+    );
+    expect(authCheck?.hints?.join(" ")).toContain("codex login");
+
+    const tokenReport = await buildDoctorReport({
+      env: sandbox.env({
+        MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+        MOCK_CODEX_LOGIN_EXIT: "1",
+        CODEX_ACCESS_TOKEN: "codex-access-token-sentinel",
+      }),
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    const tokenAuth = check(tokenReport, "Codex authentication");
+    expect(tokenAuth?.status).toBe("FAIL");
+    expect(tokenAuth?.detail).toContain("CODEX_ACCESS_TOKEN");
+    expect(reportText(tokenReport)).not.toContain("codex-access-token-sentinel");
+  }, 60_000);
+
+  it("warns about conflicting Codex provider configuration read-only and never prints base URL values", async () => {
+    const sandbox = makeCodexSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const configPath = join(sandbox.codexHome, "config.toml");
+    const original = [
+      'model_provider = "gateway"',
+      'openai_base_url = "https://user:doctor-secret@gateway.example/v1"',
+      "",
+      "[model_providers.gateway]",
+      'base_url = "https://user:doctor-secret@gateway.example/v1"',
+      "",
+      "[mcp_servers.github]",
+      'command = "gh-mcp"',
+      "",
+    ].join("\n");
+    writeFileSync(configPath, original, "utf8");
+    const env = sandbox.env({
+      MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+      MOCK_CODEX_LOGIN_EXIT: "1",
+      OPENAI_API_KEY: "sk-test-key",
+    });
+    const report = await buildDoctorReport({
+      env,
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    const conflicts = checkStartingWith(report, "Codex config conflict: ");
+    expect(conflicts.map((item) => item.label)).toContain(
+      "Codex config conflict: user-custom-provider",
+    );
+    expect(conflicts.map((item) => item.label)).toContain(
+      "Codex config conflict: user-openai-base-url",
+    );
+    for (const conflict of conflicts) {
+      expect(conflict.status).toBe("WARNING");
+    }
+    const text = reportText(report);
+    expect(text).not.toContain("doctor-secret");
+    expect(text).not.toContain("gateway.example");
+    expect(readFileSync(configPath, "utf8")).toBe(original);
+    expect(readdirSync(sandbox.codexHome).sort()).toEqual(["config.toml"]);
+  }, 30_000);
+
+  it("reports ChatGPT sign-in as stored authentication with an honest unverified caveat", async () => {
+    const sandbox = makeCodexSandbox();
+    const entry = join(sandbox.root, "cli.js");
+    writeFileSync(entry, "// entry\n");
+    const env = sandbox.env({
+      MOCK_CODEX_LOGIN_STATUS: "Logged in using ChatGPT",
+      MOCK_CODEX_LOGIN_EXIT: "0",
+    });
+    const report = await buildDoctorReport({
+      env,
+      cwd: sandbox.root,
+      cliEntrypoint: entry,
+    });
+    const auth = check(report, "Codex authentication");
+    expect(auth?.status).toBe("PASS");
+    expect(auth?.detail).toBe("Stored Codex sign-in (ChatGPT)");
+    expect(auth?.hints?.join(" ")).toContain("not been request-level verified");
+  }, 30_000);
 });
