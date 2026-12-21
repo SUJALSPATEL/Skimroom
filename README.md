@@ -556,6 +556,70 @@ savings, unavailable storage, a failed retention write, a strategy error, or cli
 cancellation all leave the affected tool result unchanged. Any unexpected transformer error
 forwards the original request body.
 
+### Live function-output optimization (OpenAI Responses API, opt-in, reversible)
+
+When explicitly enabled on a proxy configured with the OpenAI provider adapter, the proxy
+inspects `POST /v1/responses` requests and optimizes **eligible `function_call_output` string
+outputs** before forwarding. It reuses the exact same engine, strategies, thresholds, and
+durable-retention pipeline as the Anthropic tool-result optimization above — only the request
+traversal and eligibility rules differ, because the Responses API item shape is different from
+Anthropic's `tool_result` content blocks. See
+[docs/adr/0010-openai-function-output-optimization.md](docs/adr/0010-openai-function-output-optimization.md)
+for the full design and decision record.
+
+**What is eligible**
+
+- An `input` item whose `type` is `"function_call_output"`, whose `output` is a non-empty plain
+  **string**, and whose string is at least `minInputBytes` (default 1,024 UTF-8 bytes).
+- Only when the request's top-level `input` is an **array** of typed items; a string `input` is
+  left completely unchanged (there are no typed items to inspect).
+- String bytes without binary control characters, classifying as either valid JSON or text
+  containing line breaks, via the exact same classifier used for Anthropic tool results.
+- Strings that do not already contain a Skimroom notice, `[skimroom:` footer, or
+  `skimroom://v1/<sha256>` reference.
+
+**What is never touched**
+
+`function_call` items (the model's own tool invocation — never confused with the output returned
+by executing it), message items, reasoning items, every other item type, array-valued
+`function_call_output.output` (image/file/multimodal content), a missing `output`, and every
+unrelated top-level request field (`model`, `previous_response_id`, `conversation`,
+`instructions`, `tools`, `metadata`, and unknown future fields). When an item is replaced, only
+its `output` string changes; `call_id`, `id`, `type`, `status`, unknown fields, item ordering, and
+top-level configuration are preserved exactly. When nothing is optimized, the original request
+body is forwarded byte-for-byte, including `Content-Length`. When something is optimized, the
+request is re-serialized as JSON, so insignificant whitespace outside the replaced output strings
+is normalized; as with Anthropic requests, a number that cannot be re-serialized exactly leaves
+the whole request byte-for-byte unchanged instead of risking silent rounding.
+
+**Strategies, thresholds, and enabling it**
+
+Identical options to the Anthropic path (`--optimize-tool-results`, `--tool-result-strategies`,
+`--tool-result-min-bytes`, `--tool-result-min-savings-bytes`, `--tool-result-min-savings-ratio`,
+`--storage-dir`, or the library `transformation.toolResults` object) apply unchanged when the
+proxy's provider is `openai`:
+
+```ts
+import { createLocalProxy, DurableContentStore, openAiAdapter } from "skimroom";
+
+const store = new DurableContentStore({ directory: "/absolute/path/to/skimroom-store" });
+const proxy = createLocalProxy({
+  provider: openAiAdapter,
+  transformation: {
+    mode: "enabled",
+    toolResults: { enabled: true, storage: store }, // same shape as the Anthropic example
+  },
+});
+```
+
+See [Optimizing function-call outputs in a wrapped Codex session](#optimizing-function-call-outputs-in-a-wrapped-codex-session)
+for the `skimroom wrap codex` CLI equivalent. The retrieval workflow, measurement limitation
+(bytes only, no OpenAI token-count call on the live path), observability record shape (renamed
+fields: `examinedFunctionOutputs`/`eligibleFunctionOutputs`/`optimizedFunctionOutputs`, per-item
+`itemIndex` instead of `messageIndex`/`blockIndex`), idempotency, and prompt-cache caveat are the
+same as the Anthropic section above, applied to `function_call_output` items instead of
+`tool_result` blocks.
+
 ### Claude Code integration (`skimroom wrap claude` and `skimroom doctor`)
 
 `skimroom wrap claude` runs one interactive Claude Code session behind a programmatically
@@ -792,9 +856,13 @@ Skimroom local proxy using the OpenAI Responses provider adapter. All routing an
 configuration is passed to the Codex child process as **session-scoped `-c`/`--config`
 overrides**: no Codex configuration file, `CODEX_HOME`, project `.codex/config.toml`, existing
 MCP configuration, or authentication file is modified, and no detached daemon is started. The
-session is **observe-only**: OpenAI Responses API requests are forwarded unchanged and no
-codex-specific compression or request optimization is applied. See
-[docs/adr/0009-codex-integration.md](docs/adr/0009-codex-integration.md) for the design record.
+session is **observe-only by default**: OpenAI Responses API requests are forwarded unchanged
+unless `--optimize-tool-results` is explicitly passed, in which case eligible
+`function_call_output` string outputs are optimized before forwarding (see
+[Optimizing function-call outputs](#optimizing-function-call-outputs-in-a-wrapped-codex-session)
+below). See [docs/adr/0009-codex-integration.md](docs/adr/0009-codex-integration.md) and
+[docs/adr/0010-openai-function-output-optimization.md](docs/adr/0010-openai-function-output-optimization.md)
+for the design records.
 
 ```bash
 skimroom doctor
@@ -802,6 +870,8 @@ skimroom doctor
 skimroom wrap codex
 # observe-only with durable storage shared by the proxy and the session MCP server
 skimroom wrap codex --storage-dir ./.skimroom
+# explicit live reversible function-output optimization sharing one durable directory
+skimroom wrap codex --optimize-tool-results --storage-dir ./.skimroom
 # Codex arguments go after `--` and are forwarded unchanged and in order
 skimroom wrap codex -- --continue
 skimroom wrap codex -- --model <model>
@@ -813,9 +883,11 @@ skimroom wrap codex --help
 **What the wrapper does, in order**
 
 1. Validates Skimroom options (Skimroom options are recognized only before `--`; Codex
-   arguments after `--` are forwarded verbatim). Anthropic tool-result optimization flags
-   (`--optimize-tool-results`, `--tool-result-*`, `--override-base-url`) are rejected for
-   Codex instead of being ignored.
+   arguments after `--` are forwarded verbatim). `--optimize-tool-results` and its companion
+   flags (`--tool-result-strategies`, `--tool-result-min-bytes`,
+   `--tool-result-min-savings-bytes`, `--tool-result-min-savings-ratio`) map to the OpenAI-native
+   function-output optimization below; `--override-base-url` (Claude-specific) is rejected for
+   Codex.
 2. Detects the installed Codex CLI on `PATH` (native executable preferred; on Windows
    `.exe`/`.com` first, then `.cmd`/`.bat` shims launched through `cmd.exe` with a quoted
    argument string; arguments that cannot be passed safely are rejected rather than
@@ -929,21 +1001,50 @@ limitation honestly rather than claiming it works.
 
 #### Observe-only behavior and MCP retrieval
 
-- **No OpenAI request transformations.** The Codex wrapper does not apply the Anthropic
-  `tool_result` transformation to OpenAI Responses API inputs. It does not rewrite input items,
-  compress function outputs, modify tool schemas, rewrite `previous_response_id` references,
-  modify reasoning items, or rewrite streamed output. No token-savings claim is made for Codex
-  traffic.
+- **Observe-only by default.** Without `--optimize-tool-results`, the Codex wrapper never applies
+  any transformation to OpenAI Responses API inputs: it does not rewrite input items, compress
+  function outputs, modify tool schemas, rewrite `previous_response_id` references, modify
+  reasoning items, or rewrite streamed output. No token-savings claim is made for Codex traffic in
+  this mode.
 - **Transparent forwarding.** Requests to `POST /v1/responses` are forwarded byte-for-byte with
-  their headers; streaming SSE responses are piped without parsing or re-serialization, preserving
-  event payload bytes, event ordering, comments/keep-alives, status, and relevant headers.
+  their headers (whether or not optimization is enabled, for any item that is not eligible);
+  streaming SSE responses are always piped without parsing or re-serialization, preserving event
+  payload bytes, event ordering, comments/keep-alives, status, and relevant headers.
 - **MCP retrieval where registered.** When durable storage is configured, the session registers
   `mcp_servers.skimroom` so Codex can use the Skimroom MCP tools (`retrieve_original`,
-  `inspect_reference`, `storage_statistics`) against the same durable directory. Because no
-  OpenAI request transformation retains new originals in this release, the server exposes only
-  content already retained in that directory (for example by another Skimroom process explicitly
-  configured with it), and the wrapper does not claim that OpenAI traffic produced retrievable
-  references.
+  `inspect_reference`, `storage_statistics`) against the same durable directory.
+
+#### Optimizing function-call outputs in a wrapped Codex session
+
+The default wrapped Codex session is observe-only. To opt in to the OpenAI-native equivalent of
+Claude Code's live tool-result optimization — reversible compaction of eligible
+`function_call_output` string outputs on Responses API requests, using the exact same engine,
+strategies, and durable store:
+
+```bash
+skimroom wrap codex --optimize-tool-results --storage-dir ./.skimroom
+```
+
+- Eligible candidates are `function_call_output` items whose `output` is a plain, size-eligible
+  string inside an array-valued `input`. A string `input`, `function_call` items (the model's own
+  tool invocation), message/reasoning/other item types, and array-valued `output` (image/file
+  content) are never modified. See
+  [docs/adr/0010-openai-function-output-optimization.md](docs/adr/0010-openai-function-output-optimization.md)
+  for the full eligibility rules.
+- `--storage-dir` resolves relative paths against the current directory; `SKIMROOM_STORAGE_DIR`
+  (absolute only) is used when the flag is omitted. The same absolute directory is passed to the
+  proxy and to the `skimroom mcp serve --storage-dir <dir>` entry registered via
+  `mcp_servers.skimroom`.
+- The reversible `log-compaction` strategy **requires** durable storage; without a usable durable
+  directory the wrapper fails before launching Codex with an actionable error. The lossless
+  `json-compaction` strategy can be selected without storage via
+  `--tool-result-strategies json-compaction`.
+- Strategy selection and thresholds reuse the exact options already documented for
+  `skimroom wrap claude` (`--tool-result-strategies`, `--tool-result-min-bytes`,
+  `--tool-result-min-savings-bytes`, `--tool-result-min-savings-ratio`). No new strategies are
+  added, and no Anthropic-specific transformation is ever applied to Codex traffic.
+- The session status line reads `Mode: Function-output optimization (live)` instead of
+  `Mode: Observe-only (no transformations)` when optimization is active.
 
 #### Session-scoped MCP registration
 
@@ -1002,8 +1103,10 @@ configuration, modifies no `CODEX_HOME`, and contacts no upstream.
 - Only Codex CLI sessions started through `skimroom wrap codex` are routed through the proxy and
   receive the session MCP registration. The Codex Desktop app, IDE integrations, and Codex
   sessions started independently are **not** intercepted.
-- There is no OpenAI Responses API request or streaming optimization in this release, no token
-  savings claim for Codex traffic, and no WebSocket proxy.
+- OpenAI request optimization in this release is limited to eligible `function_call_output`
+  string outputs via `--optimize-tool-results` (see above); there is no system/developer prompt,
+  user message, tool-schema, function-argument, reasoning-item, or streamed-output optimization,
+  no general request compression, and no WebSocket proxy.
 - ChatGPT-subscription authentication through the local proxy is preserved but not request-level
   verified; it is reported as a limitation, not claimed as supported.
 - The wrapper does not edit or replace existing Codex configuration; provider/endpoint conflicts
@@ -1011,15 +1114,15 @@ configuration, modifies no `CODEX_HOME`, and contacts no upstream.
 
 #### Differences from `skimroom wrap claude`
 
-| Aspect                  | `wrap claude`                                                                                                            | `wrap codex`                                                                                                                         |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Provider API            | Anthropic Messages API (`POST /v1/messages`, `/v1/messages/count_tokens`)                                                | OpenAI Responses API (`POST /v1/responses`)                                                                                          |
-| Optimization            | Observe-only default; opt-in reversible Anthropic `tool_result`                                                          | Always observe-only; optimization flags rejected                                                                                     |
-| Session configuration   | Temporary `--settings` and optional `--mcp-config` files                                                                 | `-c`/`--config` TOML overrides on the CLI; no temp files                                                                             |
-| Authentication          | Requires gateway credential (`ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`/`apiKeyHelper`); subscription-only login refused | Preserves stored Codex sign-in (`requires_openai_auth`) or uses `OPENAI_API_KEY`/`CODEX_API_KEY`; `CODEX_ACCESS_TOKEN` alone refused |
-| Conflict override flag  | `--override-base-url`                                                                                                    | `--override-provider`                                                                                                                |
-| MCP registration format | `mcpServers` JSON in temp `--mcp-config`                                                                                 | `mcp_servers.skimroom` inline TOML table via `-c`                                                                                    |
-| Minimum agent version   | Current documented Claude Code CLI flags                                                                                 | Codex CLI `0.20.0`                                                                                                                   |
+| Aspect                  | `wrap claude`                                                                                                            | `wrap codex`                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Provider API            | Anthropic Messages API (`POST /v1/messages`, `/v1/messages/count_tokens`)                                                | OpenAI Responses API (`POST /v1/responses`)                                                                                             |
+| Optimization            | Observe-only default; opt-in reversible optimization of `tool_result` content blocks in `user` messages                  | Observe-only default; opt-in reversible optimization of `function_call_output` items' string `output` (same CLI flags, same strategies) |
+| Session configuration   | Temporary `--settings` and optional `--mcp-config` files                                                                 | `-c`/`--config` TOML overrides on the CLI; no temp files                                                                                |
+| Authentication          | Requires gateway credential (`ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`/`apiKeyHelper`); subscription-only login refused | Preserves stored Codex sign-in (`requires_openai_auth`) or uses `OPENAI_API_KEY`/`CODEX_API_KEY`; `CODEX_ACCESS_TOKEN` alone refused    |
+| Conflict override flag  | `--override-base-url`                                                                                                    | `--override-provider`                                                                                                                   |
+| MCP registration format | `mcpServers` JSON in temp `--mcp-config`                                                                                 | `mcp_servers.skimroom` inline TOML table via `-c`                                                                                       |
+| Minimum agent version   | Current documented Claude Code CLI flags                                                                                 | Codex CLI `0.20.0`                                                                                                                      |
 
 ### MCP server (read-only context retrieval over STDIO)
 

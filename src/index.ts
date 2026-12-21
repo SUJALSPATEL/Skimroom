@@ -138,6 +138,18 @@ export {
   MAX_RECORDED_TOOL_RESULT_OUTCOMES,
 } from "./providers/anthropic-transform.js";
 export {
+  OPENAI_DEFAULT_BASE_URL,
+  OPENAI_DISPLAY_NAME,
+  OPENAI_PROVIDER_ID,
+  OPENAI_RESPONSES_ROUTE,
+  createOpenAiAdapter,
+  openAiAdapter,
+} from "./providers/openai.js";
+export {
+  createOpenAiFunctionOutputTransformer,
+  MAX_RECORDED_FUNCTION_OUTPUT_OUTCOMES,
+} from "./providers/openai-transform.js";
+export {
   getHeader,
   hasHeader,
   normalizeHeaders,
@@ -212,6 +224,8 @@ export {
   type TransformationRequest,
 } from "./proxy/transformation-types.js";
 export type {
+  FunctionOutputOutcomeRecord,
+  IneligibleFunctionOutputCounts,
   IneligibleToolResultCounts,
   ProxyAddress,
   ProxyErrorCategory,
