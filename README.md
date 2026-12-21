@@ -7,16 +7,15 @@ the content means, and to report measurements instead of claims.
 Skimroom is at an early stage. The current release implements the core optimization engine, two
 strategies, reversible retention of original content, durable storage, token measurement with an
 optional model-aware OpenAI-compatible token estimator, a **local proxy foundation** for the
-Anthropic Messages API and the OpenAI Responses API (loopback-only, observe-only by default,
-streaming-preserving) with **opt-in, reversible live optimization of eligible Anthropic
-`tool_result` content**, and a **native read-only MCP server over STDIO** for bounded context
-retrieval from the shared durable store (`skimroom/mcp` export and `skimroom mcp serve`), plus
-session-scoped **Claude Code** (`skimroom wrap claude`) and **Codex** (`skimroom wrap codex`)
-wrappers and read-only **environment diagnostics** (`skimroom doctor`) for both agents. OpenAI
-Responses API traffic is **observe-only**: Skimroom forwards it byte-for-byte and applies no
-OpenAI request optimization or streaming transformation. A dashboard, framework middleware, and
-request transformations for providers other than Anthropic are planned and are **not** available
-yet; there is no Google adapter or Gemini wrapper.
+Anthropic Messages API, the OpenAI Responses API, and the Gemini API (loopback-only,
+observe-only by default, streaming-preserving) with **opt-in, reversible live optimization of
+eligible tool-result/function-output/function-response content**, and a **native read-only MCP
+server over STDIO** for bounded context retrieval from the shared durable store (`skimroom/mcp`
+export and `skimroom mcp serve`), plus session-scoped **Claude Code** (`skimroom wrap claude`),
+**Codex** (`skimroom wrap codex`), and **Gemini CLI** (`skimroom wrap gemini`, API-key
+authentication only) wrappers and read-only **environment diagnostics** (`skimroom doctor`) for
+all three agents. A dashboard and framework middleware are planned and are **not** available
+yet; Vertex AI, Google sign-in, and Gemini Code Assist are not supported.
 
 ## What works today
 
@@ -1123,6 +1122,35 @@ configuration, modifies no `CODEX_HOME`, and contacts no upstream.
 | Conflict override flag  | `--override-base-url`                                                                                                    | `--override-provider`                                                                                                                   |
 | MCP registration format | `mcpServers` JSON in temp `--mcp-config`                                                                                 | `mcp_servers.skimroom` inline TOML table via `-c`                                                                                       |
 | Minimum agent version   | Current documented Claude Code CLI flags                                                                                 | Codex CLI `0.20.0`                                                                                                                      |
+
+### Gemini CLI integration (`skimroom wrap gemini` and `skimroom doctor`)
+
+`skimroom wrap gemini` runs one interactive Gemini CLI session behind a programmatically managed
+Skimroom local proxy, reusing the same session lifecycle as `wrap claude`/`wrap codex`. **Scope:
+the Gemini API-key authentication path only** (`GEMINI_API_KEY`); Vertex AI, Google sign-in
+(OAuth), and Gemini Code Assist are not supported.
+
+```bash
+skimroom wrap gemini
+skimroom wrap gemini --optimize-tool-results --storage-dir ./.skimroom
+skimroom wrap gemini -- -p "Say hello"
+skimroom wrap gemini --help
+```
+
+- `GOOGLE_GEMINI_BASE_URL` is set for the child process only, pointing Gemini CLI at the session
+  proxy; `GEMINI_API_KEY` is inherited unchanged and never read, logged, or copied.
+- Session-scoped MCP registration and telemetry settings are written only to a disposable,
+  per-session home directory (`HOME`/`USERPROFILE` override for the child only); the real
+  `~/.gemini/settings.json` and any project `.gemini/settings.json` are never read or modified.
+  The Skimroom MCP server is registered under the alias `skimroom-mcp`.
+- `--optimize-tool-results` enables eligible plain-string
+  `contents[].parts[].functionResponse.response.output` optimization through the same engine and
+  strategies as `wrap claude`/`wrap codex`; default is observe-only.
+- `skimroom doctor` includes read-only Gemini CLI discovery, version, and `GEMINI_API_KEY`
+  presence checks.
+- **Limits:** this integration has not been verified against a real, installed Gemini CLI in
+  every environment (see ADR 0012); if your session does not route through the proxy as
+  expected, check `skimroom doctor` and file an issue with the Gemini CLI version you used.
 
 ### MCP server (read-only context retrieval over STDIO)
 
