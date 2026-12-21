@@ -53,7 +53,8 @@ Commands:
   --help, -h      Print this help
   wrap claude     Run Claude Code behind a session-scoped local proxy
   wrap codex      Run Codex behind a session-scoped local proxy (observe-only)
-  doctor          Run read-only diagnostics for Claude Code and Codex integration
+  wrap gemini     Run Gemini CLI behind a session-scoped local proxy (observe-only)
+  doctor          Run read-only diagnostics for Claude Code, Codex, and Gemini CLI integration
   proxy start     Start the local Anthropic proxy in the foreground
   proxy status    Check a running local proxy
   mcp serve       Run the local MCP server over STDIO
