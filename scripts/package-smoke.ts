@@ -138,6 +138,7 @@ function verifyPackedFileList(): void {
     "dist/mcp/index.js",
     "dist/agents/codex.js",
     "dist/providers/openai.js",
+    "dist/providers/openai-transform.js",
     "README.md",
     "LICENSE",
   ]) {
@@ -163,6 +164,7 @@ async function main(): Promise<void> {
     "index.d.ts",
     "doctor.js",
     "providers/openai.js",
+    "providers/openai-transform.js",
     "providers/anthropic.js",
     "agents/adapter.js",
     "agents/claude.js",
@@ -202,6 +204,16 @@ async function main(): Promise<void> {
   check(
     isRecord(openai) && isRecord(openai["openAiAdapter"]),
     "dist/providers/openai.js does not export openAiAdapter",
+  );
+  check(
+    isRecord(library) && isRecord(library["openAiAdapter"]),
+    "dist/index.js does not re-export openAiAdapter",
+  );
+  const openaiTransform = await importDist("providers/openai-transform.js");
+  check(
+    isRecord(openaiTransform) &&
+      typeof openaiTransform["createOpenAiFunctionOutputTransformer"] === "function",
+    "dist/providers/openai-transform.js does not export createOpenAiFunctionOutputTransformer",
   );
   const codex = await importDist("agents/codex.js");
   check(

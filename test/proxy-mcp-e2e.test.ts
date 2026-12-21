@@ -240,7 +240,13 @@ describe("live tool-result optimization with MCP retrieval", () => {
     if (reference === undefined) return;
     expect(delivered).toContain("[Skimroom Context Notice]");
     expect(delivered).toContain("retrieve_original");
-    expect(proxy.records[0]?.transformation?.optimizedToolResults).toBe(1);
+    const transformation = proxy.records[0]?.transformation;
+    expect(transformation?.kind).toBe("tool-results");
+    expect(
+      transformation?.kind === "tool-results"
+        ? transformation.optimizedToolResults
+        : undefined,
+    ).toBe(1);
 
     // A separate MCP server process reads the same durable directory.
     const mcp = await connectMcpServer(["--storage-dir", directory]);

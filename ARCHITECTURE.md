@@ -30,10 +30,14 @@ eligible Anthropic `tool_result` string content through a separate transformatio
 (distinct from the content-free observer), backed by the shared durable store and MCP
 retrieval (ADR 0007). **Claude Code session orchestration** adds `skimroom wrap claude` and
 read-only `skimroom doctor` diagnostics (ADR 0008). **Codex integration** adds an OpenAI
-Responses API provider adapter (`POST /v1/responses`, byte-for-byte forwarding, observe-only),
-a shared `AgentAdapter` abstraction with `skimroom wrap codex` session-scoped orchestration,
-Codex checks in `skimroom doctor`, and a six-combination cross-platform CI matrix (ADR 0009).
-Every other surface described here is **PLANNED** or **DEFERRED**.
+Responses API provider adapter (`POST /v1/responses`, byte-for-byte forwarding by default), a
+shared `AgentAdapter` abstraction with `skimroom wrap codex` session-scoped orchestration, Codex
+checks in `skimroom doctor`, and a six-combination cross-platform CI matrix (ADR 0009). **OpenAI
+function-output optimization** extends the live reversible transformation pipeline from ADR 0007
+to eligible `function_call_output` string outputs on OpenAI Responses API requests, reusing the
+same engine, strategies, durable store, and MCP retrieval; `skimroom wrap codex
+--optimize-tool-results` enables it with the exact CLI options already used for Claude Code
+(ADR 0010). Every other surface described here is **PLANNED** or **DEFERRED**.
 
 ---
 
@@ -136,14 +140,15 @@ Middleware for agent frameworks and session scoping remain **PLANNED**.
 
 **Status: IMPLEMENTED (convenience API) / PLANNED (framework middleware)**
 
-### E. Local Proxy - IMPLEMENTED (observe-only default + opt-in Anthropic tool-result optimization; OpenAI Responses observe-only)
+### E. Local Proxy - IMPLEMENTED (observe-only default + opt-in Anthropic tool-result and OpenAI function-output optimization)
 
-A loopback-only local HTTP proxy for provider-compatible requests (ADR 0005, ADR 0007, ADR 0009).
-By default it is a correctness-first foundation that forwards traffic transparently and does
-**not** apply optimization transforms. An explicit, opt-in transformation mode optimizes
-eligible Anthropic `tool_result` string content before forwarding; it makes no token-savings
-claim (bytes only). The OpenAI Responses API path is always observe-only in this release: no
-OpenAI request or streaming transformation exists.
+A loopback-only local HTTP proxy for provider-compatible requests (ADR 0005, ADR 0007, ADR 0009,
+ADR 0010). By default it is a correctness-first foundation that forwards traffic transparently and
+does **not** apply optimization transforms. An explicit, opt-in transformation mode optimizes
+eligible Anthropic `tool_result` string content on the Anthropic provider, or eligible OpenAI
+Responses `function_call_output` string content on the OpenAI provider, before forwarding; it
+makes no token-savings claim (bytes only). No streaming transformation exists for either
+provider.
 
 - **Transport (`src/proxy/local-proxy.ts`).** Native `node:http`/`node:https`, no runtime
   dependencies. `LocalProxy`/`createLocalProxy` bind to loopback only (`127.0.0.1` default;
@@ -168,8 +173,9 @@ OpenAI request or streaming transformation exists.
     `model` plus typed `input`/`stream`/`tools`, and forwards the original body `Buffer`
     byte-for-byte. It never translates Responses <-> Chat Completions or Anthropic <-> Responses,
     never invents other endpoints, and never retries. It is used by `skimroom wrap codex` and
-    `doctor`; standalone `proxy start` remains Anthropic-only and there is no new public package
-    export or `--provider` CLI flag yet.
+    `doctor`, and is exported from the package root (`openAiAdapter`) for library callers
+    constructing their own `LocalProxy`; standalone `proxy start` remains Anthropic-only and
+    there is no `--provider` CLI flag yet.
 - **Security (`src/providers/headers.ts`, target parsing).** Upstream origin comes only from
   trusted configuration (never `Host` or forwarding headers). Request targets must be
   origin-form paths; absolute-form, scheme-relative, backslash, `#`, and literal or
@@ -193,53 +199,71 @@ OpenAI request or streaming transformation exists.
   candidate areas (`system`, `messages`, `tools`). A Skimroom engine may be attached but is
   never invoked. Pending asynchronous observers are cancelled on client disconnect or forced
   shutdown so late results cannot forward a request. This remains the observe-only path.
-- **Live tool-result transformation (`src/proxy/transformation.ts`,
-  `src/proxy/transformation-types.ts`, `src/providers/anthropic-transform.ts`).** A separate,
-  explicitly enabled pipeline (ADR 0007). The generic module owns configuration validation and
-  defaults, Skimroom-marker detection for idempotency, JSON/log classification, evaluation
-  through the existing engine and strategies, delivered-content savings thresholds
-  (`minInputBytes` default 1,024, `minSavingsBytes` default 128, `minSavingsRatio` default
-  0.05), storage gating, and the context notice. The Anthropic transformer owns provider
-  semantics: only `tool_result` blocks in `user` messages with a plain string `content`, not
-  `is_error: true`, not already optimized, and above the size floor are candidates; only the
-  block's `content` changes; all other fields, block/message order, roles, and top-level
-  configuration are preserved; rebuilt bodies occur only when something changed, otherwise the
-  original `Buffer` is forwarded byte-for-byte. `json-compaction` is applied losslessly without
-  retention or a notice; `log-compaction` is applied only with a configured durable store,
-  retains the exact original, and delivers a concise notice naming the
-  `skimroom://v1/<sha256>` reference (not duplicated when the strategy footer already embeds
-  it) and the MCP tool `retrieve_original`. Storage is initialized before the proxy listens;
-  failed initialization keeps the proxy serving with lossy strategies disabled. Malformed
-  bodies, no eligible result, insufficient savings, storage/retention failure, strategy error,
-  or cancellation forward the original bytes. `POST /v1/messages/count_tokens` uses the same
-  transformer. No additional provider calls are made.
+- **Live request transformation (`src/proxy/transformation.ts`,
+  `src/proxy/transformation-types.ts`, `src/providers/anthropic-transform.ts`,
+  `src/providers/openai-transform.ts`).** A separate, explicitly enabled pipeline (ADR 0007,
+  ADR 0010), shared by two provider transformers that differ only in request traversal and
+  eligibility, never in classification, strategy execution, or notice formatting. The generic
+  module owns configuration validation and defaults, Skimroom-marker detection for idempotency,
+  JSON/log classification, evaluation through the existing engine and strategies,
+  delivered-content savings thresholds (`minInputBytes` default 1,024, `minSavingsBytes` default
+  128, `minSavingsRatio` default 0.05), storage gating, the context notice, and a shared
+  `hasInexactNumber` check used by both transformers before any rewrite.
+  - The **Anthropic transformer** owns Messages API semantics: only `tool_result` blocks in
+    `user` messages with a plain string `content`, not `is_error: true`, not already optimized,
+    and above the size floor are candidates; only the block's `content` changes.
+  - The **OpenAI transformer** owns Responses API semantics: only `function_call_output` items in
+    a top-level array `input` (a string `input` is left entirely unchanged) with a plain string
+    `output`, not already optimized, and above the size floor are candidates; a `function_call`
+    item is never confused with its output; an array-valued `output` (image/file content) is
+    never modified; only the item's `output` changes.
+  - For both: all other fields, item/block/message order, roles, and top-level configuration are
+    preserved; rebuilt bodies occur only when something changed, otherwise the original `Buffer`
+    is forwarded byte-for-byte. `json-compaction` is applied losslessly without retention or a
+    notice; `log-compaction` is applied only with a configured durable store, retains the exact
+    original, and delivers a concise notice naming the `skimroom://v1/<sha256>` reference (not
+    duplicated when the strategy footer already embeds it) and the MCP tool `retrieve_original`.
+    Storage is initialized before the proxy listens; failed initialization keeps the proxy
+    serving with lossy strategies disabled. Malformed bodies, no eligible result, insufficient
+    savings, storage/retention failure, strategy error, or cancellation forward the original
+    bytes. `POST /v1/messages/count_tokens` uses the same Anthropic transformer. No additional
+    provider calls are made by either transformer.
+  - `src/proxy/local-proxy.ts` selects between the two transformers purely by
+    `provider.id` (`"anthropic"` or `"openai"`); `ProxyTransformationRecord` is a discriminated
+    union (`kind: "tool-results"` | `kind: "function-outputs"`) and
+    `ProviderRequestTransformer<Record>`/`TransformationOutcome<Record>` are parametrized over the
+    specific record variant, so each transformer's own module sees its narrowed fields without a
+    `kind` check, while the proxy still holds the general type.
 - **Observability (`src/proxy/observability.ts`).** Content-free, in-memory, bounded ring
   buffer (or disabled; optional `onRecord` callback whose exceptions are swallowed). Records
   carry request ID, provider, model when available (length-capped), method, the matched provider
   route path or a placeholder for unsupported requests, supported-endpoint flag, request status,
   response status, request/response bytes, time to first byte, duration, streaming flag, error
   category, optimization mode, `transformed` (true only when the forwarded body differs), and
-  bounded candidate areas. When live tool-result transformation is enabled and the request
-  reached the stage, an optional bounded `transformation` record adds examined/eligible/
-  optimized counts, ineligible counts by category, per-result outcomes (at most 64: message/
-  block indices, status, strategy, original/optimized/saved bytes, skip reason,
-  `originalRetained`, `retrievalReferenceAvailable`), stage duration, forwarded body size, and
-  total bytes saved. Records never contain bodies, headers, query strings, prompts, responses,
-  credentials, notices, references, or arbitrary request-path text. The local status endpoint
-  `GET /__skimroom/status` reports runtime diagnostics and is not recorded.
+  bounded candidate areas. When live transformation is enabled and the request reached the
+  stage, an optional bounded `transformation` record adds examined/eligible/optimized counts,
+  ineligible counts by category, per-item outcomes (at most 64: message/block indices for
+  Anthropic, item index for OpenAI; status, strategy, original/optimized/saved bytes, skip
+  reason, `originalRetained`, `retrievalReferenceAvailable`), stage duration, forwarded body
+  size, and total bytes saved — shaped per provider by the `kind` discriminant
+  (`"tool-results"` or `"function-outputs"`). Records never contain bodies, headers, query
+  strings, prompts, responses, credentials, notices, references, or arbitrary request-path text.
+  The local status endpoint `GET /__skimroom/status` reports runtime diagnostics and is not
+  recorded.
 
 ```
 Agent -> Skimroom Local Proxy (loopback) -> target parse -> route match -> body limits
       -> provider validation -> content-free observer (metadata only)
-      -> [opt-in] Anthropic tool-result transformer -> shared engine/strategies -> durable store
+      -> [opt-in] provider transformer (Anthropic tool_result | OpenAI function_call_output)
+      -> shared engine/strategies -> durable store
       -> upstream request (sanitized headers)
       -> streamed response pipe -> content-free record (+ transformation summary when enabled)
 ```
 
-**Status: IMPLEMENTED (observe-only default; opt-in Anthropic tool-result optimization; OpenAI
-Responses observe-only adapter used by Codex wrapper) / PLANNED (other content families, OpenAI
-request transformations, Google adapter, WebSocket transport, daemon, standalone OpenAI proxy
-CLI mode)**
+**Status: IMPLEMENTED (observe-only default; opt-in Anthropic tool-result optimization; opt-in
+OpenAI Responses function-call-output optimization used by `skimroom wrap codex
+--optimize-tool-results`) / PLANNED (other content families, Google adapter, WebSocket
+transport, daemon, standalone OpenAI proxy CLI mode)**
 
 ### F. MCP Server - IMPLEMENTED (read-only STDIO retrieval surface)
 
@@ -286,9 +310,11 @@ reused unchanged.
 
 - **Shared adapter abstraction (`src/agents/adapter.ts`).** Separates shared platform behavior
   from agent-specific rules. `AgentAdapter` declares `id`, display/provider names, the provider
-  adapter, whether Anthropic tool-result optimization applies, `preflight` (discovery, version
-  probe, auth diagnostics, configuration conflicts), `session` (session-scoped configuration and
-  child arguments), and the unsafe-shim refusal message. The module also owns PATH discovery
+  adapter, whether live tool-result/function-output optimization applies (`true` for both Claude
+  Code and Codex; the actual transformer selected is determined by `provider.id` in
+  `local-proxy.ts`, not by the agent), `preflight` (discovery, version probe, auth diagnostics,
+  configuration conflicts), `session` (session-scoped configuration and child arguments), and the
+  unsafe-shim refusal message. The module also owns PATH discovery
   (`findExecutableOnPath`: native executable preferred; on Windows `.exe`/`.com` before
   `.cmd`/`.bat`, `.ps1` ignored; POSIX requires `X_OK`), safe `cmd.exe` quoting
   (`quoteCmdArgument`, rejecting NUL/newlines/`%`), spawn-command construction
@@ -338,16 +364,19 @@ status`, classifying it into `chatgpt | api-key | not-logged-in | unknown` and d
   and in order.
 - **Orchestration (`src/agents/wrap.ts`).** `runWrapSession(adapter, ...)` owns the shared
   lifecycle: validate arguments (Skimroom options before `--`, agent arguments after `--`
-  verbatim; Anthropic tool-result flags rejected for Codex), adapter preflight, resolve storage
-  (relative `--storage-dir` against cwd; absolute `SKIMROOM_STORAGE_DIR` fallback), initialize
-  the durable store before launch, start `LocalProxy` in-process on loopback with the adapter's
-  provider (ephemeral port by default), resolve the session MCP server entry, build
-  adapter-specific session configuration, spawn the child with inherited STDIO (parent
-  environment never mutated), install signal listeners (SIGINT/SIGTERM and SIGBREAK on Windows;
-  Ctrl+C is left to the child, other signals forwarded), wait for the child, stop the proxy
-  gracefully, remove temp files, and return the child's exit code or `128 + signal`. Any failure
-  before launch stops the proxy and exits non-zero without starting the agent. No detached
-  daemon; the parent process is the proxy owner.
+  verbatim; `--optimize-tool-results` and its companion flags are accepted identically for both
+  `wrap claude` and `wrap codex` — `--override-base-url` remains Claude-specific, rejected for
+  Codex, which uses `--override-provider` instead), adapter preflight, resolve storage (relative
+  `--storage-dir` against cwd; absolute `SKIMROOM_STORAGE_DIR` fallback), initialize the durable
+  store before launch, build the transformation configuration and construct `LocalProxy`
+  in-process on loopback with the adapter's provider (ephemeral port by default; the proxy itself
+  picks the Anthropic or OpenAI transformer by `provider.id`), resolve the session MCP server
+  entry, build adapter-specific session configuration, spawn the child with inherited STDIO
+  (parent environment never mutated), install signal listeners (SIGINT/SIGTERM and SIGBREAK on
+  Windows; Ctrl+C is left to the child, other signals forwarded), wait for the child, stop the
+  proxy gracefully, remove temp files, and return the child's exit code or `128 + signal`. Any
+  failure before launch stops the proxy and exits non-zero without starting the agent. No
+  detached daemon; the parent process is the proxy owner.
 - **Doctor (`src/doctor.ts`).** Read-only checks grouped by installation, Node environment,
   Claude Code, Codex (executable, version, `CODEX_HOME` availability, authentication via
   `login status` and env names, credential modes, provider/config conflicts, MCP integration),
@@ -356,9 +385,10 @@ status`, classifying it into `chatgpt | api-key | not-logged-in | unknown` and d
   creates directories, edits settings or `CODEX_HOME`, or contacts an upstream. Exits non-zero
   when any check fails.
 
-**Status: IMPLEMENTED (Claude Code and Codex CLI wrappers and doctor; OpenAI Responses adapter
-observe-only) / PLANNED (other agents, desktop app or independent-session interception; not
-intercepted by design, OpenAI request transformations, WebSocket transport)**
+**Status: IMPLEMENTED (Claude Code and Codex CLI wrappers and doctor; both support opt-in live
+reversible optimization — Anthropic tool-result for Claude Code, OpenAI function-call-output for
+Codex) / PLANNED (other agents, desktop app or independent-session interception; not intercepted
+by design, broader OpenAI request transformations, WebSocket transport)**
 
 ### H. Cross-platform CI - IMPLEMENTED
 
@@ -415,12 +445,13 @@ skimroom/
 │   │   ├── provider.ts        # ProviderAdapter contract
 │   │   ├── anthropic.ts       # Anthropic Messages API adapter
 │   │   ├── anthropic-transform.ts # Anthropic tool-result request transformer
-│   │   ├── openai.ts          # OpenAI Responses API adapter (POST /v1/responses, observe-only)
+│   │   ├── openai.ts          # OpenAI Responses API adapter (POST /v1/responses)
+│   │   ├── openai-transform.ts # OpenAI function-call-output request transformer
 │   │   └── headers.ts         # header normalization and sanitization
 │   ├── proxy/
 │   │   ├── local-proxy.ts     # loopback HTTP proxy, forwarding, streaming, lifecycle
 │   │   ├── optimization.ts    # observe-only optimization middleware boundary
-│   │   ├── transformation.ts  # generic opt-in tool-result pipeline (config, eligibility, notice)
+│   │   ├── transformation.ts  # generic opt-in transformation pipeline (config, eligibility, notice, shared number-safety check)
 │   │   ├── transformation-types.ts # transformation contracts
 │   │   ├── observability.ts   # content-free in-memory record collector
 │   │   ├── errors.ts          # typed configuration and startup errors
@@ -463,6 +494,9 @@ skimroom/
 │   ├── mcp-process.test.ts
 │   ├── providers.test.ts      # Anthropic adapter validation, headers, errors
 │   ├── openai-provider.test.ts # OpenAI Responses adapter routes, body preservation, errors
+│   ├── anthropic-transform.test.ts # Anthropic tool-result transformer eligibility, integrity, idempotency
+│   ├── openai-transform.test.ts # OpenAI function-output transformer eligibility, integrity, idempotency
+│   ├── openai-proxy-mcp-e2e.test.ts # OpenAI function-output optimization → durable store → MCP retrieval
 │   ├── codex-config.test.ts   # Codex TOML scan, CODEX_HOME, conflict inspection
 │   ├── codex-wrapper.test.ts  # Codex auth plan, session overrides, wrap lifecycle
 │   ├── wrap-claude.test.ts    # Claude Code wrapper lifecycle and composition

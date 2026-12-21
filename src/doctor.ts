@@ -619,7 +619,7 @@ async function checkProxy(runtime: DoctorRuntime): Promise<{
     status: openAiAvailable ? "PASS" : "FAIL",
     label: "OpenAI provider adapter",
     detail: openAiAvailable
-      ? `available (${openAiAdapter.displayName}; POST /v1/responses observe-only)`
+      ? `available (${openAiAdapter.displayName}; POST /v1/responses, observe-only by default)`
       : "the OpenAI provider adapter is unavailable",
   });
   return { checks, host, portAvailable };
@@ -635,7 +635,7 @@ function checkStorage(runtime: DoctorRuntime): DoctorCheck[] {
         label: "Durable storage",
         detail: `${SKIMROOM_STORAGE_DIR_ENV} is not set`,
         hints: [
-          "Observe-only wrapping works without storage. For reversible tool-result optimization, pass --storage-dir <directory> to `skimroom wrap claude --optimize-tool-results` or set SKIMROOM_STORAGE_DIR.",
+          "Observe-only wrapping works without storage. For reversible tool-result/function-output optimization, pass --storage-dir <directory> to `skimroom wrap claude --optimize-tool-results` or `skimroom wrap codex --optimize-tool-results`, or set SKIMROOM_STORAGE_DIR.",
         ],
       },
     ];

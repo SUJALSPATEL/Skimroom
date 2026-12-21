@@ -130,13 +130,14 @@ only for the lifetime of the wrapped session; no agent configuration file is
 modified.
 
 Options:
-  --optimize-tool-results Enable opt-in live optimization of eligible Anthropic
-                          tool-result content before forwarding (Claude Code
-                          only; Codex runs observe-only)
+  --optimize-tool-results Enable opt-in live optimization of eligible content
+                          before forwarding: Anthropic tool_result strings on
+                          Claude Code, OpenAI function_call_output strings on
+                          Codex. Both default to observe-only.
   --storage-dir <path>    Durable directory shared by the proxy and the
                           Skimroom MCP server; required for reversible log
-                          compaction on Claude Code (relative paths resolve
-                          from the current directory)
+                          compaction (relative paths resolve from the current
+                          directory)
   --tool-result-strategies <list>
                           Comma-separated: json-compaction,log-compaction
                           (default both)
@@ -415,13 +416,23 @@ export function parseWrapArguments(args: readonly string[]): ParseOk | ParseErro
 }
 
 /**
- * Parses `wrap codex` arguments. The Codex wrapper runs observe-only, so
- * Anthropic tool-result optimization flags are rejected rather than ignored.
+ * Parses `wrap codex` arguments. `--optimize-tool-results` and its companion
+ * flags opt into the OpenAI-native equivalent of the existing Anthropic
+ * tool-result optimization: eligible `function_call_output` string outputs on
+ * Responses API requests, using the same strategies, thresholds, and durable
+ * storage requirement for reversible log compaction. `--override-base-url` is
+ * Claude-specific (Codex uses `--override-provider` for provider conflicts)
+ * and is rejected for Codex.
  */
 export function parseCodexWrapArguments(args: readonly string[]): ParseOk | ParseError {
   let host: string | undefined;
   let port: number | undefined;
   let upstreamBaseUrl: string | undefined;
+  let optimizeToolResults = false;
+  let strategies: readonly ToolResultStrategyName[] | undefined;
+  let minInputBytes: number | undefined;
+  let minSavingsBytes: number | undefined;
+  let minSavingsRatio: number | undefined;
   let storageDir: string | undefined;
   let overrideProvider = false;
 
@@ -453,6 +464,64 @@ export function parseCodexWrapArguments(args: readonly string[]): ParseOk | Pars
       }
       upstreamBaseUrl = value;
       index += 1;
+    } else if (option === "--optimize-tool-results") {
+      optimizeToolResults = true;
+    } else if (option === "--tool-result-strategies") {
+      const error = optionValueError("--tool-result-strategies", value);
+      if (error !== undefined || value === undefined) {
+        return { ok: false, error: error ?? "--tool-result-strategies requires a value" };
+      }
+      const entries = value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+      if (entries.length === 0) {
+        return {
+          ok: false,
+          error: "--tool-result-strategies requires at least one strategy name",
+        };
+      }
+      const parsedStrategies: ToolResultStrategyName[] = [];
+      for (const entry of entries) {
+        if (!isToolResultStrategyName(entry)) {
+          return {
+            ok: false,
+            error: `Unknown tool-result strategy "${entry}". Supported: json-compaction, log-compaction`,
+          };
+        }
+        if (!parsedStrategies.includes(entry)) {
+          parsedStrategies.push(entry);
+        }
+      }
+      strategies = parsedStrategies;
+      index += 1;
+    } else if (option === "--tool-result-min-bytes") {
+      const parsed = parseIntegerOption(option, value, 1, Number.MAX_SAFE_INTEGER);
+      if (!parsed.ok) {
+        return parsed;
+      }
+      minInputBytes = parsed.value;
+      index += 1;
+    } else if (option === "--tool-result-min-savings-bytes") {
+      const parsed = parseIntegerOption(option, value, 0, Number.MAX_SAFE_INTEGER);
+      if (!parsed.ok) {
+        return parsed;
+      }
+      minSavingsBytes = parsed.value;
+      index += 1;
+    } else if (option === "--tool-result-min-savings-ratio") {
+      if (value === undefined || value.trim() === "") {
+        return { ok: false, error: "--tool-result-min-savings-ratio requires a value" };
+      }
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed >= 1) {
+        return {
+          ok: false,
+          error: "--tool-result-min-savings-ratio must be a finite number in [0, 1)",
+        };
+      }
+      minSavingsRatio = parsed;
+      index += 1;
     } else if (option === "--storage-dir") {
       const parsed = parseStorageDirOption(value);
       if (!parsed.ok) {
@@ -462,18 +531,11 @@ export function parseCodexWrapArguments(args: readonly string[]): ParseOk | Pars
       index += 1;
     } else if (option === "--override-provider") {
       overrideProvider = true;
-    } else if (
-      option === "--optimize-tool-results" ||
-      option === "--tool-result-strategies" ||
-      option === "--tool-result-min-bytes" ||
-      option === "--tool-result-min-savings-bytes" ||
-      option === "--tool-result-min-savings-ratio" ||
-      option === "--override-base-url"
-    ) {
+    } else if (option === "--override-base-url") {
       return {
         ok: false,
         error:
-          "Anthropic tool-result optimization options are not supported for Codex; the Codex wrapper runs observe-only and forwards OpenAI Responses API requests unchanged",
+          "--override-base-url is specific to Claude Code; Codex provider conflicts use --override-provider instead",
       };
     } else {
       return {
@@ -486,13 +548,30 @@ export function parseCodexWrapArguments(args: readonly string[]): ParseOk | Pars
     }
   }
 
+  if (
+    !optimizeToolResults &&
+    (strategies !== undefined ||
+      minInputBytes !== undefined ||
+      minSavingsBytes !== undefined ||
+      minSavingsRatio !== undefined)
+  ) {
+    return {
+      ok: false,
+      error: "tool-result optimization options require --optimize-tool-results",
+    };
+  }
+
   return {
     ok: true,
     options: {
       ...(host === undefined ? {} : { host }),
       ...(port === undefined ? {} : { port }),
       ...(upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl }),
-      optimizeToolResults: false,
+      optimizeToolResults,
+      ...(strategies === undefined ? {} : { strategies }),
+      ...(minInputBytes === undefined ? {} : { minInputBytes }),
+      ...(minSavingsBytes === undefined ? {} : { minSavingsBytes }),
+      ...(minSavingsRatio === undefined ? {} : { minSavingsRatio }),
       ...(storageDir === undefined ? {} : { storageDir }),
       overrideBaseUrl: false,
       overrideProvider,
