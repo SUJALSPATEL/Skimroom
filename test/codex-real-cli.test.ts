@@ -785,10 +785,17 @@ describe.skipIf(realCodexPath === undefined)(
       expect(functionCallOutput).toBeDefined();
       expect(functionCallOutput?.call_id).toBe("call_real_1");
       // Real Codex's own router produced this output for an unrecognized
-      // function name; it is short, so the optimization pipeline
-      // correctly left it unchanged (verified by hash, never printing the
-      // content itself).
-      expect(typeof functionCallOutput?.output).toBe("string");
+      // function name. Its byte length and marker absence are checked
+      // directly (without ever printing the content) rather than merely its
+      // type, to confirm the optimization pipeline genuinely examined it and
+      // correctly left it below the default 1024-byte eligibility threshold
+      // unchanged, not merely that some string was present.
+      const deliveredOutput = functionCallOutput?.output;
+      expect(typeof deliveredOutput).toBe("string");
+      if (typeof deliveredOutput === "string") {
+        expect(Buffer.byteLength(deliveredOutput, "utf8")).toBeLessThan(1024);
+        expect(deliveredOutput).not.toContain("[Skimroom Context Notice]");
+      }
 
       const proxyPort = parseProxyPort(stdout);
       expect(proxyPort).toBeDefined();

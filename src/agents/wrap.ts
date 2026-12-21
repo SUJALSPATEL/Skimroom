@@ -109,20 +109,35 @@ function defaultSignalHub(platform: NodeJS.Platform): SignalHub {
  * intermediate shell for native/cmd-shim spawns, so a direct `SIGKILL` is
  * sufficient there.
  */
-function forceKillProcessTree(child: ChildProcess, platform: NodeJS.Platform): void {
-  if (platform === "win32" && child.pid !== undefined) {
-    try {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-      return;
-    } catch {
-      // Fall through to a direct kill if taskkill itself could not be spawned.
-    }
-  }
+function directKill(child: ChildProcess): void {
   try {
     child.kill("SIGKILL");
   } catch {
     // The child may already have exited.
   }
+}
+
+function forceKillProcessTree(child: ChildProcess, platform: NodeJS.Platform): void {
+  if (platform === "win32" && child.pid !== undefined) {
+    try {
+      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+      });
+      // `spawn` can fail asynchronously (missing/unspawnable taskkill.exe on a
+      // locked-down PATH or hardened runner) via an "error" event rather than
+      // a synchronous throw. An EventEmitter with no "error" listener throws
+      // on that event and would crash the process from inside this
+      // setTimeout callback, so a listener is required even though the
+      // fallback below already covers the failure.
+      killer.on("error", () => {
+        directKill(child);
+      });
+      return;
+    } catch {
+      // Fall through to a direct kill if taskkill itself could not be spawned.
+    }
+  }
+  directKill(child);
 }
 
 /** Parsed options for `skimroom wrap <agent>`. */
