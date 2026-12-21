@@ -72,67 +72,75 @@ start`/`status` CLI (ADR 0005).
   - Tests cover argument parsing, config composition, lifecycle, cleanup, concurrent-session
     isolation, MCP STDIO registration with a shared store, Windows `.cmd` shims, failure paths,
     and doctor checks; validated on Node 22 and Node 24.
+- **Codex integration and OpenAI Responses support (merged, ADR 0009).**
+  - OpenAI Responses API provider adapter (`src/providers/openai.ts`) for `POST /v1/responses`
+    only: byte-for-byte body forwarding (no Responses <-> Chat Completions or Anthropic
+    translation, no invented endpoints), `Authorization: Bearer` and `api-key` header passthrough
+    without logging or storage, accurate provider error forwarding, no automatic retries,
+    content-free observability, and transparent SSE streaming.
+  - Shared agent adapter abstraction (`src/agents/adapter.ts` + `wrap.ts`) with one lifecycle
+    (preflight, storage, proxy, MCP resolution, child spawn/stdio, signals, cleanup, exit status)
+    across agents; `claude-adapter.ts` and `codex-adapter.ts` isolate agent-specific discovery,
+    auth, conflict detection, and session configuration.
+  - `skimroom wrap codex`: session-scoped custom provider `skimroom` via `-c`/`--config`
+    (`wire_api = "responses"`, `supports_websockets = false`, `requires_openai_auth = true` or
+    `env_key = OPENAI_API_KEY|CODEX_API_KEY`), with no Codex configuration file, `CODEX_HOME`,
+    auth file, existing MCP server, or shell profile modified; auth planning from `codex login
+status` classification (raw output discarded, `auth.json` never read); read-only TOML/config
+    conflict inspection (`codex-config.ts`) requiring `--override-provider` for custom-provider
+    conflicts; session-scoped MCP registration via `-c mcp_servers.skimroom={ command, args }`;
+    Codex CLI `0.20.0` minimum version check; pinned real Codex CLI (`0.172.0`) integration test
+    against a mock Responses endpoint.
+  - Doctor Codex diagnostics, a six-combination cross-platform CI matrix (Ubuntu/Windows/macOS x
+    Node 22/24), real-platform wrapper integration tests, and a durable-storage fsync-bound
+    concurrency test timeout fix.
 
 ---
 
-## IMPLEMENTED (current branch: `codex-integration`)
+## IMPLEMENTED (current branch: `openai-function-output-optimization`)
 
-- **OpenAI Responses API provider adapter (ADR 0009).** `src/providers/openai.ts` implements the
-  existing `ProviderAdapter` contract for `POST /v1/responses` only: byte-for-byte body
-  forwarding (no Responses <-> Chat Completions or Anthropic translation, no invented endpoints),
-  `Authorization: Bearer` and `api-key` header passthrough without logging or storage, accurate
-  provider error forwarding, no automatic retries, content-free observability, and the existing
-  transparent SSE streaming pipe (no parsing/reserialization, comments and ordering preserved,
-  backpressure/cancellation unchanged). Always observe-only; no OpenAI request optimization.
-- **Shared agent adapter abstraction (ADR 0009).** `src/agents/adapter.ts` + `wrap.ts` share one
-  lifecycle (preflight, storage, proxy, MCP resolution, child spawn/stdio, signals, cleanup,
-  exit status) across agents, with `claude-adapter.ts` and `codex-adapter.ts` isolating
-  agent-specific discovery, auth, conflict detection, and session configuration. Claude Code
-  behavior and tests are unchanged; no duplicated orchestrator.
-- **Codex integration (`skimroom wrap codex`, ADR 0009).**
-  - Session-scoped custom provider `skimroom` via `-c`/`--config` (`wire_api = "responses"`,
-    `supports_websockets = false`, `requires_openai_auth = true` or `env_key =
-OPENAI_API_KEY|CODEX_API_KEY`) and provider selection, with no Codex configuration file,
-    `CODEX_HOME`, auth file, existing MCP server, or shell profile modified and no parent env
-    mutation.
-  - Auth planning from `codex login status` classification (raw output discarded; `auth.json`
-    never read) and environment variable names only; preserves stored sign-in, never switches
-    billing or runs login/logout, refuses `CODEX_ACCESS_TOKEN` alone, and states that
-    ChatGPT-subscription authentication is not request-level verified through the proxy.
-  - Read-only TOML/config conflict inspection (`codex-config.ts`): custom `model_provider`,
-    `openai_base_url`, inline `model_providers`, forwarded provider overrides require
-    `--override-provider`; forwarded `mcp_servers.skimroom` override with storage configured and
-    unreadable configs are hard refusals; values are never printed.
-  - Session-scoped MCP registration via `-c mcp_servers.skimroom={ command, args }` sharing the
-    same durable directory when `--storage-dir`/`SKIMROOM_STORAGE_DIR` is configured; no
-    `codex mcp add`, no temporary `CODEX_HOME`; observe-only works without storage.
-  - Codex CLI `0.20.0` minimum version check, native/PATH and Windows `.cmd`/`.bat` shim
-    spawning with safe quoting, argument forwarding after `--` unchanged and in order, real
-    `SIGINT`/`SIGTERM` handling, proxy shutdown, exit-code propagation.
-  - Pinned real Codex CLI (`0.172.0`) integration test against a local mock Responses endpoint
-    with an isolated temporary `CODEX_HOME` and dummy credentials, skipped when absent and kept
-    distinct from mock-wrapper tests.
-- **Doctor Codex diagnostics (ADR 0009).** Read-only Codex section: executable discovery,
-  version compatibility, `CODEX_HOME` availability, authentication status/mode notes, provider
-  configuration conflicts, OpenAI adapter availability, and MCP integration compatibility, with
-  no credential values, directory creation, `CODEX_HOME` changes, or upstream calls.
-- **Cross-platform CI and test reliability (ADR 0009).** Six-combination GitHub Actions matrix
-  (Ubuntu, Windows, macOS x Node 22, 24) running `npm ci`, typecheck, ESLint, Prettier check,
-  full Vitest suite, build, and `npm run smoke`; real-platform wrapper integration tests
-  (`test/wrap-platform.test.ts`) covering native discovery, Windows `.cmd`/`.bat` shims,
-  POSIX `X_OK` and real `SIGINT`/`SIGTERM`, inherited streams, temp cleanup, paths with spaces,
-  and proxy cleanup. Durable-storage fsync-bound concurrency test given a targeted 30 s budget
-  after tracing intermittent Windows timeouts to fsync latency rather than a race.
-- **Documentation.** ADR 0009, README Codex integration/OpenAI proxy/auth/MCP sections, updated
-  ARCHITECTURE and ROADMAP.
+- **OpenAI Responses function-call-output optimization (ADR 0010).** Extends the live,
+  reversible transformation pipeline from ADR 0007 to OpenAI Responses API requests, reusing the
+  exact same engine, strategies, thresholds, durable store, and MCP retrieval — no new
+  compression algorithm, no duplicated classification logic.
+  - `src/providers/openai-transform.ts` (new): locates `function_call_output` items in a
+    top-level array `input`, replaces only an eligible item's plain-string `output`, and never
+    touches `function_call` items, message/reasoning items, array-valued output, or any
+    unrelated field (`call_id`, `id`, `status`, `previous_response_id`, `conversation`, `tools`,
+    `metadata`). A string `input` short-circuits the transformer with the body unchanged.
+  - `ProxyTransformationRecord` generalized into a discriminated union
+    (`kind: "tool-results"` | `kind: "function-outputs"`); `ProviderRequestTransformer<Record>`
+    and `TransformationOutcome<Record>` parametrized so each transformer's own module sees its
+    narrowed fields without a `kind` check, while `local-proxy.ts` selects the transformer purely
+    by `provider.id`. `hasInexactNumber` moved into the shared `transformation.ts` module so both
+    transformers use one number-safety check instead of a duplicate.
+  - `skimroom wrap codex --optimize-tool-results [--tool-result-strategies ...]
+[--storage-dir <path>]` now enables it, reusing the exact CLI option parsing already
+    implemented for `skimroom wrap claude`; the Codex adapter's
+    `supportsToolResultOptimization` flag flipped from `false` to `true`, the only change needed
+    in the shared `runWrapSession` lifecycle. `--override-base-url` remains Claude-specific and
+    rejected for Codex. Default `skimroom wrap codex` (no flag) stays observe-only.
+  - `openAiAdapter`, `createOpenAiAdapter`, `createOpenAiFunctionOutputTransformer`, and the
+    `OPENAI_*` constants are now exported from the package root alongside the existing Anthropic
+    exports.
+  - Tests: `test/openai-transform.test.ts` (eligibility, integrity, idempotency, deterministic
+    references, mirroring the Anthropic transformer test suite), `test/codex-wrapper.test.ts`
+    (end-to-end: an eligible `function_call_output` is optimized through the full wrap-proxy
+    pipeline when `--optimize-tool-results` is passed, and stays byte-identical when it is not),
+    `test/openai-proxy-mcp-e2e.test.ts` (OpenAI-configured `LocalProxy` → durable store → a
+    separately spawned MCP server process retrieves the exact original, plus a regression
+    confirming the OpenAI transformer selection does not affect an unrelated Anthropic-configured
+    proxy instance).
+  - Documentation: ADR 0010, README "Live function-output optimization (OpenAI Responses API)"
+    and "Optimizing function-call outputs in a wrapped Codex session" sections, updated
+    ARCHITECTURE and ROADMAP.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. Codex integration, OpenAI Responses adapter, doctor diagnostics, and the
-  cross-platform CI matrix are implemented on `codex-integration`; pending review and merge to
-  `main`.
+- Nothing open. OpenAI function-output optimization is implemented on
+  `openai-function-output-optimization`; pending review and merge to `main`.
 
 ---
 
@@ -142,16 +150,18 @@ OPENAI_API_KEY|CODEX_API_KEY`) and provider selection, with no Codex configurati
    real Codex CLI sessions against live OpenAI endpoints to verify each supported auth path,
    especially ChatGPT-subscription sign-in preserved via `requires_openai_auth` through the local
    HTTP proxy. Until then that path is preserved but not claimed as verified.
-2. **OpenAI Responses API request optimization (separate design).** If added, design explicit
-   eligibility, preservation, observability, and reversible retrieval comparable to ADR 0007;
-   never translate to/from Chat Completions or Anthropic Messages. Streaming output rewriting
-   is out of scope.
-3. **WebSocket proxy evaluation.** Only if real Codex usage requires WebSocket transport to
+2. **WebSocket proxy evaluation.** Only if real Codex usage requires WebSocket transport to
    `openai_base_url`: design and test a transparent WebSocket proxy separately before enabling
    WebSockets in any provider configuration.
+3. **Real Codex CLI coverage of the function-output optimization path.** The opt-in real-CLI
+   suite (`test/codex-real-cli.test.ts`) currently verifies observe-only routing and MCP
+   registration; extending it to a real multi-turn `function_call`/`function_call_output` cycle
+   needs care around Codex's sandbox/tool-approval interaction (an initial manual probe hung) and
+   should be designed as its own follow-up rather than rushed into this milestone.
 4. **Broader proxy optimization** applying the engine to additional validated, eligible request
-   content (beyond Anthropic `tool_result` strings — system, tools, user text) with explicit
-   eligibility and preservation guarantees per content area.
+   content (beyond Anthropic `tool_result` strings and OpenAI `function_call_output` strings —
+   system, tools, user text) with explicit eligibility and preservation guarantees per content
+   area.
 5. **Additional optimization strategies with measured token results.** The benchmark harness can
    evaluate new strategies directly (for example HTML-to-text or source-code whitespace
    handling); any information-dropping strategy must be reversible via retention.
