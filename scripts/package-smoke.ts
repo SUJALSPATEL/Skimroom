@@ -255,7 +255,14 @@ async function main(): Promise<void> {
       "skimroom wrap codex --help is missing Codex usage",
     );
 
-    const unsupported = runCli(cliPath, ["wrap", "gemini"]);
+    const geminiHelp = runCli(cliPath, ["wrap", "gemini", "--help"]);
+    check(geminiHelp.status === 0, "skimroom wrap gemini --help exited non-zero");
+    check(
+      geminiHelp.stdout.includes("skimroom wrap gemini"),
+      "skimroom wrap gemini --help is missing Gemini usage",
+    );
+
+    const unsupported = runCli(cliPath, ["wrap", "nonsense-agent"]);
     check(
       unsupported.status === 1 && unsupported.stderr.includes("unsupported wrap target"),
       "unsupported wrap target did not fail with a clear error",

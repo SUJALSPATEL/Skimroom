@@ -610,7 +610,8 @@ async function checkGemini(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
       checks.push({
         status: version === undefined ? "WARNING" : "PASS",
         label: "Gemini CLI version",
-        detail: version ?? "`gemini --version` succeeded but the version could not be parsed",
+        detail:
+          version ?? "`gemini --version` succeeded but the version could not be parsed",
       });
     }
   }
@@ -630,7 +631,8 @@ async function checkGemini(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
     checks.push({
       status: "NOT CONFIGURED",
       label: "Gemini authentication",
-      detail: "GEMINI_API_KEY is not set; this integration supports API-key authentication only",
+      detail:
+        "GEMINI_API_KEY is not set; this integration supports API-key authentication only",
       hints: ["Set GEMINI_API_KEY before running `skimroom wrap gemini`."],
     });
   }

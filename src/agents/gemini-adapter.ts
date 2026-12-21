@@ -22,7 +22,11 @@ import {
   SKIMROOM_GEMINI_MCP_SERVER_NAME,
   type GeminiSessionFiles,
 } from "./gemini-session.js";
-import { findGeminiExecutable, probeGeminiCommand, sanitizeVersionLine } from "./gemini.js";
+import {
+  findGeminiExecutable,
+  probeGeminiCommand,
+  sanitizeVersionLine,
+} from "./gemini.js";
 import type {
   AgentAdapter,
   AgentPreflightContext,

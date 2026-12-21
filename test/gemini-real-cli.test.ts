@@ -51,7 +51,11 @@ afterEach(async () => {
 
 /** Closes the child's stdin immediately so the CLI never blocks waiting for it. */
 function nonInteractiveSpawn(): NonNullable<WrapRuntime["spawnChild"]> {
-  return (command: string, args: readonly string[], options: SpawnOptions): ChildProcess => {
+  return (
+    command: string,
+    args: readonly string[],
+    options: SpawnOptions,
+  ): ChildProcess => {
     return spawn(command, [...args], { ...options, stdio: ["ignore", "pipe", "pipe"] });
   };
 }
@@ -125,7 +129,10 @@ describe.skipIf(!enabled)("Real Gemini CLI integration (opt-in, loopback only)",
       return;
     }
 
-    const requests: { readonly path: string; readonly headers: Record<string, string> }[] = [];
+    const requests: {
+      readonly path: string;
+      readonly headers: Record<string, string>;
+    }[] = [];
     const upstream = await startMockUpstream((req, res) => {
       requests.push({
         path: req.url ?? "",

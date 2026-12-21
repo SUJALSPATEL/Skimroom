@@ -21,7 +21,11 @@ afterEach(() => {
 });
 
 function capture(): {
-  io: { write: (message: string) => void; writeError: (message: string) => void; isTTY: boolean };
+  io: {
+    write: (message: string) => void;
+    writeError: (message: string) => void;
+    isTTY: boolean;
+  };
   stdout: string[];
   stderr: string[];
 } {
@@ -43,7 +47,10 @@ describe("skimroom wrap gemini preflight", () => {
     const sandbox = makeSandbox();
     const { io, stderr } = capture();
     const code = await runWrapGemini([], io, {
-      env: sandbox.env({ PATH: join(sandbox.root, "empty-bin"), GEMINI_API_KEY: "sentinel" }),
+      env: sandbox.env({
+        PATH: join(sandbox.root, "empty-bin"),
+        GEMINI_API_KEY: "sentinel",
+      }),
       cwd: sandbox.root,
     });
     expect(code).toBe(1);
