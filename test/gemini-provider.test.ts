@@ -95,7 +95,9 @@ describe("Gemini adapter: path parsing", () => {
       action: "streamGenerateContent",
     });
     expect(parseGeminiPath("/v1beta/models/gemini-2.0-flash")).toBeUndefined();
-    expect(parseGeminiPath("/v1beta/models/gemini-2.0-flash:countTokens")).toBeUndefined();
+    expect(
+      parseGeminiPath("/v1beta/models/gemini-2.0-flash:countTokens"),
+    ).toBeUndefined();
   });
 });
 
@@ -114,8 +116,12 @@ describe("Gemini adapter: declaration", () => {
     expect(
       adapter.matchRoute("post", "/v1beta/models/gemini-2.0-flash:streamGenerateContent"),
     ).toBe(GEMINI_STREAM_GENERATE_CONTENT_ROUTE);
-    expect(adapter.matchRoute("GET", "/v1beta/models/gemini-2.0-flash:generateContent")).toBeUndefined();
-    expect(adapter.matchRoute("POST", "/v1beta/models/gemini-2.0-flash:countTokens")).toBeUndefined();
+    expect(
+      adapter.matchRoute("GET", "/v1beta/models/gemini-2.0-flash:generateContent"),
+    ).toBeUndefined();
+    expect(
+      adapter.matchRoute("POST", "/v1beta/models/gemini-2.0-flash:countTokens"),
+    ).toBeUndefined();
     expect(adapter.matchRoute("POST", "/v1/messages")).toBeUndefined();
   });
 });
@@ -150,9 +156,13 @@ describe("Gemini adapter: request validation", () => {
 
   it("accepts a ?key= query parameter in place of the header", () => {
     const result = adapter.validateRequest(
-      request({ contents: [] }, { "content-type": "application/json" }, {
-        search: "?key=AIza-query-key",
-      }),
+      request(
+        { contents: [] },
+        { "content-type": "application/json" },
+        {
+          search: "?key=AIza-query-key",
+        },
+      ),
     );
     expect(result.ok).toBe(true);
   });
@@ -255,8 +265,7 @@ describe("LocalProxy: Gemini forwarding", () => {
   });
 
   it("forwards streaming SSE responses for streamGenerateContent transparently", async () => {
-    const sse =
-      'data: {"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}\r\n\r\n';
+    const sse = 'data: {"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}\r\n\r\n';
     const upstream = await startMockUpstream((_req, res) => {
       res.statusCode = 200;
       res.setHeader("content-type", "text/event-stream");

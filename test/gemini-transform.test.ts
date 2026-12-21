@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createGeminiFunctionResponseTransformer } from "../src/providers/gemini-transform.js";
-import { resolveToolResultConfig, SKIMROOM_NOTICE_MARKER } from "../src/proxy/transformation.js";
+import {
+  resolveToolResultConfig,
+  SKIMROOM_NOTICE_MARKER,
+} from "../src/proxy/transformation.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 
 const stores: InMemoryContentStore[] = [];
@@ -99,7 +102,11 @@ describe("Gemini function-response transformer: eligibility", () => {
     ]);
 
     const parsed = JSON.parse(outcome.body.toString("utf8")) as {
-      contents: { parts: { functionResponse: { name: string; id: string; response: { output?: string } } }[] }[];
+      contents: {
+        parts: {
+          functionResponse: { name: string; id: string; response: { output?: string } };
+        }[];
+      }[];
     };
     const delivered = parsed.contents[2]?.parts[0]?.functionResponse;
     expect(delivered?.name).toBe("lookup");
@@ -220,7 +227,9 @@ describe("Gemini function-response transformer: eligibility", () => {
       (JSON.parse(raw) as { contents: Record<string, unknown>[] }).contents[4],
     );
     const lastPart = (
-      parsed.contents[6] as { parts: { functionResponse: { response: { output: string } } }[] }
+      parsed.contents[6] as {
+        parts: { functionResponse: { response: { output: string } } }[];
+      }
     ).parts[0]?.functionResponse.response.output;
     expect(lastPart).toContain(SKIMROOM_NOTICE_MARKER);
   });

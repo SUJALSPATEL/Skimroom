@@ -94,7 +94,9 @@ function emptyIneligible(): MutableIneligibleCounts {
   };
 }
 
-function finalizeCounts(counts: MutableIneligibleCounts): IneligibleFunctionResponseCounts {
+function finalizeCounts(
+  counts: MutableIneligibleCounts,
+): IneligibleFunctionResponseCounts {
   return {
     missingOutput: counts.missingOutput,
     nonStringOutput: counts.nonStringOutput,
@@ -132,7 +134,14 @@ function unchangedOutcome(
 ): TransformationOutcome<FunctionResponsesRecord> {
   return {
     kind: "unchanged",
-    record: buildRecord(0, finalizeCounts(emptyIneligible()), [], 0, undefined, durationMs),
+    record: buildRecord(
+      0,
+      finalizeCounts(emptyIneligible()),
+      [],
+      0,
+      undefined,
+      durationMs,
+    ),
   };
 }
 
@@ -217,7 +226,12 @@ async function analyzeAndTransform(
         continue;
       }
 
-      const evaluation = await evaluateToolResult(rawOutput, classification, config, signal);
+      const evaluation = await evaluateToolResult(
+        rawOutput,
+        classification,
+        config,
+        signal,
+      );
       if (evaluation.status === "skipped") {
         outcomes.push({
           contentIndex,
@@ -279,7 +293,14 @@ export function createGeminiFunctionResponseTransformer(
       return SUPPORTED_ROUTE_IDS.has(routeId);
     },
     emptyRecord(durationMs: number): FunctionResponsesRecord {
-      return buildRecord(0, finalizeCounts(emptyIneligible()), [], 0, undefined, durationMs);
+      return buildRecord(
+        0,
+        finalizeCounts(emptyIneligible()),
+        [],
+        0,
+        undefined,
+        durationMs,
+      );
     },
     async transform(
       body: Buffer,

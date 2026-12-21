@@ -11,10 +11,7 @@ import type { HeaderMap, OutgoingHeaders } from "./headers.js";
 
 /** Stable identifier for a supported provider endpoint. */
 export type ProviderRouteKind =
-  | "messages"
-  | "token-count"
-  | "responses"
-  | "generate-content";
+  "messages" | "token-count" | "responses" | "generate-content";
 
 /** A provider endpoint the adapter is willing to forward. */
 export interface ProviderRoute {

@@ -54,7 +54,8 @@ const ROUTES: readonly ProviderRoute[] = [
 ];
 
 /** Matches `/{version}/models/{model}:{action}`, for example `/v1beta/models/gemini-2.0-flash:generateContent`. */
-const PATH_PATTERN = /^\/([^/]+)\/models\/([^/:]+):(generateContent|streamGenerateContent)$/;
+const PATH_PATTERN =
+  /^\/([^/]+)\/models\/([^/:]+):(generateContent|streamGenerateContent)$/;
 
 /** Parsed `{version}`/`{model}` segments from a matched Gemini request path. */
 export interface GeminiPathInfo {
@@ -197,7 +198,12 @@ function validateRequest(request: ProviderRequest): ProviderRequestValidation {
   }
 
   if (!isPlainObject(parsed)) {
-    return error(400, "INVALID_ARGUMENT", "Request body must be a JSON object", requestId);
+    return error(
+      400,
+      "INVALID_ARGUMENT",
+      "Request body must be a JSON object",
+      requestId,
+    );
   }
 
   const streaming = pathInfo.action === "streamGenerateContent";
