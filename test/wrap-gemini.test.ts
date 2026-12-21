@@ -58,6 +58,18 @@ describe("skimroom wrap gemini preflight", () => {
     expect(stderr.join("")).not.toContain("sentinel");
   });
 
+  it("rejects --override-base-url as specific to Claude Code", async () => {
+    const sandbox = makeSandbox();
+    const { io, stderr } = capture();
+    const code = await runWrapGemini(["--override-base-url"], io, {
+      env: sandbox.env({ GEMINI_API_KEY: "sk-gemini-test-sentinel" }),
+      cwd: sandbox.root,
+    });
+    expect(code).toBe(1);
+    expect(stderr.join("")).toContain("--override-base-url is specific to Claude Code");
+    expect(sandbox.readLog()).toHaveLength(0);
+  });
+
   it("refuses to launch without GEMINI_API_KEY", async () => {
     const sandbox = makeSandbox();
     const { io, stderr } = capture();

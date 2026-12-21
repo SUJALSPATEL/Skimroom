@@ -1136,6 +1136,13 @@ export async function runWrapGemini(
     io.writeError(WRAP_USAGE);
     return 1;
   }
+  if (parsed.options.overrideBaseUrl) {
+    io.writeError(
+      "skimroom: --override-base-url is specific to Claude Code; Gemini CLI has no equivalent provider-conflict override.\n",
+    );
+    io.writeError(WRAP_USAGE);
+    return 1;
+  }
   return runWrapSession(createGeminiAgentAdapter(), parsed.options, io, runtime);
 }
 
