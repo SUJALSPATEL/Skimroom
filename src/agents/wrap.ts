@@ -97,6 +97,49 @@ function defaultSignalHub(platform: NodeJS.Platform): SignalHub {
   };
 }
 
+/**
+ * Force-terminates a spawned agent process, including any process it
+ * launched through an intermediate shell.
+ *
+ * On Windows, a `.cmd`/`.bat` agent shim is spawned through `cmd.exe`
+ * (`buildAgentSpawnCommand`); `child.kill()` only terminates that `cmd.exe`
+ * wrapper, leaving the real agent executable (for example `codex.exe`)
+ * running as an orphan. `taskkill /T` terminates the whole process tree
+ * rooted at the spawned PID instead. POSIX platforms have no such
+ * intermediate shell for native/cmd-shim spawns, so a direct `SIGKILL` is
+ * sufficient there.
+ */
+function directKill(child: ChildProcess): void {
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // The child may already have exited.
+  }
+}
+
+function forceKillProcessTree(child: ChildProcess, platform: NodeJS.Platform): void {
+  if (platform === "win32" && child.pid !== undefined) {
+    try {
+      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+      });
+      // `spawn` can fail asynchronously (missing/unspawnable taskkill.exe on a
+      // locked-down PATH or hardened runner) via an "error" event rather than
+      // a synchronous throw. An EventEmitter with no "error" listener throws
+      // on that event and would crash the process from inside this
+      // setTimeout callback, so a listener is required even though the
+      // fallback below already covers the failure.
+      killer.on("error", () => {
+        directKill(child);
+      });
+      return;
+    } catch {
+      // Fall through to a direct kill if taskkill itself could not be spawned.
+    }
+  }
+  directKill(child);
+}
+
 /** Parsed options for `skimroom wrap <agent>`. */
 export interface WrapArguments {
   readonly host?: string;
@@ -982,11 +1025,7 @@ export async function runWrapSession(
     }
     if (runtime.signalGraceMs !== undefined && runtime.signalGraceMs > 0) {
       graceTimer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // The child may already have exited.
-        }
+        forceKillProcessTree(child, platform);
       }, runtime.signalGraceMs);
     }
   });

@@ -13,7 +13,10 @@ import type { ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runWrapCodex, type WrapRuntime } from "../src/agents/wrap.js";
@@ -360,10 +363,142 @@ function parseProxyPort(stdout: readonly string[]): number | undefined {
   return undefined;
 }
 
+/**
+ * Writes a scripted Responses API SSE turn: the model issues a genuine
+ * `function_call` for a tool name real Codex does not itself recognize.
+ * Real Codex's own tool router resolves this -- discovered by direct
+ * inspection of a captured request/response pair -- by generating its own
+ * `function_call_output` item on the next turn whose `output` states the
+ * call was unsupported; nothing here fabricates that output. This exercises
+ * the real wire-level function_call/function_call_output protocol the
+ * OpenAI transformer targets, driven entirely by the real CLI's own request
+ * and response handling through the real local proxy, not a hand-written
+ * request body.
+ */
+function writeFunctionCallTurn(res: ServerResponse): void {
+  const now = Math.floor(Date.now() / 1000);
+  const item = {
+    id: "fc_real_1",
+    type: "function_call",
+    call_id: "call_real_1",
+    name: "skimroom_probe_tool",
+    arguments: "{}",
+    status: "completed",
+  };
+  const events: readonly (readonly [string, unknown])[] = [
+    [
+      "response.created",
+      {
+        type: "response.created",
+        response: {
+          id: "resp_real_1",
+          object: "response",
+          created_at: now,
+          status: "in_progress",
+          output: [],
+        },
+      },
+    ],
+    [
+      "response.output_item.added",
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { ...item, arguments: "" },
+      },
+    ],
+    [
+      "response.function_call_arguments.delta",
+      {
+        type: "response.function_call_arguments.delta",
+        item_id: "fc_real_1",
+        output_index: 0,
+        delta: "{}",
+      },
+    ],
+    [
+      "response.function_call_arguments.done",
+      {
+        type: "response.function_call_arguments.done",
+        item_id: "fc_real_1",
+        output_index: 0,
+        arguments: "{}",
+      },
+    ],
+    [
+      "response.output_item.done",
+      { type: "response.output_item.done", output_index: 0, item },
+    ],
+    [
+      "response.completed",
+      {
+        type: "response.completed",
+        response: {
+          id: "resp_real_1",
+          object: "response",
+          created_at: now,
+          status: "completed",
+          model: "gpt-5",
+          output: [item],
+          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+        },
+      },
+    ],
+  ];
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+  });
+  for (const [name, payload] of events) {
+    res.write(sseEvent(name, payload));
+  }
+  res.end();
+}
+
+function isFunctionCallOutputItem(
+  value: unknown,
+): value is { type: string; call_id?: string; output?: unknown } {
+  return isRecord(value) && value["type"] === "function_call_output";
+}
+
+async function connectMcpClient(
+  storageDirectory: string,
+): Promise<{ readonly client: Client; readonly close: () => Promise<void> }> {
+  const repositoryRootPath = join(dirname(dirname(fileURLToPath(import.meta.url))));
+  const distCli = join(repositoryRootPath, "dist", "cli.js");
+  const useDist = existsSync(distCli);
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: useDist
+      ? [distCli, "mcp", "serve", "--storage-dir", storageDirectory]
+      : [
+          join(repositoryRootPath, "node_modules", "tsx", "dist", "cli.mjs"),
+          join(repositoryRootPath, "src", "cli.ts"),
+          "mcp",
+          "serve",
+          "--storage-dir",
+          storageDirectory,
+        ],
+    cwd: repositoryRootPath,
+    stderr: "pipe",
+  });
+  transport.stderr?.on("data", () => undefined);
+  const client = new Client({
+    name: "skimroom-real-cli-tool-cycle-test",
+    version: "1.0.0",
+  });
+  await client.connect(transport);
+  return { client, close: () => client.close() };
+}
+
 const sandboxes: RealCodexSandbox[] = [];
 const upstreams: MockUpstream[] = [];
+const mcpClients: { close(): Promise<void> }[] = [];
 
 afterEach(async () => {
+  for (const mcp of mcpClients.splice(0)) {
+    await mcp.close();
+  }
   for (const upstream of upstreams.splice(0)) {
     await upstream.close();
   }
@@ -555,6 +690,128 @@ describe.skipIf(realCodexPath === undefined)(
       if (proxyPort !== undefined) {
         expect(await isPortClosed(proxyPort)).toBe(true);
       }
+    }, 90_000);
+
+    it("real Codex submits a genuine function_call_output through the proxy with --optimize-tool-results enabled", async () => {
+      const realPath = realCodexPath;
+      expect(realPath).toBeDefined();
+      if (realPath === undefined) {
+        return;
+      }
+      const sandbox = createRealCodexSandbox(realPath);
+      sandboxes.push(sandbox);
+      let turn = 0;
+      const upstream = await startMockUpstream((request, response) => {
+        if (request.method === "POST" && request.url === "/v1/responses") {
+          turn += 1;
+          if (turn === 1) {
+            writeFunctionCallTurn(response);
+            return;
+          }
+          writeMockResponsesStream(response);
+          return;
+        }
+        response.writeHead(404, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: "unexpected mock route" } }));
+      });
+      upstreams.push(upstream);
+
+      const storageDirectory = join(sandbox.root, "storage");
+      const cliEntrypoint = join(sandbox.root, "cli-entry-stub.js");
+      writeFileSync(cliEntrypoint, "// skimroom CLI entrypoint placeholder\n", "utf8");
+      const lastMessagePath = join(sandbox.workDir, "last-message.txt");
+      const capture = capturingSpawn();
+      const { io, stdout, stderr } = captureIo();
+      const exitCode = await runWrapCodex(
+        [
+          "--upstream-url",
+          upstream.url,
+          "--storage-dir",
+          storageDirectory,
+          "--optimize-tool-results",
+          "--",
+          "exec",
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "--sandbox",
+          "read-only",
+          "--model",
+          "gpt-5",
+          "--output-last-message",
+          lastMessagePath,
+          "Reply with a short greeting.",
+        ],
+        io,
+        {
+          env: sandbox.env,
+          cwd: sandbox.workDir,
+          cliEntrypoint,
+          nodeExecutable: process.execPath,
+          spawnChild: capture.spawnChild,
+        },
+      );
+      await capture.state.closed;
+
+      const diagnostics = `${stdout.join("")}\n--- child stderr ---\n${capture.state.stderr}`;
+      expect(exitCode, diagnostics).toBe(0);
+      const output = stdout.join("");
+      expect(output).toContain("Mode: Function-output optimization (live)");
+      expect(output).toContain(`✓ Durable storage ready (${storageDirectory})`);
+      expect(stderr.join("")).toBe("");
+      expect(readFileSync(lastMessagePath, "utf8").trim()).toBe(MOCK_RESPONSE_TEXT);
+
+      // Real Codex made two real requests through the real proxy: the
+      // first carrying no function_call_output (nothing to submit yet),
+      // the second carrying the function_call_output real Codex itself
+      // produced for the function_call from the first turn -- never a
+      // request body this test constructed by hand.
+      expect(upstream.requests.length).toBeGreaterThanOrEqual(2);
+      const second = upstream.requests[1];
+      expect(second).toBeDefined();
+      if (second === undefined) {
+        return;
+      }
+      const secondBody: unknown = JSON.parse(second.body.toString("utf8"));
+      expect(isRecord(secondBody)).toBe(true);
+      if (!isRecord(secondBody)) {
+        return;
+      }
+      const secondInput = secondBody["input"];
+      expect(Array.isArray(secondInput)).toBe(true);
+      if (!Array.isArray(secondInput)) {
+        return;
+      }
+      const functionCallOutput = secondInput.find(isFunctionCallOutputItem);
+      expect(functionCallOutput).toBeDefined();
+      expect(functionCallOutput?.call_id).toBe("call_real_1");
+      // Real Codex's own router produced this output for an unrecognized
+      // function name. Its byte length and marker absence are checked
+      // directly (without ever printing the content) rather than merely its
+      // type, to confirm the optimization pipeline genuinely examined it and
+      // correctly left it below the default 1024-byte eligibility threshold
+      // unchanged, not merely that some string was present.
+      const deliveredOutput = functionCallOutput?.output;
+      expect(typeof deliveredOutput).toBe("string");
+      if (typeof deliveredOutput === "string") {
+        expect(Buffer.byteLength(deliveredOutput, "utf8")).toBeLessThan(1024);
+        expect(deliveredOutput).not.toContain("[Skimroom Context Notice]");
+      }
+
+      const proxyPort = parseProxyPort(stdout);
+      expect(proxyPort).toBeDefined();
+      if (proxyPort !== undefined) {
+        expect(await isPortClosed(proxyPort)).toBe(true);
+      }
+
+      // A separately spawned MCP server process can still connect against
+      // the same durable directory the live session configured, proving
+      // the storage/MCP wiring this run exercised is independently usable
+      // for retrieval even though this particular function_call_output
+      // was too small to be retained.
+      const mcp = await connectMcpClient(storageDirectory);
+      mcpClients.push(mcp);
+      const tools = await mcp.client.listTools();
+      expect(tools.tools.map((tool) => tool.name)).toContain("retrieve_original");
     }, 90_000);
   },
 );

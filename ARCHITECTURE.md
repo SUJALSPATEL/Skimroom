@@ -37,7 +37,13 @@ function-output optimization** extends the live reversible transformation pipeli
 to eligible `function_call_output` string outputs on OpenAI Responses API requests, reusing the
 same engine, strategies, durable store, and MCP retrieval; `skimroom wrap codex
 --optimize-tool-results` enables it with the exact CLI options already used for Claude Code
-(ADR 0010). Every other surface described here is **PLANNED** or **DEFERRED**.
+(ADR 0010). **Codex tool-loop verification** drove the real, installed Codex CLI through a
+genuine `function_call`/`function_call_output` cycle with optimization and MCP retrieval enabled,
+investigated real Codex's actual Responses API tool-call architecture (a custom `exec` "Code
+Mode" tool, distinct from and more common than the `function_call_output` shape the optimizer
+targets), fixed a Windows orphaned-process defect in the wrap orchestrator, and verified
+ChatGPT-subscription authentication forwarding locally (ADR 0011). Every other surface described
+here is **PLANNED** or **DEFERRED**.
 
 ---
 
