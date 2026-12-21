@@ -94,12 +94,7 @@ status` classification (raw output discarded, `auth.json` never read); read-only
   - Doctor Codex diagnostics, a six-combination cross-platform CI matrix (Ubuntu/Windows/macOS x
     Node 22/24), real-platform wrapper integration tests, and a durable-storage fsync-bound
     concurrency test timeout fix.
-
----
-
-## IMPLEMENTED (current branch: `openai-function-output-optimization`)
-
-- **OpenAI Responses function-call-output optimization (ADR 0010).** Extends the live,
+- **OpenAI Responses function-call-output optimization (merged, ADR 0010).** Extends the live,
   reversible transformation pipeline from ADR 0007 to OpenAI Responses API requests, reusing the
   exact same engine, strategies, thresholds, durable store, and MCP retrieval — no new
   compression algorithm, no duplicated classification logic.
@@ -137,22 +132,63 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 
 ---
 
+## IMPLEMENTED (current branch: `codex-tool-loop-verification`)
+
+- **Codex full tool-loop verification and proxy hardening (ADR 0011).**
+  - Investigated the actual real Codex 0.172.0 Responses API request shape by direct capture:
+    discovered Codex declares no top-level `tools` array; tool metadata is embedded via an
+    `additional_tools` input item, and the model's default execution path is a single custom
+    freeform `exec` tool ("Code Mode") that runs real JavaScript in a real sandboxed V8 isolate.
+    Real shell execution (`exec_command`) and real MCP tool calls are both invoked as nested
+    `tools.xxx(...)` calls inside that sandbox, and their results return as
+    `custom_tool_call_output` items (an array of `input_text` blocks), not `function_call_output`.
+    `function_call`/`function_call_output` -- what the OpenAI transformer targets -- is still
+    genuinely produced by real Codex for calls its own router resolves outside Code Mode,
+    confirmed by capturing a real two-turn exchange.
+  - `test/codex-real-cli.test.ts`: new opt-in real-CLI test driving a genuine
+    `function_call`/`function_call_output` cycle with `--optimize-tool-results` and durable
+    storage enabled, followed by a separately spawned MCP client connecting against the same
+    directory -- real Codex originates every request; nothing is hand-constructed.
+  - `test/codex-subscription-auth-probe.test.ts`: new opt-in probe
+    (`SKIMROOM_RUN_CODEX_SUBSCRIPTION_AUTH_PROBE=1`) verifying, against a real
+    ChatGPT-authenticated Codex installation and a loopback-only mock, that an authentication
+    header reaches the mock and is forwarded unaltered, without ever printing, logging, or
+    persisting its value, and without contacting the live OpenAI API.
+  - `src/agents/wrap.ts` fix: a genuine orphaned-process defect was found and fixed --
+    `child.kill("SIGKILL")` on a Windows `.cmd`-shim-spawned agent (for example `codex.cmd`) only
+    terminated the intermediate `cmd.exe` wrapper, leaving the real agent executable running.
+    `forceKillProcessTree()` now uses `taskkill /T /F` on Windows in the existing `signalGraceMs`
+    force-kill path.
+  - Investigated real OS command execution (`exec_command`) in an isolated test `CODEX_HOME`:
+    confirmed blocked by Windows's "elevated" sandbox backend, which requires machine-wide,
+    per-`CODEX_HOME` administrator provisioning not present for a disposable test home. No
+    bypass/danger flag was used to route around this; it is reported as an environment
+    limitation, not fixed or faked.
+  - WebSocket conclusion: every real-CLI request in this milestone (observe-only, optimized, and
+    the auth probe) was forwarded correctly over the existing HTTP/SSE proxy; WebSocket transport
+    is confirmed not required for the tested Codex workflows.
+  - Documentation: ADR 0011.
+
+---
+
 ## IN PROGRESS
 
-- Nothing open. OpenAI function-output optimization is implemented on
-  `openai-function-output-optimization`; pending review and merge to `main`.
+- Nothing open. Codex tool-loop verification and the orphan-process fix are implemented on
+  `codex-tool-loop-verification`; pending review and merge to `main`.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Request-level verification of Codex authentication modes (ADR 0009).** Exercise wrapped
-   real Codex CLI sessions against live OpenAI endpoints to verify each supported auth path,
-   especially ChatGPT-subscription sign-in preserved via `requires_openai_auth` through the local
-   HTTP proxy. Until then that path is preserved but not claimed as verified.
-2. **WebSocket proxy evaluation.** Only if real Codex usage requires WebSocket transport to
-   `openai_base_url`: design and test a transparent WebSocket proxy separately before enabling
-   WebSockets in any provider configuration.
+1. **Extend optimization to `custom_tool_call_output` (ADR 0011 finding).** Real Codex's default
+   Code-Mode shell/MCP execution path returns results as `custom_tool_call_output` (an array of
+   `input_text` blocks), which the current OpenAI transformer does not examine. This is the
+   dominant real-world shape and the clearest concrete next milestone; it needs its own
+   eligibility design (array-of-blocks output, marker placement across blocks) rather than a
+   quick patch to the existing `function_call_output` transformer.
+2. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
+   (ADR 0011); only revisit if a real Codex usage pattern is found that requires WebSocket
+   transport to `openai_base_url`.
 3. **Real Codex CLI coverage of the function-output optimization path.** The opt-in real-CLI
    suite (`test/codex-real-cli.test.ts`) currently verifies observe-only routing and MCP
    registration; extending it to a real multi-turn `function_call`/`function_call_output` cycle
