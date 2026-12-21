@@ -1099,8 +1099,14 @@ export class LocalProxy {
     const adapter = this.config.provider;
     const route = adapter.matchRoute(state.method, target.pathname);
     if (route === undefined) {
+      // Route paths may be literal (Anthropic/OpenAI) or templated
+      // placeholders (Gemini's `/{version}/models/{model}:action`), so a
+      // route match for method-rejection purposes always goes through the
+      // adapter's own matcher with the candidate's declared method, never a
+      // literal string comparison against `target.pathname`.
       const matchingRoute = adapter.routes.find(
-        (candidate) => candidate.path === target.pathname,
+        (candidate) =>
+          adapter.matchRoute(candidate.method, target.pathname) !== undefined,
       );
       if (matchingRoute !== undefined) {
         state.endpoint = matchingRoute.path;

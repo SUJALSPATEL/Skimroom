@@ -305,6 +305,24 @@ describe("LocalProxy: Gemini forwarding", () => {
     expect(countTokens.statusCode).toBe(404);
     expect(upstream.requests).toHaveLength(0);
   });
+
+  it("rejects a wrong method on a valid generateContent path with 405 and Allow, not 404", async () => {
+    const upstream = await startMockUpstream();
+    upstreams.push(upstream);
+    const { proxy, url } = await startTestProxy(upstream.url, {
+      provider: geminiAdapter,
+    });
+    proxies.push(proxy);
+
+    const response = await proxyRequest(url, {
+      method: "GET",
+      path: "/v1beta/models/gemini-2.0-flash:generateContent",
+      headers: geminiHeaders(),
+    });
+    expect(response.statusCode).toBe(405);
+    expect(response.headers.allow).toBe("POST");
+    expect(upstream.requests).toHaveLength(0);
+  });
 });
 
 async function waitForRecord(

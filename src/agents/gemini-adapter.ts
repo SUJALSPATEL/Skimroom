@@ -122,6 +122,11 @@ function prepareGeminiSession(context: AgentSessionContext): AgentSessionResult 
     envOverrides: {
       GOOGLE_GEMINI_BASE_URL: proxyUrl,
       [homeVar]: files.homeDirectory,
+      // Some Gemini CLI versions resolve their config/settings directory via
+      // GEMINI_CLI_HOME instead of (or in addition to) the OS home variable;
+      // set both so session isolation holds regardless of which one a given
+      // CLI version actually reads. Unused by a CLI that reads neither.
+      GEMINI_CLI_HOME: files.homeDirectory,
     },
     cleanup: files.cleanup,
     modeLabel: optimizeToolResults

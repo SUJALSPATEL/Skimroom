@@ -321,12 +321,16 @@ export function createGeminiFunctionResponseTransformer(
       if (!Array.isArray(contents)) {
         return unchangedOutcome(Math.max(0, performance.now() - started));
       }
-      if (hasInexactNumber(parsed)) {
-        return unchangedOutcome(Math.max(0, performance.now() - started));
-      }
 
       let result: AnalysisResult;
       try {
+        // `hasInexactNumber` recurses over the full parsed body; a
+        // pathologically deep structure could exhaust the call stack. That
+        // check is covered by the same fail-open guarantee as the rest of
+        // the analysis, so it runs inside this try as well.
+        if (hasInexactNumber(parsed)) {
+          return unchangedOutcome(Math.max(0, performance.now() - started));
+        }
         result = await analyzeAndTransform(parsed, contents, config, request.signal);
       } catch {
         // Fail open: any unexpected error preserves the original bytes.
