@@ -38,6 +38,7 @@ import {
   readCodexLoginStatus,
 } from "./agents/codex.js";
 import { inspectCodexConfiguration, resolveCodexHome } from "./agents/codex-config.js";
+import { findGeminiExecutable, probeGeminiCommand } from "./agents/gemini.js";
 import { inspectStoragePath } from "./agents/wrap.js";
 import { SKIMROOM_STORAGE_DIR_ENV } from "./mcp/config.js";
 import { anthropicAdapter } from "./providers/anthropic.js";
@@ -574,6 +575,90 @@ async function checkCodex(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
   return checks;
 }
 
+async function checkGemini(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
+  const env = runtime.env ?? process.env;
+  const platform = runtime.platform ?? process.platform;
+  const checks: DoctorCheck[] = [];
+
+  // ---- Executable discovery and version -----------------------------------
+  const executable = findGeminiExecutable({ env, platform });
+  if (executable === undefined) {
+    checks.push({
+      status: "NOT CONFIGURED",
+      label: "Gemini CLI executable",
+      detail: "`gemini` was not found on PATH; the Gemini integration is optional",
+      hints: [
+        "Install the Gemini CLI and make sure `gemini --version` runs in this terminal to use `skimroom wrap gemini`.",
+      ],
+    });
+  } else {
+    checks.push({
+      status: "PASS",
+      label: "Gemini CLI executable",
+      detail: executable.path,
+    });
+    const versionProbe = await probeGeminiCommand(executable, ["--version"], env, 5_000);
+    if (versionProbe.kind !== "ok") {
+      checks.push({
+        status: "FAIL",
+        label: "Gemini CLI version",
+        detail: `--version failed (${versionProbe.reason})`,
+        hints: ["Check that the Gemini CLI installation is complete and runnable."],
+      });
+    } else {
+      const version = sanitizeVersionLine(versionProbe.stdout);
+      checks.push({
+        status: version === undefined ? "WARNING" : "PASS",
+        label: "Gemini CLI version",
+        detail: version ?? "`gemini --version` succeeded but the version could not be parsed",
+      });
+    }
+  }
+
+  // ---- Authentication (API-key mode only; no secret is ever read) ---------
+  const hasApiKey = (env["GEMINI_API_KEY"] ?? "").trim().length > 0;
+  if (hasApiKey) {
+    checks.push({
+      status: "PASS",
+      label: "Gemini authentication",
+      detail: "GEMINI_API_KEY environment variable",
+      hints: [
+        "Vertex AI and Google sign-in (OAuth) are not supported by this integration.",
+      ],
+    });
+  } else {
+    checks.push({
+      status: "NOT CONFIGURED",
+      label: "Gemini authentication",
+      detail: "GEMINI_API_KEY is not set; this integration supports API-key authentication only",
+      hints: ["Set GEMINI_API_KEY before running `skimroom wrap gemini`."],
+    });
+  }
+
+  // ---- Session MCP integration compatibility ------------------------------
+  const storageConfigured = (env[SKIMROOM_STORAGE_DIR_ENV] ?? "").trim().length > 0;
+  if (storageConfigured) {
+    checks.push({
+      status: "PASS",
+      label: "Gemini MCP integration",
+      detail:
+        'wrap gemini will share the configured durable storage and register the "skimroom-mcp" MCP server for the session only, in a disposable session-scoped home directory',
+    });
+  } else {
+    checks.push({
+      status: "NOT CONFIGURED",
+      label: "Gemini MCP integration",
+      detail:
+        "no durable storage configured; observe-only wrap gemini works without retrieval, but the Skimroom MCP server is not registered",
+      hints: [
+        "Pass --storage-dir <directory> to `skimroom wrap gemini` or set SKIMROOM_STORAGE_DIR to enable MCP retrieval.",
+      ],
+    });
+  }
+
+  return checks;
+}
+
 async function checkProxy(runtime: DoctorRuntime): Promise<{
   readonly checks: DoctorCheck[];
   readonly host: string;
@@ -825,6 +910,7 @@ export async function buildDoctorReport(runtime: DoctorRuntime): Promise<DoctorR
   const claude = await checkClaude(runtime);
   const auth = await checkAuth(runtime);
   const codex = await checkCodex(runtime);
+  const gemini = await checkGemini(runtime);
   const proxy = await checkProxy(runtime);
   const storage = checkStorage(runtime);
   const cliEntrypointOk = installation.some(
@@ -837,6 +923,7 @@ export async function buildDoctorReport(runtime: DoctorRuntime): Promise<DoctorR
     { title: "Claude Code", checks: claude },
     { title: "Authentication compatibility", checks: auth },
     { title: "Codex", checks: codex },
+    { title: "Gemini CLI", checks: gemini },
     { title: "Proxy readiness", checks: proxy.checks },
     { title: "Durable storage", checks: storage },
     { title: "MCP integration", checks: mcp },

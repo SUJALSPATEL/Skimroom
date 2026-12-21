@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { buildAgentSpawnCommand, type AgentAdapter } from "./adapter.js";
 import { buildClaudeSessionArgs, createClaudeAdapter } from "./claude-adapter.js";
 import { createCodexAdapter } from "./codex-adapter.js";
+import { createGeminiAgentAdapter } from "./gemini-adapter.js";
 import { buildSkimroomMcpServerEntry } from "./session.js";
 import { SKIMROOM_STORAGE_DIR_ENV } from "../mcp/config.js";
 import { ProxyConfigurationError, ProxyStartupError } from "../proxy/errors.js";
@@ -166,17 +167,19 @@ export interface WrapArguments {
 export const WRAP_USAGE = `Usage:
   skimroom wrap claude [options] [-- <claude arguments>]
   skimroom wrap codex [options] [-- <codex arguments>]
+  skimroom wrap gemini [options] [-- <gemini arguments>]
 
-Runs Claude Code or Codex for one session behind a programmatically managed
-Skimroom local proxy. The proxy, routing settings, and MCP registration exist
-only for the lifetime of the wrapped session; no agent configuration file is
-modified.
+Runs Claude Code, Codex, or Gemini CLI for one session behind a
+programmatically managed Skimroom local proxy. The proxy, routing settings,
+and MCP registration exist only for the lifetime of the wrapped session; no
+agent configuration file is modified.
 
 Options:
   --optimize-tool-results Enable opt-in live optimization of eligible content
                           before forwarding: Anthropic tool_result strings on
                           Claude Code, OpenAI function_call_output strings on
-                          Codex. Both default to observe-only.
+                          Codex, Gemini functionResponse.response.output
+                          strings on Gemini CLI. All default to observe-only.
   --storage-dir <path>    Durable directory shared by the proxy and the
                           Skimroom MCP server; required for reversible log
                           compaction (relative paths resolve from the current
@@ -1117,6 +1120,25 @@ export async function runWrapCodex(
   return runWrapSession(createCodexAdapter(), parsed.options, io, runtime);
 }
 
+/**
+ * Runs `skimroom wrap gemini` and resolves with the exit code to report to
+ * Skimroom's caller. Gemini CLI runs observe-only by default; Gemini API
+ * requests are forwarded unchanged unless `--optimize-tool-results` is set.
+ */
+export async function runWrapGemini(
+  args: readonly string[],
+  io: WrapIO,
+  runtime: WrapRuntime,
+): Promise<number> {
+  const parsed = parseWrapArguments(args);
+  if (!parsed.ok) {
+    io.writeError(`skimroom: ${parsed.error}\n`);
+    io.writeError(WRAP_USAGE);
+    return 1;
+  }
+  return runWrapSession(createGeminiAgentAdapter(), parsed.options, io, runtime);
+}
+
 /** Runtime hooks accepted by the CLI when invoking `wrap` (superset of WrapRuntime). */
 export interface WrapCliRuntime extends WrapRuntime {
   /** Test hook: override the resolved Skimroom CLI entrypoint used for MCP. */
@@ -1178,10 +1200,10 @@ export function runWrapCommand(
     io.write(WRAP_USAGE);
     return 0;
   }
-  if (target !== "claude" && target !== "codex") {
+  if (target !== "claude" && target !== "codex" && target !== "gemini") {
     io.writeError(`skimroom: unsupported wrap target "${target}"\n`);
     io.writeError(
-      'Only "claude" and "codex" are supported: skimroom wrap <claude|codex> [options] [-- <agent args>]\n',
+      'Only "claude", "codex", and "gemini" are supported: skimroom wrap <claude|codex|gemini> [options] [-- <agent args>]\n',
     );
     return 1;
   }
@@ -1196,7 +1218,11 @@ export function runWrapCommand(
       : {}),
     ...(runtime.platform === undefined ? { platform: process.platform } : {}),
   };
-  return target === "claude"
-    ? runWrapClaude(rest, io, fullRuntime)
-    : runWrapCodex(rest, io, fullRuntime);
+  if (target === "claude") {
+    return runWrapClaude(rest, io, fullRuntime);
+  }
+  if (target === "codex") {
+    return runWrapCodex(rest, io, fullRuntime);
+  }
+  return runWrapGemini(rest, io, fullRuntime);
 }
