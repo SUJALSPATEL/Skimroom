@@ -138,18 +138,38 @@ describe("parseCodexWrapArguments", () => {
     });
   });
 
-  it("rejects Anthropic optimization and base-url override flags for Codex", () => {
-    for (const args of [
-      ["--optimize-tool-results"],
-      ["--tool-result-strategies", "json-compaction"],
-      ["--tool-result-min-bytes", "100"],
-      ["--override-base-url"],
-    ]) {
-      const parsed = parseCodexWrapArguments(args);
-      expect(parsed.ok).toBe(false);
-      if (parsed.ok) continue;
-      expect(parsed.error).toContain("observe-only");
-    }
+  it("accepts --optimize-tool-results and its companion flags for Codex", () => {
+    const parsed = parseCodexWrapArguments([
+      "--optimize-tool-results",
+      "--tool-result-strategies",
+      "json-compaction",
+      "--tool-result-min-bytes",
+      "100",
+    ]);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.options).toMatchObject({
+      optimizeToolResults: true,
+      strategies: ["json-compaction"],
+      minInputBytes: 100,
+    });
+  });
+
+  it("rejects --override-base-url, which is Claude-specific", () => {
+    const parsed = parseCodexWrapArguments(["--override-base-url"]);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.error).toContain("--override-provider");
+  });
+
+  it("rejects tool-result options without --optimize-tool-results", () => {
+    const parsed = parseCodexWrapArguments([
+      "--tool-result-strategies",
+      "json-compaction",
+    ]);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.error).toContain("--optimize-tool-results");
   });
 
   it("rejects unknown options with a Codex-specific hint and option-like values", () => {
@@ -576,6 +596,113 @@ describe("skimroom wrap codex proxy routing, storage, and lifecycle", () => {
     expect(response.status).toBe(200);
     expect(response.body).toContain("resp_1");
     expect(response.body).not.toContain("sk-test-openai-dummy");
+  }, 30_000);
+
+  it("optimizes an eligible function_call_output when --optimize-tool-results is enabled", async () => {
+    const sandbox = makeSandbox();
+    const upstream = await startUpstream();
+    const cliEntry = makeCliEntry(sandbox);
+    const repetitiveLog = Array.from(
+      { length: 120 },
+      (_, index) =>
+        `2026-01-01T00:00:${String(index % 60).padStart(2, "0")}Z worker polled queue-depth=0 inflight=0 retries=0`,
+    ).join("\n");
+    const requestBody = JSON.stringify({
+      model: "gpt-5",
+      input: [
+        { type: "function_call", call_id: "call_1", name: "run", arguments: "{}" },
+        { type: "function_call_output", call_id: "call_1", output: repetitiveLog },
+      ],
+      stream: false,
+    });
+    const bodyPath = join(sandbox.root, "request-body.json");
+    writeFileSync(bodyPath, requestBody, "utf8");
+    const storage = join(sandbox.root, ".skimroom");
+    const { io, stdout } = capture();
+    const code = await runWrapCodex(
+      [
+        "--upstream-url",
+        upstream.url,
+        "--storage-dir",
+        "./.skimroom",
+        "--optimize-tool-results",
+        "--",
+        "exec",
+        "--skip-git-repo-check",
+      ],
+      io,
+      {
+        env: sandbox.env({
+          MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+          MOCK_CODEX_LOGIN_EXIT: "1",
+          OPENAI_API_KEY: "sk-test-openai-dummy",
+          MOCK_CODEX_REQUEST_BODY: bodyPath,
+        }),
+        cwd: sandbox.root,
+        cliEntrypoint: cliEntry,
+      },
+    );
+    expect(code).toBe(0);
+    const output = stdout.join("");
+    expect(output).toContain(`✓ Durable storage ready (${storage})`);
+    expect(output).toContain("Mode: Function-output optimization (live)");
+
+    expect(upstream.requests).toHaveLength(1);
+    const forwarded = upstream.requests[0];
+    const forwardedBody = JSON.parse(forwarded?.body.toString("utf8") ?? "{}") as {
+      input: { type: string; output?: string }[];
+    };
+    const deliveredOutput = forwardedBody.input[1]?.output ?? "";
+    expect(deliveredOutput).not.toBe(repetitiveLog);
+    expect(deliveredOutput).toContain("[Skimroom Context Notice]");
+    expect(deliveredOutput).toMatch(/skimroom:\/\/v1\/[0-9a-f]{64}/);
+    // The function_call item (the model's own tool invocation) is untouched.
+    expect(forwardedBody.input[0]).toEqual(
+      (JSON.parse(requestBody) as { input: unknown[] }).input[0],
+    );
+  }, 30_000);
+
+  it("stays observe-only without --optimize-tool-results even with storage configured", async () => {
+    const sandbox = makeSandbox();
+    const upstream = await startUpstream();
+    const cliEntry = makeCliEntry(sandbox);
+    const repetitiveLog = Array.from(
+      { length: 120 },
+      (_, index) =>
+        `2026-01-01T00:00:${String(index % 60).padStart(2, "0")}Z worker polled queue-depth=0 inflight=0 retries=0`,
+    ).join("\n");
+    const requestBody = JSON.stringify({
+      model: "gpt-5",
+      input: [{ type: "function_call_output", call_id: "call_1", output: repetitiveLog }],
+      stream: false,
+    });
+    const bodyPath = join(sandbox.root, "request-body.json");
+    writeFileSync(bodyPath, requestBody, "utf8");
+    const { io } = capture();
+    const code = await runWrapCodex(
+      [
+        "--upstream-url",
+        upstream.url,
+        "--storage-dir",
+        "./.skimroom",
+        "--",
+        "exec",
+        "--skip-git-repo-check",
+      ],
+      io,
+      {
+        env: sandbox.env({
+          MOCK_CODEX_LOGIN_STATUS: "Not logged in",
+          MOCK_CODEX_LOGIN_EXIT: "1",
+          OPENAI_API_KEY: "sk-test-openai-dummy",
+          MOCK_CODEX_REQUEST_BODY: bodyPath,
+        }),
+        cwd: sandbox.root,
+        cliEntrypoint: cliEntry,
+      },
+    );
+    expect(code).toBe(0);
+    expect(upstream.requests[0]?.body.toString("utf8")).toBe(requestBody);
   }, 30_000);
 
   it("propagates the child exit code and always stops the proxy", async () => {

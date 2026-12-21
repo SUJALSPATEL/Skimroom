@@ -384,7 +384,8 @@ async function preflightCodex(
 }
 
 function prepareCodexSession(context: AgentSessionContext): AgentSessionResult {
-  const { proxyUrl, mcpServer, forwardedArgs, sessionState } = context;
+  const { proxyUrl, mcpServer, forwardedArgs, sessionState, optimizeToolResults } =
+    context;
   const state =
     typeof sessionState === "object" && sessionState !== null
       ? (sessionState as { auth?: unknown })
@@ -401,7 +402,9 @@ function prepareCodexSession(context: AgentSessionContext): AgentSessionResult {
   });
   const preLaunchNotes: string[] = [
     "session configuration is passed to Codex only through -c/--config overrides; CODEX_HOME, ~/.codex/config.toml, project .codex/config.toml, existing MCP servers, and shell profiles are not modified.",
-    "OpenAI Responses API requests are forwarded unchanged in observe-only mode; Anthropic tool-result transformations are not applied to Codex traffic.",
+    optimizeToolResults
+      ? "Eligible plain-string function_call_output values on Responses API requests may be optimized before forwarding; every other item type, array-valued output, and unrelated request field is forwarded unchanged. Anthropic tool-result transformations are never applied to Codex traffic."
+      : "OpenAI Responses API requests are forwarded unchanged in observe-only mode; Anthropic tool-result transformations are not applied to Codex traffic.",
   ];
   if (auth.mode === "env-key") {
     preLaunchNotes.push(
@@ -416,7 +419,9 @@ function prepareCodexSession(context: AgentSessionContext): AgentSessionResult {
     ok: true,
     args,
     cleanup: () => undefined,
-    modeLabel: "Observe-only (no transformations)",
+    modeLabel: optimizeToolResults
+      ? "Function-output optimization (live)"
+      : "Observe-only (no transformations)",
     preLaunchNotes,
     routingLines: [
       'Codex is started with a session-only model provider ("skimroom") pointing at the proxy address above and supports_websockets=false, so requests use HTTP streaming through the local Responses API proxy. Existing model, approval, and sandbox settings are preserved; forwarded arguments follow the session overrides unchanged. Skimroom does not modify Codex configuration files and does not intercept other Codex processes.\n',
@@ -431,7 +436,7 @@ export function createCodexAdapter(): AgentAdapter {
     displayName: "Codex",
     providerName: "OpenAI",
     provider: openAiAdapter,
-    supportsToolResultOptimization: false,
+    supportsToolResultOptimization: true,
     preflight: preflightCodex,
     session: prepareCodexSession,
     unsafeShimMessage: (executablePath) =>
