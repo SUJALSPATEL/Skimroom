@@ -653,7 +653,7 @@ async function checkGemini(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
       detail:
         "no durable storage configured; observe-only wrap gemini works without retrieval, but the Skimroom MCP server is not registered",
       hints: [
-        "Pass --storage-dir <directory> to `skimroom wrap gemini` or set SKIMROOM_STORAGE_DIR to enable MCP retrieval.",
+        "Set SKIMROOM_STORAGE_DIR to enable MCP retrieval, or pass --optimize-tool-results --storage-dir <directory> to `skimroom wrap gemini` (--storage-dir alone is rejected without --optimize-tool-results).",
       ],
     });
   }

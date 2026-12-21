@@ -162,9 +162,16 @@ describe.skipIf(!enabled)("Real Gemini CLI integration (opt-in, loopback only)",
     directories.push(directory);
     mcpServerScript(directory);
 
+    const stderrLines: string[] = [];
     const code = await runWrapGemini(
       ["--upstream-url", upstream.url, "--", "-p", "Say hello using the echo tool."],
-      { write: () => undefined, writeError: () => undefined, isTTY: false },
+      {
+        write: () => undefined,
+        writeError: (message) => {
+          stderrLines.push(message);
+        },
+        isTTY: false,
+      },
       {
         env: {
           ...process.env,
@@ -177,6 +184,17 @@ describe.skipIf(!enabled)("Real Gemini CLI integration (opt-in, loopback only)",
     );
 
     if (requests.length === 0) {
+      // Every Skimroom-side preflight/session failure message is prefixed
+      // "skimroom:" (see src/agents/wrap.ts); a wrapper-side bug (for
+      // example a missing cliEntrypoint, a storage/session setup error) is
+      // never an honest "the installed CLI diverged from our assumptions"
+      // limitation and must fail the test loudly rather than pass silently.
+      const wrapperFailed = stderrLines.some((line) => line.includes("skimroom:"));
+      if (wrapperFailed) {
+        throw new Error(
+          `Skimroom's own wrapper failed before the real Gemini CLI could send a request (not an environment limitation):\n${stderrLines.join("")}`,
+        );
+      }
       console.log(
         "skip: the installed Gemini CLI did not send a request through the proxy; this environment's Gemini CLI version/flags could not be verified against this test's assumptions",
       );
