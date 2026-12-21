@@ -134,6 +134,44 @@ export interface FunctionOutputOutcomeRecord {
 }
 
 /**
+ * Bounded counts of Gemini `functionResponse.response.output` parts that were
+ * structurally ineligible for optimization. Tracked separately because Gemini
+ * nests the output a level deeper (`parts[].functionResponse.response.output`)
+ * and `response` may carry other fields or a non-string `output`.
+ */
+export interface IneligibleFunctionResponseCounts {
+  /** `functionResponse.response` present but with no `output` field. */
+  readonly missingOutput: number;
+  /** `output` present but not a plain string (structured/multimodal data). */
+  readonly nonStringOutput: number;
+  /** String outputs with an unsupported or unclassifiable content shape. */
+  readonly unsupported: number;
+  /** Eligible strings shorter than the configured minimum input size. */
+  readonly belowMinInputBytes: number;
+  /** Strings that already contain a Skimroom optimization marker/reference. */
+  readonly alreadyOptimized: number;
+}
+
+/**
+ * Content-free outcome for one eligible Gemini `functionResponse` part.
+ *
+ * `contentIndex`/`partIndex` identify the part's position within the
+ * request's `contents` array without revealing content.
+ */
+export interface FunctionResponseOutcomeRecord {
+  readonly contentIndex: number;
+  readonly partIndex: number;
+  readonly status: "optimized" | "skipped";
+  readonly strategy?: ToolResultTransformationStrategy;
+  readonly originalBytes: number;
+  readonly optimizedBytes?: number;
+  readonly bytesSaved?: number;
+  readonly skipReason?: ToolResultSkipReason;
+  readonly originalRetained?: boolean;
+  readonly retrievalReferenceAvailable?: boolean;
+}
+
+/**
  * Content-free summary of one request's live transformation stage. No tool
  * output, optimized output, notice text, reference, header, or credential is
  * ever included. `kind` distinguishes the Anthropic Messages `tool_result`
@@ -173,6 +211,23 @@ export type ProxyTransformationRecord =
       /** Forwarded request body size, present only when a rewrite occurred. */
       readonly requestBytesAfter?: number;
       /** Total delivered bytes saved across optimized function outputs. */
+      readonly bytesSaved?: number;
+    }
+  | {
+      readonly kind: "function-responses";
+      readonly examinedFunctionResponses: number;
+      readonly ineligibleFunctionResponses: IneligibleFunctionResponseCounts;
+      readonly eligibleFunctionResponses: number;
+      readonly optimizedFunctionResponses: number;
+      /** Per-part outcomes for eligible parts, bounded and in request order. */
+      readonly outcomes: readonly FunctionResponseOutcomeRecord[];
+      /** True when `outcomes` omits additional eligible parts beyond the bound. */
+      readonly outcomesTruncated: boolean;
+      /** Wall-clock duration of the transformation stage. */
+      readonly durationMs: number;
+      /** Forwarded request body size, present only when a rewrite occurred. */
+      readonly requestBytesAfter?: number;
+      /** Total delivered bytes saved across optimized function responses. */
       readonly bytesSaved?: number;
     };
 

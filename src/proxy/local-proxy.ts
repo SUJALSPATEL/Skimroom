@@ -23,6 +23,7 @@ import { performance } from "node:perf_hooks";
 import { anthropicAdapter } from "../providers/anthropic.js";
 import { createAnthropicToolResultTransformer } from "../providers/anthropic-transform.js";
 import { createOpenAiFunctionOutputTransformer } from "../providers/openai-transform.js";
+import { createGeminiFunctionResponseTransformer } from "../providers/gemini-transform.js";
 import {
   sanitizeDownstreamResponseHeaders,
   type OutgoingHeaders,
@@ -856,6 +857,8 @@ export class LocalProxy {
       this.transformer = createAnthropicToolResultTransformer(effectiveConfig);
     } else if (this.config.provider.id === "openai") {
       this.transformer = createOpenAiFunctionOutputTransformer(effectiveConfig);
+    } else if (this.config.provider.id === "gemini") {
+      this.transformer = createGeminiFunctionResponseTransformer(effectiveConfig);
     }
   }
 
@@ -868,6 +871,9 @@ export class LocalProxy {
     }
     if (this.config.provider.id === "openai") {
       return createOpenAiFunctionOutputTransformer(config);
+    }
+    if (this.config.provider.id === "gemini") {
+      return createGeminiFunctionResponseTransformer(config);
     }
     return undefined;
   }
