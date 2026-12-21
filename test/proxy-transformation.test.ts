@@ -142,9 +142,21 @@ function enabledOptions(
   };
 }
 
+/** Narrows a transformation record to the Anthropic tool-results shape these tests expect. */
+function toolResults(
+  record: ProxyTransformationRecord | undefined,
+): Extract<ProxyTransformationRecord, { readonly kind: "tool-results" }> | undefined {
+  if (record === undefined) {
+    return undefined;
+  }
+  expect(record.kind).toBe("tool-results");
+  return record as Extract<ProxyTransformationRecord, { readonly kind: "tool-results" }>;
+}
+
 function singleOutcome(record: ProxyTransformationRecord | undefined) {
-  expect(record?.outcomes).toHaveLength(1);
-  return record?.outcomes[0];
+  const narrowed = toolResults(record);
+  expect(narrowed?.outcomes).toHaveLength(1);
+  return narrowed?.outcomes[0];
 }
 
 describe("LocalProxy: live tool-result optimization", () => {
@@ -181,8 +193,8 @@ describe("LocalProxy: live tool-result optimization", () => {
     const record = proxy.records[0];
     expect(record?.optimizationMode).toBe("tool-results");
     expect(record?.transformed).toBe(false);
-    expect(record?.transformation?.examinedToolResults).toBe(0);
-    expect(record?.transformation?.eligibleToolResults).toBe(0);
+    expect(toolResults(record?.transformation)?.examinedToolResults).toBe(0);
+    expect(toolResults(record?.transformation)?.eligibleToolResults).toBe(0);
   });
 
   it("compacts pretty JSON tool results before forwarding, with no notice", async () => {
@@ -213,9 +225,11 @@ describe("LocalProxy: live tool-result optimization", () => {
     const record = proxy.records[0];
     expect(record?.transformed).toBe(true);
     expect(record?.optimizationMode).toBe("tool-results");
-    expect(record?.transformation?.optimizedToolResults).toBe(1);
-    expect(record?.transformation?.requestBytesAfter).toBe(forwarded?.body.length);
-    expect(record?.transformation?.bytesSaved).toBeGreaterThan(0);
+    expect(toolResults(record?.transformation)?.optimizedToolResults).toBe(1);
+    expect(toolResults(record?.transformation)?.requestBytesAfter).toBe(
+      forwarded?.body.length,
+    );
+    expect(toolResults(record?.transformation)?.bytesSaved).toBeGreaterThan(0);
     const outcome = singleOutcome(record?.transformation);
     expect(outcome).toMatchObject({
       status: "optimized",
@@ -439,10 +453,12 @@ describe("LocalProxy: live tool-result optimization", () => {
     expect(resentLog).toBe(historyLog);
     expect(captured.messages[1]).toEqual(logToolResultMessage(log).messages[1]);
     const record = proxy.records[1];
-    expect(record?.transformation?.examinedToolResults).toBe(2);
-    expect(record?.transformation?.ineligibleToolResults.alreadyOptimized).toBe(1);
-    expect(record?.transformation?.optimizedToolResults).toBe(1);
-    expect(record?.transformation?.outcomes[0]).toMatchObject({
+    expect(toolResults(record?.transformation)?.examinedToolResults).toBe(2);
+    expect(
+      toolResults(record?.transformation)?.ineligibleToolResults.alreadyOptimized,
+    ).toBe(1);
+    expect(toolResults(record?.transformation)?.optimizedToolResults).toBe(1);
+    expect(toolResults(record?.transformation)?.outcomes[0]).toMatchObject({
       messageIndex: 4,
       status: "optimized",
       strategy: "json-compaction",
@@ -607,10 +623,10 @@ describe("LocalProxy: live tool-result optimization", () => {
     const response = await proxyRequest(url, { headers: anthropicHeaders(), body: raw });
     expect(response.statusCode).toBe(200);
     const record = proxy.records[0];
-    expect(record?.transformation?.optimizedToolResults).toBe(70);
-    expect(record?.transformation?.outcomes).toHaveLength(64);
-    expect(record?.transformation?.outcomesTruncated).toBe(true);
-    expect(record?.transformation?.eligibleToolResults).toBe(70);
+    expect(toolResults(record?.transformation)?.optimizedToolResults).toBe(70);
+    expect(toolResults(record?.transformation)?.outcomes).toHaveLength(64);
+    expect(toolResults(record?.transformation)?.outcomesTruncated).toBe(true);
+    expect(toolResults(record?.transformation)?.eligibleToolResults).toBe(70);
     expect(JSON.stringify(record)).not.toContain("padding");
   });
 

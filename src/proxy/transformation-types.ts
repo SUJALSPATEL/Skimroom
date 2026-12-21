@@ -37,23 +37,36 @@ export interface TransformationRequest {
  * buffer; the proxy forwards `body` verbatim. `outputBytes` is the byte
  * length of the content that replaces the original tool result(s), including
  * any preserved whitespace of the surrounding body.
+ *
+ * Parametrized by the specific record variant (for example the Anthropic
+ * `"tool-results"` shape or the OpenAI `"function-outputs"` shape) so each
+ * transformer's own module sees its narrowed fields directly, without a
+ * `kind` discriminant check at every call site.
  */
-export type TransformationOutcome =
+export type TransformationOutcome<
+  Record extends ProxyTransformationRecord = ProxyTransformationRecord,
+> =
   | {
       readonly kind: "transformed";
       readonly body: Buffer;
-      readonly record: ProxyTransformationRecord;
+      readonly record: Record;
     }
   | {
       readonly kind: "unchanged";
-      readonly record: ProxyTransformationRecord;
+      readonly record: Record;
     };
 
 /**
  * Provider-specific request transformer invoked by the proxy when
  * transformation mode is explicitly enabled.
+ *
+ * `Record` only ever appears in output (return) position, so a transformer
+ * bound to its specific record variant is still assignable where the proxy
+ * expects the general `ProviderRequestTransformer<ProxyTransformationRecord>`.
  */
-export interface ProviderRequestTransformer {
+export interface ProviderRequestTransformer<
+  Record extends ProxyTransformationRecord = ProxyTransformationRecord,
+> {
   /** Stable identifier, for example `anthropic-tool-results`. */
   readonly id: string;
   /** Whether this transformer can operate on the given provider route id. */
@@ -63,7 +76,17 @@ export interface ProviderRequestTransformer {
    * Implementations must never throw for malformed bodies and must return the
    * original bytes unchanged whenever no transformation applies.
    */
-  transform(body: Buffer, request: TransformationRequest): Promise<TransformationOutcome>;
+  transform(
+    body: Buffer,
+    request: TransformationRequest,
+  ): Promise<TransformationOutcome<Record>>;
+  /**
+   * Builds the record this transformer's `transform` would report had nothing
+   * been examined. Used by the proxy's fail-open path when `transform` itself
+   * throws unexpectedly, so the recorded `kind` always matches the active
+   * provider rather than defaulting to a hardcoded shape.
+   */
+  emptyRecord(durationMs: number): Record;
 }
 
 /** Explicit live tool-result transformation configuration. */

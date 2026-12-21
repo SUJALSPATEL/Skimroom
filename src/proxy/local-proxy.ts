@@ -22,6 +22,7 @@ import { performance } from "node:perf_hooks";
 
 import { anthropicAdapter } from "../providers/anthropic.js";
 import { createAnthropicToolResultTransformer } from "../providers/anthropic-transform.js";
+import { createOpenAiFunctionOutputTransformer } from "../providers/openai-transform.js";
 import {
   sanitizeDownstreamResponseHeaders,
   type OutgoingHeaders,
@@ -842,18 +843,33 @@ export class LocalProxy {
         this.storageReady = true;
       }
     }
+    const effectiveConfig =
+      this.storageReady || toolResults.storage === undefined
+        ? toolResults
+        : {
+            strategies: toolResults.strategies,
+            minInputBytes: toolResults.minInputBytes,
+            minSavingsBytes: toolResults.minSavingsBytes,
+            minSavingsRatio: toolResults.minSavingsRatio,
+          };
     if (this.config.provider.id === "anthropic") {
-      this.transformer = createAnthropicToolResultTransformer(
-        this.storageReady || toolResults.storage === undefined
-          ? toolResults
-          : {
-              strategies: toolResults.strategies,
-              minInputBytes: toolResults.minInputBytes,
-              minSavingsBytes: toolResults.minSavingsBytes,
-              minSavingsRatio: toolResults.minSavingsRatio,
-            },
-      );
+      this.transformer = createAnthropicToolResultTransformer(effectiveConfig);
+    } else if (this.config.provider.id === "openai") {
+      this.transformer = createOpenAiFunctionOutputTransformer(effectiveConfig);
     }
+  }
+
+  /** Builds the transformer for the active provider from resolved config. */
+  private createTransformerFor(
+    config: ResolvedToolResultConfig,
+  ): ProviderRequestTransformer | undefined {
+    if (this.config.provider.id === "anthropic") {
+      return createAnthropicToolResultTransformer(config);
+    }
+    if (this.config.provider.id === "openai") {
+      return createOpenAiFunctionOutputTransformer(config);
+    }
+    return undefined;
   }
 
   private async transformRequest(
@@ -888,7 +904,7 @@ export class LocalProxy {
     const effectiveTransformer =
       effectiveConfig === toolResults
         ? transformer
-        : createAnthropicToolResultTransformer(effectiveConfig);
+        : (this.createTransformerFor(effectiveConfig) ?? transformer);
     const started = performance.now();
     try {
       const outcome = await effectiveTransformer.transform(validated.body, {
@@ -916,22 +932,7 @@ export class LocalProxy {
       if (state.finalized || state.abortController.signal.aborted) {
         return original;
       }
-      const record: ProxyTransformationRecord = {
-        kind: "tool-results",
-        examinedToolResults: 0,
-        ineligibleToolResults: {
-          failed: 0,
-          nonStringContent: 0,
-          unsupported: 0,
-          belowMinInputBytes: 0,
-          alreadyOptimized: 0,
-        },
-        eligibleToolResults: 0,
-        optimizedToolResults: 0,
-        outcomes: [],
-        outcomesTruncated: false,
-        durationMs: elapsed,
-      };
+      const record = effectiveTransformer.emptyRecord(elapsed);
       state.transformation = record;
       return { body: validated.body, record };
     }

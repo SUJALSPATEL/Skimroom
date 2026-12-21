@@ -81,6 +81,46 @@ export function containsSkimroomMarker(content: string): boolean {
   return false;
 }
 
+/**
+ * Returns true when the parsed request contains a number that JavaScript can
+ * parse but not re-serialize exactly: integers beyond `Number.MAX_SAFE_INTEGER`,
+ * non-finite values, or `-0`. Rewriting a request body uses `JSON.stringify`,
+ * which would silently change those values in fields outside any replaced
+ * content, so a provider transformer must leave such requests byte-for-byte
+ * unchanged instead. Shared by every provider transformer that may rewrite a
+ * JSON request body.
+ */
+export function hasInexactNumber(node: unknown, seen: Set<unknown> = new Set()): boolean {
+  if (typeof node === "number") {
+    return (
+      !Number.isFinite(node) ||
+      (Number.isInteger(node) && !Number.isSafeInteger(node)) ||
+      Object.is(node, -0)
+    );
+  }
+  if (typeof node !== "object" || node === null) {
+    return false;
+  }
+  if (seen.has(node)) {
+    return false;
+  }
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      if (hasInexactNumber(child, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  for (const child of Object.values(node)) {
+    if (hasInexactNumber(child, seen)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Whether a strategy name is a supported live tool-result strategy. */
 export function isToolResultStrategyName(
   value: unknown,

@@ -31,6 +31,7 @@ import {
   classifyToolResult,
   containsSkimroomMarker,
   evaluateToolResult,
+  hasInexactNumber,
 } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
@@ -50,6 +51,12 @@ const SUPPORTED_ROUTE_IDS: ReadonlySet<string> = new Set([
   ANTHROPIC_MESSAGES_ROUTE.id,
   ANTHROPIC_COUNT_TOKENS_ROUTE.id,
 ]);
+
+/** This transformer's narrowed record shape. */
+type ToolResultsRecord = Extract<
+  ProxyTransformationRecord,
+  { readonly kind: "tool-results" }
+>;
 
 /** Maximum number of per-result outcomes recorded for observability. */
 export const MAX_RECORDED_TOOL_RESULT_OUTCOMES = 64;
@@ -86,44 +93,6 @@ function emptyIneligible(): MutableIneligibleCounts {
   };
 }
 
-/**
- * Returns true when the parsed request contains a number that JavaScript can
- * parse but not re-serialize exactly: integers beyond `Number.MAX_SAFE_INTEGER`,
- * non-finite values, or `-0`. Rewriting the body uses `JSON.stringify`, which
- * would silently change those values in fields outside the replaced tool
- * result, so such requests are left byte-for-byte unchanged instead.
- */
-function hasInexactNumber(node: unknown, seen: Set<unknown> = new Set()): boolean {
-  if (typeof node === "number") {
-    return (
-      !Number.isFinite(node) ||
-      (Number.isInteger(node) && !Number.isSafeInteger(node)) ||
-      Object.is(node, -0)
-    );
-  }
-  if (typeof node !== "object" || node === null) {
-    return false;
-  }
-  if (seen.has(node)) {
-    return false;
-  }
-  seen.add(node);
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      if (hasInexactNumber(child, seen)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  for (const child of Object.values(node)) {
-    if (hasInexactNumber(child, seen)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function finalizeCounts(counts: MutableIneligibleCounts): IneligibleToolResultCounts {
   return {
     failed: counts.failed,
@@ -151,7 +120,7 @@ function buildRecord(
   bytesSaved: number,
   requestBytesAfter: number | undefined,
   durationMs: number,
-): ProxyTransformationRecord {
+): ToolResultsRecord {
   const optimized = outcomes.filter((outcome) => outcome.status === "optimized").length;
   return {
     kind: "tool-results",
@@ -167,7 +136,10 @@ function buildRecord(
   };
 }
 
-function unchangedOutcome(body: Buffer, elapsed: number): TransformationOutcome {
+function unchangedOutcome(
+  body: Buffer,
+  elapsed: number,
+): TransformationOutcome<ToolResultsRecord> {
   const ineligible = finalizeCounts(emptyIneligible());
   return {
     kind: "unchanged",
@@ -312,16 +284,26 @@ async function analyzeAndTransform(
 /** Creates the Anthropic request transformer bound to resolved configuration. */
 export function createAnthropicToolResultTransformer(
   config: ResolvedToolResultConfig,
-): ProviderRequestTransformer {
+): ProviderRequestTransformer<ToolResultsRecord> {
   return {
     id: "anthropic-tool-results",
     supportsRoute(routeId: string): boolean {
       return SUPPORTED_ROUTE_IDS.has(routeId);
     },
+    emptyRecord(durationMs: number): ToolResultsRecord {
+      return buildRecord(
+        0,
+        finalizeCounts(emptyIneligible()),
+        [],
+        0,
+        undefined,
+        durationMs,
+      );
+    },
     async transform(
       body: Buffer,
       request: TransformationRequest,
-    ): Promise<TransformationOutcome> {
+    ): Promise<TransformationOutcome<ToolResultsRecord>> {
       const started = performance.now();
 
       let parsed: unknown;

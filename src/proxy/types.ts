@@ -90,27 +90,91 @@ export interface IneligibleToolResultCounts {
 }
 
 /**
- * Content-free summary of the tool-result transformation stage for one
- * request. No tool output, optimized output, notice text, reference, header,
- * or credential is ever included.
+ * Bounded counts of OpenAI Responses `function_call_output` items that were
+ * structurally ineligible for optimization. Tracked separately from
+ * `IneligibleToolResultCounts` because Responses API items have no `is_error`
+ * flag and can carry an array-valued `output` (image/file content), which
+ * must always be left unchanged rather than treated as an unsupported shape.
  */
-export interface ProxyTransformationRecord {
-  readonly kind: "tool-results";
-  readonly examinedToolResults: number;
-  readonly ineligibleToolResults: IneligibleToolResultCounts;
-  readonly eligibleToolResults: number;
-  readonly optimizedToolResults: number;
-  /** Per-result outcomes for eligible blocks, bounded and in request order. */
-  readonly outcomes: readonly ToolResultOutcomeRecord[];
-  /** True when `outcomes` omits additional eligible results beyond the bound. */
-  readonly outcomesTruncated: boolean;
-  /** Wall-clock duration of the transformation stage. */
-  readonly durationMs: number;
-  /** Forwarded request body size, present only when a rewrite occurred. */
-  readonly requestBytesAfter?: number;
-  /** Total delivered bytes saved across optimized tool results. */
-  readonly bytesSaved?: number;
+export interface IneligibleFunctionOutputCounts {
+  /** Items whose `output` is an array of content items (image/file/etc.). */
+  readonly arrayOutput: number;
+  /** Items with no `output` field at all. */
+  readonly missingOutput: number;
+  /** Items whose `output` is present but neither a string nor an array. */
+  readonly nonStringOutput: number;
+  /** String outputs with an unsupported or unclassifiable content shape. */
+  readonly unsupported: number;
+  /** Eligible strings shorter than the configured minimum input size. */
+  readonly belowMinInputBytes: number;
+  /** Strings that already contain a Skimroom optimization marker/reference. */
+  readonly alreadyOptimized: number;
 }
+
+/**
+ * Content-free outcome for one eligible `function_call_output` item.
+ *
+ * `itemIndex` identifies the item's position in the request's `input` array
+ * without revealing content. `retrievalReferenceAvailable` is true only when
+ * a retrieval reference was delivered to the provider; the reference itself
+ * is never recorded here.
+ */
+export interface FunctionOutputOutcomeRecord {
+  readonly itemIndex: number;
+  readonly status: "optimized" | "skipped";
+  readonly strategy?: ToolResultTransformationStrategy;
+  readonly originalBytes: number;
+  /** Bytes of the delivered content (notice plus optimized content). */
+  readonly optimizedBytes?: number;
+  readonly bytesSaved?: number;
+  readonly skipReason?: ToolResultSkipReason;
+  /** Whether the exact original is retrievable from durable storage. */
+  readonly originalRetained?: boolean;
+  readonly retrievalReferenceAvailable?: boolean;
+}
+
+/**
+ * Content-free summary of one request's live transformation stage. No tool
+ * output, optimized output, notice text, reference, header, or credential is
+ * ever included. `kind` distinguishes the Anthropic Messages `tool_result`
+ * family from the OpenAI Responses `function_call_output` family; a given
+ * local proxy instance only ever produces one kind, matching its provider.
+ */
+export type ProxyTransformationRecord =
+  | {
+      readonly kind: "tool-results";
+      readonly examinedToolResults: number;
+      readonly ineligibleToolResults: IneligibleToolResultCounts;
+      readonly eligibleToolResults: number;
+      readonly optimizedToolResults: number;
+      /** Per-result outcomes for eligible blocks, bounded and in request order. */
+      readonly outcomes: readonly ToolResultOutcomeRecord[];
+      /** True when `outcomes` omits additional eligible results beyond the bound. */
+      readonly outcomesTruncated: boolean;
+      /** Wall-clock duration of the transformation stage. */
+      readonly durationMs: number;
+      /** Forwarded request body size, present only when a rewrite occurred. */
+      readonly requestBytesAfter?: number;
+      /** Total delivered bytes saved across optimized tool results. */
+      readonly bytesSaved?: number;
+    }
+  | {
+      readonly kind: "function-outputs";
+      readonly examinedFunctionOutputs: number;
+      readonly ineligibleFunctionOutputs: IneligibleFunctionOutputCounts;
+      readonly eligibleFunctionOutputs: number;
+      readonly optimizedFunctionOutputs: number;
+      /** Per-item outcomes for eligible items, bounded and in request order. */
+      readonly outcomes: readonly FunctionOutputOutcomeRecord[];
+      /** True when `outcomes` omits additional eligible items beyond the bound. */
+      readonly outcomesTruncated: boolean;
+      /** Wall-clock duration of the transformation stage. */
+      readonly durationMs: number;
+      /** Forwarded request body size, present only when a rewrite occurred. */
+      readonly requestBytesAfter?: number;
+      /** Total delivered bytes saved across optimized function outputs. */
+      readonly bytesSaved?: number;
+    };
 
 /**
  * Content-free observability record for one proxied request.
