@@ -150,6 +150,21 @@ export {
   MAX_RECORDED_FUNCTION_OUTPUT_OUTCOMES,
 } from "./providers/openai-transform.js";
 export {
+  GEMINI_DEFAULT_BASE_URL,
+  GEMINI_DISPLAY_NAME,
+  GEMINI_GENERATE_CONTENT_ROUTE,
+  GEMINI_PROVIDER_ID,
+  GEMINI_STREAM_GENERATE_CONTENT_ROUTE,
+  createGeminiAdapter,
+  geminiAdapter,
+  parseGeminiPath,
+  type GeminiPathInfo,
+} from "./providers/gemini.js";
+export {
+  createGeminiFunctionResponseTransformer,
+  MAX_RECORDED_FUNCTION_RESPONSE_OUTCOMES,
+} from "./providers/gemini-transform.js";
+export {
   getHeader,
   hasHeader,
   normalizeHeaders,
