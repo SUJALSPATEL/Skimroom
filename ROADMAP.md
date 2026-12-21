@@ -132,9 +132,9 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 
 ---
 
-## IMPLEMENTED (current branch: `codex-tool-loop-verification`)
+## DONE (continued)
 
-- **Codex full tool-loop verification and proxy hardening (ADR 0011).**
+- **Codex full tool-loop verification and proxy hardening (merged, ADR 0011).**
   - Investigated the actual real Codex 0.172.0 Responses API request shape by direct capture:
     discovered Codex declares no top-level `tools` array; tool metadata is embedded via an
     `additional_tools` input item, and the model's default execution path is a single custom
@@ -171,10 +171,52 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 
 ---
 
+## IMPLEMENTED (current branch: `gemini-cli-integration`)
+
+- **Gemini CLI + Gemini API integration.** Scope: the Gemini API-key authentication path only
+  (`GEMINI_API_KEY`); Vertex AI, Google sign-in (OAuth), and Gemini Code Assist are out of scope
+  and are not detected or handled.
+  - Native Gemini provider adapter (`src/providers/gemini.ts`) for
+    `POST /{version}/models/{model}:generateContent` and `:streamGenerateContent`: version and
+    model are parsed from the request path (never hardcoded), `x-goog-api-key`/`?key=` auth is
+    forwarded unaltered, and SSE (`alt=sse`) responses are forwarded transparently by the
+    existing transport with no provider-specific buffering code.
+  - Gemini-native function-response optimization (`src/providers/gemini-transform.ts`) targeting
+    `contents[].parts[].functionResponse.response.output` (plain string only), reusing the exact
+    classification/strategy pipeline and durable-store retention from ADR 0007/0010 with no new
+    compression algorithm. `functionCall` parts, `thought`/`thoughtSignature` fields, multimodal
+    parts (`inlineData`/`fileData`), `systemInstruction`, `tools`, `toolConfig`,
+    `generationConfig`, and structured/non-string `response.output` values are never touched.
+    `ProxyTransformationRecord` extended with a third `kind: "function-responses"` variant
+    alongside the existing Anthropic and OpenAI shapes.
+  - `skimroom wrap gemini [options] [-- <gemini arguments>]` reuses the shared `runWrapSession`
+    lifecycle: `GOOGLE_GEMINI_BASE_URL` points the child process at the session proxy,
+    `GEMINI_API_KEY` is inherited unchanged and never read/logged/copied, and MCP registration
+    plus telemetry/auto-update settings are written only to a disposable, session-scoped home
+    directory (`HOME`/`USERPROFILE` override for the child only) so the real
+    `~/.gemini/settings.json` and any project `.gemini/settings.json` are never read or modified.
+    The Skimroom MCP server is registered under the alias `skimroom-mcp` (no underscores).
+  - `skimroom doctor` extended with read-only Gemini CLI discovery, version probe, and
+    `GEMINI_API_KEY` presence checks; no secret value is ever printed.
+  - `test/gemini-real-cli.test.ts`: opt-in real-CLI probe
+    (`SKIMROOM_RUN_GEMINI_CLI_INTEGRATION=1`). No Gemini CLI installation was available in the
+    environment this was built in, so the probe reports an explicit skip reason rather than
+    fabricating success when `gemini` is not on PATH or does not behave as scripted; it asserts
+    real findings only when a genuine request reaches the loopback mock.
+  - Tests: `test/gemini-provider.test.ts`, `test/gemini-transform.test.ts`,
+    `test/wrap-gemini.test.ts` (mirroring the OpenAI/Codex test suites for eligibility,
+    preservation, routing, and regression coverage that Claude/Codex/Anthropic/OpenAI traffic is
+    unaffected).
+  - **Not covered by this milestone:** the Codex `custom_tool_call_output` gap from ADR 0011
+    (NEXT item 1 below) is unrelated to Gemini's `functionResponse` shape and remains open; this
+    milestone does not close it.
+
+---
+
 ## IN PROGRESS
 
-- Nothing open. Codex tool-loop verification and the orphan-process fix are implemented on
-  `codex-tool-loop-verification`; pending review and merge to `main`.
+- Nothing open. Gemini CLI integration is implemented on `gemini-cli-integration`; pending
+  review and a PR to `main`.
 
 ---
 
@@ -201,8 +243,9 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 5. **Additional optimization strategies with measured token results.** The benchmark harness can
    evaluate new strategies directly (for example HTML-to-text or source-code whitespace
    handling); any information-dropping strategy must be reversible via retention.
-6. **Additional provider adapters** (for example Google) implementing the `ProviderAdapter`
-   contract without transport changes.
+6. **Additional provider adapters** implementing the `ProviderAdapter` contract without transport
+   changes. Gemini is now implemented (API-key path only); Vertex AI and Gemini Code Assist
+   remain out of scope.
 7. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
    as the data source for the future dashboard and cache inspection; keep provider pricing out
    of it.
@@ -226,9 +269,9 @@ status` classification (raw output discarded, `auth.json` never read); read-only
   integration) if a verified measurement is needed; no token savings are claimed today.
 - **Framework middleware** for agent frameworks, building on `createSkimroom`.
 - **Dashboard** for optimization analytics, reading recorded statistics.
-- **Wrappers for other agents** (for example Gemini). Claude Code and Codex are supported
-  (`skimroom wrap claude`, `skimroom wrap codex`); nothing else is wrapped today and there is no
-  `unwrap` command.
+- **Wrappers for other agents.** Claude Code, Codex, and Gemini CLI are supported
+  (`skimroom wrap claude`, `skimroom wrap codex`, `skimroom wrap gemini`); nothing else is
+  wrapped today and there is no `unwrap` command.
 - **Additional strategies**: HTML-to-text, source-code whitespace/comment handling, tool-output
   normalization. Any that drop information must be reversible via retention.
 - **Provider prompt-cache awareness** so stable prefixes stay stable.

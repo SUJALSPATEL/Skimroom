@@ -42,8 +42,14 @@ genuine `function_call`/`function_call_output` cycle with optimization and MCP r
 investigated real Codex's actual Responses API tool-call architecture (a custom `exec` "Code
 Mode" tool, distinct from and more common than the `function_call_output` shape the optimizer
 targets), fixed a Windows orphaned-process defect in the wrap orchestrator, and verified
-ChatGPT-subscription authentication forwarding locally (ADR 0011). Every other surface described
-here is **PLANNED** or **DEFERRED**.
+ChatGPT-subscription authentication forwarding locally (ADR 0011). **Gemini integration** adds a
+native Gemini API provider adapter (`generateContent`/`streamGenerateContent`, version/model
+parsed from the path), a Gemini-native function-response optimizer targeting
+`functionResponse.response.output` through the same shared pipeline, and `skimroom wrap gemini`
+for the Gemini API-key authentication path only; Vertex AI, Google sign-in, and Gemini Code
+Assist are out of scope, and the real-CLI test's results are reported honestly as unverified in
+an environment without an installed Gemini CLI (ADR 0012). Every other surface described here is
+**PLANNED** or **DEFERRED**.
 
 ---
 
