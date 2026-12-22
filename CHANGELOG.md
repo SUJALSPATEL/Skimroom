@@ -21,8 +21,8 @@ formats may change between alpha versions.
 
 - **Claude Code** needs an API key, bearer token, or `apiKeyHelper`. A Claude subscription login is
   refused.
-- **Codex** ChatGPT sign-in is passed through unchanged, but acceptance by the live API has not been
-  verified. The full Code Mode cycle was tested with Codex CLI 0.172.0 on Windows against a mock
+- **Codex** needs an OpenAI API key. A ChatGPT sign-in is passed through unchanged, but the live API
+  rejected it when tested (401, missing scope `api.responses.write`). The full Code Mode cycle was tested with Codex CLI 0.172.0 on Windows against a mock
   API only.
 - **Gemini CLI** supports `GEMINI_API_KEY` only, not Google sign-in, Vertex AI, or Gemini Code
   Assist, and has not been tested with a real Gemini CLI.

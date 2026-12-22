@@ -323,6 +323,8 @@ export type AgentPreflightResult =
       readonly version: string | undefined;
       /** Short description of the compatible credential mode. */
       readonly authLabel: string;
+      /** The provider is expected to reject this credential, so say so. */
+      readonly authLikelyRejected?: boolean;
       /** Auth notes printed as `Note: ...` lines. */
       readonly notes: readonly string[];
       /** Environment/config notes printed as `Note: ...` lines. */

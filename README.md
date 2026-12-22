@@ -70,14 +70,17 @@ Skimroom's MCP server.
 
 ## What is supported
 
-| Agent       | Command                | Works with                                                  | Not supported                                       |
-| ----------- | ---------------------- | ----------------------------------------------------------- | --------------------------------------------------- |
-| Claude Code | `skimroom wrap claude` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `apiKeyHelper` | Claude subscription login (refused before launch)   |
-| Codex CLI   | `skimroom wrap codex`  | `OPENAI_API_KEY`, `CODEX_API_KEY`, stored Codex sign-in     | `CODEX_ACCESS_TOKEN` alone; Codex older than 0.20.0 |
-| Gemini CLI  | `skimroom wrap gemini` | `GEMINI_API_KEY`                                            | Google sign-in, Vertex AI, Gemini Code Assist       |
+| Agent       | Command                | Works with                                                  | Not supported                                                                    |
+| ----------- | ---------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Claude Code | `skimroom wrap claude` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `apiKeyHelper` | Claude subscription login (refused before launch)                                |
+| Codex CLI   | `skimroom wrap codex`  | `OPENAI_API_KEY`, `CODEX_API_KEY`, API key stored in Codex  | ChatGPT sign-in (see below); `CODEX_ACCESS_TOKEN` alone; Codex older than 0.20.0 |
+| Gemini CLI  | `skimroom wrap gemini` | `GEMINI_API_KEY`                                            | Google sign-in, Vertex AI, Gemini Code Assist                                    |
 
-- **Codex with a ChatGPT sign-in:** Skimroom passes the sign-in through unchanged, but whether the
-  live API accepts it this way has not been verified.
+- **Codex with a ChatGPT sign-in:** this does not work yet. Skimroom passes the sign-in through
+  unchanged, but in a live test the OpenAI API rejected it (401, missing scope
+  `api.responses.write`). The session starts with a warning, and its requests fail. Use an OpenAI API
+  key instead, which is billed separately from a ChatGPT plan. A stored sign-in takes precedence over
+  `OPENAI_API_KEY`, so also point `CODEX_HOME` at a separate directory.
 - **Codex Code Mode:** the full cycle, from a tool call through optimization to retrieving the
   original, was tested with Codex CLI 0.172.0 on Windows against a mock API, not a live model.
 - **Gemini CLI:** tested with a stand-in, not with a real installed Gemini CLI.
@@ -991,14 +994,14 @@ effective provider is chosen by Codex itself, so confirm it in the session (see
 Codex API-key variables are not the same as a ChatGPT subscription login. Skimroom preserves the
 existing Codex authentication state and never switches billing mode on its own:
 
-| Situation                                                                     | Status                                    | Notes                                                                                                                                                                                                                                                                 |
-| ----------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Stored ChatGPT sign-in (`codex login status` reports ChatGPT)                 | Preserved (`requires_openai_auth = true`) | Skimroom never reads or copies `auth.json`. **ChatGPT-subscription authentication through the local proxy has not been request-level verified**; if requests fail authentication, change authentication yourself. Skimroom will not switch modes or run login/logout. |
-| Stored API key in Codex                                                       | Preserved (`requires_openai_auth = true`) | Existing stored credential is used; environment API keys are noted as not used by the session provider.                                                                                                                                                               |
-| `OPENAI_API_KEY` environment variable (no stored sign-in)                     | Supported (`env_key = "OPENAI_API_KEY"`)  | Inherited unchanged; billed as OpenAI API usage. Never logged or copied.                                                                                                                                                                                              |
-| `CODEX_API_KEY` environment variable (no stored sign-in, no `OPENAI_API_KEY`) | Supported (`env_key = "CODEX_API_KEY"`)   | Inherited unchanged; never logged or copied.                                                                                                                                                                                                                          |
-| `CODEX_ACCESS_TOKEN` alone (no stored sign-in, no API-key variable)           | **Not supported**                         | Skimroom cannot verify that Codex attaches `CODEX_ACCESS_TOKEN` to custom-provider requests. The wrapper refuses to launch before starting the proxy.                                                                                                                 |
-| No stored sign-in and neither API-key variable                                | **Refused**                               | Run `codex login` yourself or set `OPENAI_API_KEY`/`CODEX_API_KEY`. Skimroom never runs login/logout and never writes credentials.                                                                                                                                    |
+| Situation                                                                     | Status                                    | Notes                                                                                                                                                                                                                            |
+| ----------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stored ChatGPT sign-in (`codex login status` reports ChatGPT)                 | Preserved (`requires_openai_auth = true`) | Skimroom never reads or copies `auth.json`. **The live OpenAI API rejected this sign-in through the local proxy (401)**, so expect requests to fail; use an API key instead. Skimroom will not switch modes or run login/logout. |
+| Stored API key in Codex                                                       | Preserved (`requires_openai_auth = true`) | Existing stored credential is used; environment API keys are noted as not used by the session provider.                                                                                                                          |
+| `OPENAI_API_KEY` environment variable (no stored sign-in)                     | Supported (`env_key = "OPENAI_API_KEY"`)  | Inherited unchanged; billed as OpenAI API usage. Never logged or copied.                                                                                                                                                         |
+| `CODEX_API_KEY` environment variable (no stored sign-in, no `OPENAI_API_KEY`) | Supported (`env_key = "CODEX_API_KEY"`)   | Inherited unchanged; never logged or copied.                                                                                                                                                                                     |
+| `CODEX_ACCESS_TOKEN` alone (no stored sign-in, no API-key variable)           | **Not supported**                         | Skimroom cannot verify that Codex attaches `CODEX_ACCESS_TOKEN` to custom-provider requests. The wrapper refuses to launch before starting the proxy.                                                                            |
+| No stored sign-in and neither API-key variable                                | **Refused**                               | Run `codex login` yourself or set `OPENAI_API_KEY`/`CODEX_API_KEY`. Skimroom never runs login/logout and never writes credentials.                                                                                               |
 
 Skimroom never prints API keys or tokens, never reads or prints `auth.json`, never copies tokens
 into temporary files, never generates or injects credentials, never runs `codex login` or
@@ -1121,8 +1124,8 @@ configuration, modifies no `CODEX_HOME`, and contacts no upstream.
   strings and `custom_tool_call_output` text blocks via `--optimize-tool-results` (see above); there is no system/developer prompt,
   user message, tool-schema, function-argument, reasoning-item, or streamed-output optimization,
   no general request compression, and no WebSocket proxy.
-- ChatGPT-subscription authentication through the local proxy is preserved but not request-level
-  verified; it is reported as a limitation, not claimed as supported.
+- A ChatGPT sign-in is passed through the local proxy unchanged, but the live OpenAI API rejected it
+  when tested, so it is not supported.
 - The wrapper does not edit or replace existing Codex configuration; provider/endpoint conflicts
   are resolved only by explicit user choice (`--override-provider` or removing a forwarded `-c`).
 
@@ -1450,7 +1453,7 @@ What it does not claim:
   It cannot intercept the Codex Desktop app, IDE integrations, or independently started Codex
   sessions, and it does not change your provider, billing, or credentials. OpenAI Responses API
   traffic is forwarded unchanged unless you pass `--optimize-tool-results`. No claim is made about
-  token savings or about the live API accepting a ChatGPT sign-in through the proxy.
+  token savings, and the live API does not accept a ChatGPT sign-in through the proxy.
 
 ## CLI
 

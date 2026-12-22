@@ -381,9 +381,9 @@ describe("skimroom wrap codex session configuration", () => {
     expect(code).toBe(0);
     const output = stdout.join("") + stderr.join("");
     expect(output).toContain(
-      "✓ Authentication compatible (Stored Codex sign-in (ChatGPT))",
+      "! Authentication will probably be rejected (Stored Codex sign-in (ChatGPT))",
     );
-    expect(output).toContain("not been request-level verified");
+    expect(output).toContain("rejected a ChatGPT sign-in");
     expect(output).not.toContain("auth-json-sentinel-secret");
     const argv = sandbox.readLog()[0]?.argv ?? [];
     expect(argv[1]).toContain('wire_api = "responses"');

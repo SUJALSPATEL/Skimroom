@@ -52,11 +52,17 @@ export interface CodexAuthPlan {
    */
   readonly mode: "stored-login" | "env-key";
   readonly envKey?: "OPENAI_API_KEY" | "CODEX_API_KEY";
-  /** Short description shown in `✓ Authentication compatible (...)` output. */
+  /** Short description shown in the authentication line before launch. */
   readonly label: string;
+  /** The live API rejected this kind of credential when it was tested. */
+  readonly likelyRejected?: boolean;
   /** Non-secret notes printed before launch. */
   readonly notes: readonly string[];
 }
+
+/** What a live test of a ChatGPT sign-in through the proxy showed. */
+export const CHATGPT_SIGN_IN_REJECTED =
+  "In a live test, the OpenAI API rejected a ChatGPT sign-in sent through the local proxy (401, missing scope api.responses.write), so expect requests in this session to fail. To use Skimroom with Codex, use an OpenAI API key, which is billed separately from a ChatGPT plan. A stored sign-in takes precedence over OPENAI_API_KEY, so set a separate CODEX_HOME as well. Skimroom will not switch modes or run login/logout.";
 
 /** Result of selecting a compatible Codex authentication mode. */
 export type CodexAuthPlanResult =
@@ -80,7 +86,7 @@ export function planCodexAuth(
   if (loginStatus.kind === "ok" && loginStatus.status === "chatgpt") {
     const notes = [
       "Codex is signed in with ChatGPT; Skimroom preserves the existing stored sign-in (auth.json is never read or copied) and does not change your authentication or billing mode.",
-      "ChatGPT-subscription authentication through the local proxy has not been request-level verified. If requests fail authentication, change authentication yourself; Skimroom will not switch modes or run login/logout.",
+      CHATGPT_SIGN_IN_REJECTED,
     ];
     if (openAiKey || codexKey) {
       notes.push(
@@ -97,6 +103,7 @@ export function planCodexAuth(
       plan: {
         mode: "stored-login",
         label: "Stored Codex sign-in (ChatGPT)",
+        likelyRejected: true,
         notes,
       },
     };
@@ -376,6 +383,7 @@ async function preflightCodex(
     executable,
     version: version?.label,
     authLabel: authPlan.plan.label,
+    authLikelyRejected: authPlan.plan.likelyRejected === true,
     notes: [...versionNotes, ...authPlan.plan.notes],
     conflictNotes: inspection.notes.map((note) => note.message),
     overrides: overridden.map((conflict) => conflict.message),

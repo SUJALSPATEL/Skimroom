@@ -382,12 +382,13 @@ describe("Codex authentication planning", () => {
   const ok = (status: "chatgpt" | "api-key" | "not-logged-in" | "unknown") =>
     ({ kind: "ok", status }) as const;
 
-  it("uses stored ChatGPT sign-in with an honest unverified note", () => {
+  it("uses stored ChatGPT sign-in and says the live API rejected it", () => {
     const result = planCodexAuth({}, ok("chatgpt"));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.plan.mode).toBe("stored-login");
-    expect(result.plan.notes.join("\n")).toContain("not been request-level verified");
+    expect(result.plan.likelyRejected).toBe(true);
+    expect(result.plan.notes.join("\n")).toContain("rejected a ChatGPT sign-in");
     expect(result.plan.notes.join("\n")).not.toContain("sk-");
   });
 
