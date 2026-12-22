@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skimroom Dashboard</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">Skimroom</span>
+          <span class="brand-sub">Local Dashboard</span>
+        </div>
+        <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+          <button class="tab" data-tab="overview" role="tab" aria-selected="true">
+            Overview
+          </button>
+          <button class="tab" data-tab="activity" role="tab" aria-selected="false">
+            Activity
+          </button>
+          <button class="tab" data-tab="integrations" role="tab" aria-selected="false">
+            Integrations
+          </button>
+          <button class="tab" data-tab="storage" role="tab" aria-selected="false">
+            Storage
+          </button>
+        </nav>
+        <div class="topbar-meta">
+          <span id="last-updated" class="muted">Loading…</span>
+          <button id="refresh-btn" class="btn-ghost" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <main id="content" class="content"></main>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>
