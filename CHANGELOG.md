@@ -26,6 +26,8 @@ formats may change between alpha versions.
   API only.
 - **Gemini CLI** supports `GEMINI_API_KEY` only, not Google sign-in, Vertex AI, or Gemini Code
   Assist, and has not been tested with a real Gemini CLI.
+- In observe-only mode, `wrap claude` and `wrap gemini` reject `--storage-dir`. Set
+  `SKIMROOM_STORAGE_DIR` instead.
 - **Dashboard activity** appears only for wrapped sessions that have a storage directory.
   `skimroom proxy start` does not record activity yet.
 - The dashboard's activity journal has no cross-process lock, so sessions that rotate it at the same

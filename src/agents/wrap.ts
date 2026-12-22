@@ -180,8 +180,9 @@ Options:
   --optimize-tool-results Enable opt-in live optimization of eligible content
                           before forwarding: Anthropic tool_result strings on
                           Claude Code, OpenAI function_call_output strings and
-                          custom_tool_call_output text on Codex, Gemini functionResponse.response.output
-                          strings on Gemini CLI. All default to observe-only.
+                          custom_tool_call_output text on Codex, Gemini
+                          functionResponse.response.output strings on Gemini
+                          CLI. All default to observe-only.
   --storage-dir <path>    Durable directory shared by the proxy and the
                           Skimroom MCP server; required for reversible log
                           compaction (relative paths resolve from the current

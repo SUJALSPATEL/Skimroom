@@ -28,7 +28,8 @@ skimroom doctor
 A `FAIL` for an agent you don't use can be ignored.
 
 **2. Choose a storage directory.** It is optional, but the dashboard only shows sessions that have
-one. The path must be absolute.
+one. The path must be absolute. (`wrap codex` also accepts `--storage-dir`; in observe-only mode,
+`wrap claude` and `wrap gemini` take it only from this variable.)
 
 ```bash
 export SKIMROOM_STORAGE_DIR="$HOME/.skimroom"          # macOS, Linux
@@ -102,7 +103,8 @@ Beyond the wrappers, the package includes:
   peer dependency: `npm install gpt-tokenizer`
   ([Token measurement](#token-measurement-optional-openai-compatible-estimator)).
 
-Known limitations of this release are listed in [CHANGELOG.md](CHANGELOG.md). The rest of this page
+To check a real agent session step by step, follow the
+[observe-only smoke tests](docs/dogfooding.md). Known limitations of this release are listed in [CHANGELOG.md](CHANGELOG.md). The rest of this page
 is reference material. Please report problems in the
 [issue tracker](https://github.com/SUJALSPATEL/Skimroom/issues).
 
