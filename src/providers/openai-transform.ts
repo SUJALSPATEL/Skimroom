@@ -165,7 +165,9 @@ function buildRecord(
   },
 ): FunctionOutputsRecord {
   const functionOutcomes = outcomes.filter((outcome) => !("blockIndex" in outcome));
-  const optimized = functionOutcomes.filter((outcome) => outcome.status === "optimized").length;
+  const optimized = functionOutcomes.filter(
+    (outcome) => outcome.status === "optimized",
+  ).length;
   return {
     kind: "function-outputs",
     examinedFunctionOutputs: examined,
@@ -268,7 +270,10 @@ async function analyzeAndTransform(
         customIneligible.malformedBlocks += 1;
         continue;
       }
-      const blocks = rawOutput as { readonly type: "input_text"; readonly text: string }[];
+      const blocks = rawOutput as {
+        readonly type: "input_text";
+        readonly text: string;
+      }[];
       let itemMutated = false;
       const replacementBlocks: unknown[] = [...blocks];
       for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
@@ -487,7 +492,8 @@ export function createOpenAiFunctionOutputTransformer(
           : {
               examined: result.customExamined,
               ineligible: result.customIneligible,
-              eligible: result.outcomes.filter((outcome) => "blockIndex" in outcome).length,
+              eligible: result.outcomes.filter((outcome) => "blockIndex" in outcome)
+                .length,
               optimized: result.customOptimizedCount,
             };
       if (!result.mutated) {

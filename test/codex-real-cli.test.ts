@@ -993,7 +993,10 @@ function writeCustomToolCallTurn(res: ServerResponse): void {
       },
     ],
   ];
-  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+  });
   for (const [name, payload] of events) {
     res.write(sseEvent(name, payload));
   }
@@ -1138,10 +1141,14 @@ describe.skipIf(!customToolOutputIntegrationEnabled || realCodexPath === undefin
       }
       const textBlocks = (blocks as unknown[]).filter(
         (block): block is { type: string; text: string } =>
-          isRecord(block) && block["type"] === "input_text" && typeof block["text"] === "string",
+          isRecord(block) &&
+          block["type"] === "input_text" &&
+          typeof block["text"] === "string",
       );
       expect(textBlocks.length).toBeGreaterThan(0);
-      const optimizedBlock = textBlocks.find((block) => block.text.includes("skimroom://v1/"));
+      const optimizedBlock = textBlocks.find((block) =>
+        block.text.includes("skimroom://v1/"),
+      );
       if (optimizedBlock === undefined) {
         console.log(
           "skip: the real MCP tool result did not cross the optimization threshold or was not " +

@@ -86,7 +86,10 @@ function userMessage(text: string): Record<string, unknown> {
   return { type: "message", role: "user", content: [{ type: "input_text", text }] };
 }
 
-function inputTextBlock(text: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+function inputTextBlock(
+  text: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
   return { type: "input_text", text, ...extra };
 }
 
@@ -607,7 +610,11 @@ describe("OpenAI custom-tool-call-output transformer: eligibility", () => {
       }),
     ]);
     const parsed = JSON.parse(outcome.body.toString("utf8")) as {
-      input: { type: string; call_id: string; output?: { type: string; text: string }[] }[];
+      input: {
+        type: string;
+        call_id: string;
+        output?: { type: string; text: string }[];
+      }[];
     };
     const delivered = parsed.input[1];
     expect(delivered?.type).toBe("custom_tool_call_output");
@@ -775,7 +782,9 @@ describe("OpenAI custom-tool-call-output transformer: eligibility", () => {
   });
 
   it("skips log compaction when storage is unavailable, preserving the original block", async () => {
-    const raw = responsesRequest([customToolCallOutput([inputTextBlock(repetitiveLog(120))])]);
+    const raw = responsesRequest([
+      customToolCallOutput([inputTextBlock(repetitiveLog(120))]),
+    ]);
     const outcome = await transformer({ enabled: true }).transform(
       Buffer.from(raw, "utf8"),
       request(),
@@ -889,7 +898,11 @@ describe("OpenAI custom-tool-call-output transformer: preservation and reversibi
     const parsed = JSON.parse(outcome.body.toString("utf8")) as {
       input: Record<string, unknown>[];
     };
-    expect(JSON.parse(parsed.input[0]?.["output"] as string)).toEqual(JSON.parse(fnOutput));
-    expect(parsed.input[1]?.["output"]).toEqual([{ type: "input_image", image_url: "x" }]);
+    expect(JSON.parse(parsed.input[0]?.["output"] as string)).toEqual(
+      JSON.parse(fnOutput),
+    );
+    expect(parsed.input[1]?.["output"]).toEqual([
+      { type: "input_image", image_url: "x" },
+    ]);
   });
 });

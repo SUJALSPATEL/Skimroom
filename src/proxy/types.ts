@@ -258,7 +258,9 @@ export type ProxyTransformationRecord =
        * order. The two outcome shapes are distinguished by the presence of
        * `blockIndex` (custom tool outputs only).
        */
-      readonly outcomes: readonly (FunctionOutputOutcomeRecord | CustomToolOutputOutcomeRecord)[];
+      readonly outcomes: readonly (
+        FunctionOutputOutcomeRecord | CustomToolOutputOutcomeRecord
+      )[];
       /** True when `outcomes` omits additional eligible items beyond the bound. */
       readonly outcomesTruncated: boolean;
       /** Wall-clock duration of the transformation stage. */
