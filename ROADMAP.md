@@ -286,7 +286,7 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 ## DONE (continued, 4)
 
 - **Codex Code-Mode `custom_tool_call_output` optimization (ADR 0013, merged).** Closes the ADR 0011 gap:
-  real Codex's default Code-Mode shell/MCP execution path submits results as
+  Codex's Code-Mode shell/MCP execution path submits results as
   `custom_tool_call_output` (an array of typed blocks), not `function_call_output` (a plain
   string), and the optimizer previously only examined the latter.
   - Extended `src/providers/openai-transform.ts` in place: no new provider, no new transformer

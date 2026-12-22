@@ -126,7 +126,10 @@ else did. In that run a 5,599-byte log was delivered as 522 bytes.
 Failures name the stage that broke, and nothing is skipped once the test is
 enabled. Codex 0.172.0 also attempts connections to `github.com`,
 `api.github.com`, `chatgpt.com`, and `ab.chatgpt.com`; the test points Codex at a
-loopback proxy that refuses and records them.
+loopback proxy that refuses and records them. This relies on Codex honoring the
+standard proxy variables; it is not an OS-level firewall. The relay buffers
+responses and the comparison covers request bodies, so response streaming and
+headers are left to the proxy's own tests.
 
 No production code changed: the existing transformer handled the real request
 correctly.

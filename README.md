@@ -1058,7 +1058,7 @@ skimroom wrap codex --optimize-tool-results --storage-dir ./.skimroom
   added, and no Anthropic-specific transformation is ever applied to Codex traffic.
 - The session status line reads `Mode: Function-output optimization (live)` instead of
   `Mode: Observe-only (no transformations)` when optimization is active.
-- The same `--optimize-tool-results` flag also covers real Codex's default Code-Mode
+- The same `--optimize-tool-results` flag also covers Codex's Code-Mode
   `custom_tool_call_output` shell/MCP results (see ADR 0011/0013) — there is no separate flag.
   Eligible `input_text` blocks inside a `custom_tool_call_output.output` array are optimized
   independently of `function_call_output` items, with the same reversible strategies and durable
