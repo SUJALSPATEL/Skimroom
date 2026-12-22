@@ -7,7 +7,7 @@
  * Everything runs in a disposable project outside the repository. It needs the
  * npm registry for dependencies, but no provider, agent CLI, or credentials.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -18,6 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -109,6 +110,71 @@ async function reachable(url: string): Promise<boolean> {
 
 function step(name: string): void {
   process.stdout.write(`  ok  ${name}\n`);
+}
+
+/** Observe-only is the default: a request must arrive upstream byte for byte. */
+async function checkProxy(installed: string): Promise<void> {
+  const received: Buffer[] = [];
+  const upstream = createHttpServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      received.push(Buffer.concat(chunks));
+      response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+    });
+  });
+  await new Promise<void>((done) => upstream.listen(0, "127.0.0.1", done));
+  const upstreamPort = (upstream.address() as AddressInfo).port;
+  const port = await freePort();
+  const child = spawn(
+    process.execPath,
+    [
+      join(installed, "dist", "cli.js"),
+      ...["proxy", "start", "--port", String(port)],
+      ...["--upstream-url", `http://127.0.0.1:${String(upstreamPort)}`],
+    ],
+    { cwd: project, env, stdio: "ignore" },
+  );
+  try {
+    const url = `http://127.0.0.1:${String(port)}`;
+    for (let attempt = 0; attempt < 100 && !(await reachable(url)); attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    // Large, indented JSON: exactly what optimization would have compacted.
+    const content = JSON.stringify(
+      Array.from({ length: 100 }, (_, id) => ({ id, state: "ready" })),
+      null,
+      2,
+    );
+    const result = { type: "tool_result", tool_use_id: "t1", content };
+    const body = JSON.stringify(
+      { model: "m", max_tokens: 1, messages: [{ role: "user", content: [result] }] },
+      null,
+      1,
+    );
+    const response = await fetch(`${url}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": "dummy",
+        "anthropic-version": "2023-06-01",
+      },
+      body,
+    });
+    assert(response.status === 200, `the proxy answered ${String(response.status)}`);
+    assert((await response.text()) === '{"ok":true}', "the response was altered");
+    assert(
+      received.length === 1 && received[0]?.toString("utf8") === body,
+      "the default proxy did not forward the request unchanged",
+    );
+  } finally {
+    const closed = new Promise((done) => child.once("close", done));
+    child.kill();
+    await closed;
+    upstream.closeAllConnections();
+    await new Promise((done) => upstream.close(done));
+  }
+  step("proxy forwards a request unchanged by default");
 }
 
 async function checkDashboard(): Promise<void> {
@@ -334,6 +400,7 @@ await optimize({ content: 1, contentType: "json" });
   ]);
   step("type declarations resolve for every export");
 
+  await checkProxy(installed);
   await checkDashboard();
   process.stdout.write("Consumer test passed.\n");
 }
