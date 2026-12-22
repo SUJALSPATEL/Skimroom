@@ -48,8 +48,12 @@ parsed from the path), a Gemini-native function-response optimizer targeting
 `functionResponse.response.output` through the same shared pipeline, and `skimroom wrap gemini`
 for the Gemini API-key authentication path only; Vertex AI, Google sign-in, and Gemini Code
 Assist are out of scope, and the real-CLI test's results are reported honestly as unverified in
-an environment without an installed Gemini CLI (ADR 0012). Every other surface described here is
-**PLANNED** or **DEFERRED**.
+an environment without an installed Gemini CLI (ADR 0012). **Local dashboard and observability**
+adds a read-only browser dashboard (`skimroom dashboard start/status/stop`) backed by a
+content-free, bounded event journal derived from the existing proxy observability record and a
+new optional `ContentStore.listReferences()` method; a small typed, loopback-only, paginated
+local HTTP API serves it, with no mutation endpoints and no settings editor in this release. Every
+other surface described here is **PLANNED** or **DEFERRED**.
 
 ---
 

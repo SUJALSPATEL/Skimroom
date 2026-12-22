@@ -171,9 +171,9 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 
 ---
 
-## IMPLEMENTED (current branch: `gemini-cli-integration`)
+## DONE (continued, 2)
 
-- **Gemini CLI + Gemini API integration.** Scope: the Gemini API-key authentication path only
+- **Gemini CLI + Gemini API integration (merged).** Scope: the Gemini API-key authentication path only
   (`GEMINI_API_KEY`); Vertex AI, Google sign-in (OAuth), and Gemini Code Assist are out of scope
   and are not detected or handled.
   - Native Gemini provider adapter (`src/providers/gemini.ts`) for
@@ -213,10 +213,73 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 
 ---
 
+## IMPLEMENTED (current branch: `local-dashboard`)
+
+- **Local dashboard and observability.** A browser dashboard that visualizes Skimroom's existing
+  proxy activity, optimization metrics, agent integration status, and durable storage state. No
+  new metrics or claims beyond what the runtime already collects; read-only in this release (no
+  mutation endpoints, no settings editor, no content-store administration).
+  - **Content-free event journal** (`src/dashboard/events.ts`): a bounded, append-only JSONL file
+    (`dashboard-events.jsonl`, capped at 5,000 events, truncated to the newest half past that)
+    written as a sibling of the existing durable content store directory (`--storage-dir`/
+    `SKIMROOM_STORAGE_DIR`) rather than a new, separately configured location. Built entirely from
+    the existing content-free `ProxyRequestRecord` observability shape (ADR 0005/0007); never
+    reads or persists prompts, responses, tool output, headers, or credentials. Malformed/
+    truncated lines are skipped on read rather than failing the whole journal. Wired into
+    `skimroom wrap claude/codex/gemini` via the existing `observability.onRecord` extension point
+    (no proxy/transport code changed); writes are fire-and-forget and swallow failures so a
+    telemetry problem can never affect request forwarding. (Not yet wired into `skimroom proxy
+start`, a secondary path — a stated limitation.)
+  - **Metrics aggregation** (`src/dashboard/metrics.ts`): time-range filtering (1h/24h/7d/all),
+    overview metrics (requests, optimized/skipped/failed/observed counts, bytes saved, savings
+    ratio computed only over optimized requests' input bytes, strategy usage, active sessions),
+    and time-series bucketing for charts. An "optimized" count requires an actual transformed
+    request, never merely an eligible candidate.
+  - **`ContentStore.listReferences()`** (`src/storage/content-store.ts`, optional like the
+    existing `statistics()`): a bounded, paginated, content-free page of reference metadata
+    (reference, bytes, storedAt, lastAccessedAt, expiresAt) for the storage explorer, implemented
+    on both `DurableContentStore` and `InMemoryContentStore`. Never returns retained content.
+  - **Local HTTP API** (`src/dashboard/api.ts`, `server.ts`) under `/api/v1/` (health, overview,
+    timeseries, activity, integrations, storage, storage/references): typed, read-only, paginated,
+    input-validated, and loopback-only. Security posture matches the existing local proxy: binds
+    only to a loopback host, validates the `Host` header on every request (DNS-rebinding
+    protection), sends no CORS headers, accepts only `GET`, returns a generic `500` rather than a
+    raw stack trace, and serves static assets with normalized-path containment checks that reject
+    any `../` traversal.
+  - **`skimroom dashboard [start|status|stop]`** (`src/dashboard/cli.ts`, `lifecycle.ts`): the
+    bare form runs in the foreground (same convention as `skimroom proxy start`); `start` spawns a
+    detached background process tracked by a single well-known lock file (liveness-checked via
+    `process.kill(pid, 0)`, with stale locks from a dead process detected and cleared
+    automatically rather than blocking a fresh start); `status`/`stop` operate on that lock.
+    Defaults to `127.0.0.1:7878`; a non-loopback `--host` is rejected.
+  - **Integrations page data** (`src/dashboard/integrations.ts`): cheap, non-intrusive static
+    detection only (PATH discovery, environment-variable _presence_) for Claude Code, Codex, and
+    Gemini CLI, reusing the existing `findClaudeExecutable`/`findCodexExecutable`/
+    `findGeminiExecutable` helpers. Never spawns a version probe, never reads credential files,
+    and `connectivityVerified` is always `false` -- static support and configured-presence are
+    never conflated with verified runtime connectivity.
+  - **Frontend** (`src/dashboard/public/{index.html,styles.css,app.js}`): a dark, dependency-free,
+    no-CDN single-page UI (Overview/Activity/Integrations/Storage tabs) polling the local API, with
+    empty/loading/error states and no fabricated real-time animation. Shipped in the published npm
+    package via a new `scripts/copy-dashboard-assets.mjs` build step (verified with `npm pack
+--dry-run`).
+  - Tests: `test/dashboard-events.test.ts`, `test/dashboard-metrics.test.ts`,
+    `test/dashboard-server.test.ts` (including the security checks above), `test/dashboard-
+storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cli.test.ts`.
+    Full existing suite re-run unchanged and passing.
+  - **Known limitations** (stated, not hidden): dashboard events are only visible cross-process
+    when a wrapped session configures durable storage; `skimroom proxy start` does not yet feed
+    the journal; the daemon lifecycle has no Windows-service integration (it is a detached child
+    process with a lock file, not a service); the storage explorer's real-CLI-adjacent detection
+    inherits the same "static support, not verified connectivity" limitation already documented
+    for the Gemini/Codex integrations.
+
+---
+
 ## IN PROGRESS
 
-- Nothing open. Gemini CLI integration is implemented on `gemini-cli-integration`; pending
-  review and a PR to `main`.
+- Nothing open. The local dashboard is implemented on `local-dashboard`, validated, and ready for
+  independent review and a direct merge to `main`.
 
 ---
 
@@ -268,7 +331,9 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 - **Anthropic token measurement option** (for example an explicit opt-in remote counting
   integration) if a verified measurement is needed; no token savings are claimed today.
 - **Framework middleware** for agent frameworks, building on `createSkimroom`.
-- **Dashboard** for optimization analytics, reading recorded statistics.
+- **Dashboard enhancements** beyond the read-only M13 release: a settings editor, cross-process
+  session discovery beyond the durable-storage-gated event journal, and `skimroom proxy start`
+  feeding the same event journal `skimroom wrap` sessions already do.
 - **Wrappers for other agents.** Claude Code, Codex, and Gemini CLI are supported
   (`skimroom wrap claude`, `skimroom wrap codex`, `skimroom wrap gemini`); nothing else is
   wrapped today and there is no `unwrap` command.
