@@ -959,7 +959,6 @@ The MCP integration adds two required runtime dependencies, pinned to exact vers
 
 - Node.js minimum version to support publicly (baseline is 22; floor may be lowered only if a
   concrete consumer needs it).
-- npm package name (`skimroom` vs a scope) and publication readiness checklist.
 - Token estimator selection is decided for OpenAI-compatible models — `gpt-tokenizer` as an
   optional peer dependency behind `skimroom/tokenizers/openai`, with an explicit verified
   mapping table (ADR 0004). Open questions for later: whether additional local provider

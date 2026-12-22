@@ -1,120 +1,110 @@
 # Skimroom
 
-Skimroom is a local-first optimization runtime for the context that AI agents and applications
-send to LLM providers. Its job is to reduce avoidable LLM-visible input without changing what
-the content means, and to report measurements instead of claims.
+Skimroom is a local-first tool for the context that AI coding agents send to LLM providers. It runs
+between your agent and the provider on your own machine, shows what is being sent, and can shrink
+large tool results before they are forwarded, keeping the originals retrievable.
 
-Skimroom is at an early stage. The current release implements the core optimization engine, two
-strategies, reversible retention of original content, durable storage, token measurement with an
-optional model-aware OpenAI-compatible token estimator, a **local proxy foundation** for the
-Anthropic Messages API, the OpenAI Responses API, and the Gemini API (loopback-only,
-observe-only by default, streaming-preserving) with **opt-in, reversible live optimization of
-eligible tool-result/function-output/function-response content**, and a **native read-only MCP
-server over STDIO** for bounded context retrieval from the shared durable store (`skimroom/mcp`
-export and `skimroom mcp serve`), plus session-scoped **Claude Code** (`skimroom wrap claude`),
-**Codex** (`skimroom wrap codex`), and **Gemini CLI** (`skimroom wrap gemini`, API-key
-authentication only) wrappers and read-only **environment diagnostics** (`skimroom doctor`) for
-all three agents, plus a **local, read-only dashboard** (`skimroom dashboard`) for proxy
-activity, optimization metrics, integration status, and durable storage inspection. Framework
-middleware is planned and is **not** available yet; Vertex AI, Google sign-in, and Gemini Code
-Assist are not supported.
-
-## What works today
-
-- A typed, asynchronous optimization engine with an extensible strategy interface.
-- `json-compaction`: removes insignificant whitespace from JSON. Values are preserved exactly
-  as the JSON parser and serializer represent them. The transform is lossless in JSON
-  semantics but is **not** byte-for-byte reversible, and the metadata says so.
-- `log-compaction`: collapses runs of structurally identical log lines using conservative,
-  field-aware normalization of volatile fields only (timestamps, timing keys, correlation ids,
-  addresses). Severity, status codes, exit codes, counters, diagnostic lines, exception classes,
-  and stack frames are preserved, the first and last line of each run are kept, and the exact
-  original is retained and retrievable.
-- Content-addressed retention of original content behind opaque `skimroom://v1/<sha256>`
-  references, with integrity checks and typed retrieval errors. Two stores implement the same
-  interface: an in-memory store (LRU + TTL) and a durable filesystem store that survives
-  process restarts.
-- `createSkimroom`: a convenience API that optimizes and retrieves originals from one instance,
-  with explicit storage configuration (including a durable directory) and an optional reusable
-  `tokenEstimator`.
-- Accurate UTF-8 byte statistics for every call.
-- Token measurement when you supply a `TokenEstimator`: estimator identity (tokenizer,
-  version, model, encoding), counting scope, original/optimized counts, and signed token
-  savings (negative savings are reported, not clamped). A broken estimator becomes a warning
-  and never fails the optimization.
-- An optional, local, model-aware **OpenAI-compatible token estimator**
-  (`skimroom/tokenizers/openai`, backed by the pure-JavaScript `gpt-tokenizer` package). It
-  covers 131 verified OpenAI model IDs across 7 encodings, rejects unverified models with
-  `UnsupportedModelError`, runs fully offline, and is **not** loaded by the root import.
-- Repeatable benchmarks: byte reduction and storage latency (`npm run benchmark`), token-aware
-  optimization results, tokenizer initialization/throughput/overhead, and durable storage
-  scalability at 100–10,000 entries. Methodology and measured results are in
-  [docs/benchmarks.md](docs/benchmarks.md).
-- A **Skimroom Local Proxy** foundation for the Anthropic Messages API and the OpenAI Responses
-  API: loopback-only HTTP proxy using native Node HTTP, transparent forwarding of original
-  request bytes and headers with sanitization, faithful streaming passthrough with backpressure
-  and cancellation propagation, provider-shaped errors, content-free in-memory observability,
-  and an observe-only optimization middleware extension point. The Anthropic path supports
-  **observe-only by default** and an explicit opt-in mode that optimizes eligible plain-string
-  `tool_result` content before forwarding (see
-  [Live tool-result optimization](#live-tool-result-optimization-opt-in-reversible)). The
-  OpenAI Responses adapter (`POST /v1/responses`) is used by `skimroom wrap codex` and is always
-  observe-only in this release; no OpenAI request or response transformation exists.
-- A **native read-only MCP server over STDIO** using the official MCP TypeScript SDK v2
-  (`@modelcontextprotocol/server` `2.6.0`): `retrieve_original` (bounded, UTF-8-safe paginated
-  retrieval; 16 KiB default, 64 KiB maximum), `inspect_reference`, and `storage_statistics`,
-  sharing the existing durable content store across processes. Configured explicitly via
-  `--storage-dir <absolute-path>` or `SKIMROOM_STORAGE_DIR`; STDOUT carries only MCP protocol
-  messages. Available through `skimroom/mcp` and `skimroom mcp serve`.
-- A **session-scoped Claude Code wrapper** (`skimroom wrap claude`) that detects the
-  installed Claude Code CLI, validates gateway-compatible authentication and conflicting
-  provider configuration, starts the local proxy in the same process on an ephemeral loopback
-  port, passes a temporary session `--settings` file (routing only, no credentials), registers
-  the Skimroom MCP server for the session only when a durable directory is configured, runs
-  Claude Code interactively with your arguments forwarded verbatim after `--`, and then stops
-  the proxy and removes the temporary files. Observe-only by default; opt-in reversible
-  optimization with `--optimize-tool-results --storage-dir <dir>`. No Claude Code configuration
-  file is modified and no detached daemon is left running.
-- A **session-scoped Codex wrapper** (`skimroom wrap codex`) that detects the installed Codex
-  CLI, checks version compatibility, validates Codex authentication without reading `auth.json`,
-  detects conflicting custom-provider configuration, starts the local proxy in the same process
-  with the OpenAI Responses provider adapter, passes session-scoped `-c`/`--config` overrides
-  (provider pointing at the proxy with `wire_api = "responses"` and `supports_websockets =
-false`, plus the Skimroom MCP server only when a durable directory is configured), forwards
-  Codex arguments after `--` unchanged, and then stops the proxy. **Observe-only**: OpenAI
-  Responses API requests are forwarded unchanged; no Codex configuration file, `CODEX_HOME`, or
-  authentication state is modified.
-- **`skimroom doctor`**: read-only diagnostics for the Skimroom installation, Node runtime,
-  Claude Code and Codex discovery, authentication compatibility, conflicting provider
-  configuration, proxy readiness, durable storage, and MCP integration, reported as `PASS`,
-  `WARNING`, `FAIL`, or `NOT CONFIGURED`. Doctor never prints credential values, reads
-  `auth.json`, creates directories, or edits settings.
-- A `skimroom` executable with `--version`, `--help`, `proxy start`, `proxy status`,
-  `mcp serve`, `wrap claude`, `wrap codex`, and `doctor`.
-
-## Requirements
-
-- Node.js 22 LTS or 24 LTS.
-- Runtime dependencies `@modelcontextprotocol/server` `2.6.0` and `zod` `4.6.7` are installed
-  with the package but loaded only by the `skimroom/mcp` export and the `mcp` CLI command.
-  The root import, optimization engine, storage, tokenizer, and proxy use Node.js built-ins only.
-- For token measurement only: the optional peer dependency `gpt-tokenizer` `^4.1.2`.
+> **Public alpha.** Commands, options, and stored data formats may change between versions. By
+> default Skimroom only observes: it forwards every request unchanged. It reports bytes, and makes
+> no claims about token or cost savings.
 
 ## Install
 
-```bash
-npm install skimroom
-```
-
-The package is not yet published to the public registry. Until it is, build it from a checkout
-with `npm run build` and use the local `dist/cli.js` executable (see
-[MCP server → Agent configuration](#agent-configuration-manual-opt-in)).
-
-To measure tokens, also install the optional tokenizer dependency:
+Requires Node.js 22 or 24.
 
 ```bash
-npm install gpt-tokenizer
+npm install -g skimroom@alpha     # the CLI
+npm install skimroom@alpha        # or the SDK, inside a project
 ```
+
+## Your first five minutes
+
+**1. Check your setup.** This is read-only and calls no provider.
+
+```bash
+skimroom doctor
+```
+
+A `FAIL` for an agent you don't use can be ignored.
+
+**2. Choose a storage directory.** It is optional, but the dashboard only shows sessions that have
+one. The path must be absolute.
+
+```bash
+export SKIMROOM_STORAGE_DIR="$HOME/.skimroom"          # macOS, Linux
+$env:SKIMROOM_STORAGE_DIR = "$HOME\.skimroom"          # Windows PowerShell
+```
+
+**3. Run your agent through Skimroom.** Pick one. Arguments after `--` go to the agent.
+
+```bash
+skimroom wrap claude
+skimroom wrap codex
+skimroom wrap gemini
+```
+
+This starts a proxy on `127.0.0.1` for that session only and stops it when the agent exits. Your
+agent's configuration files are not changed. Requests go to your provider with your own
+credentials and are billed as usual.
+
+**4. See what happened.** In a terminal with the same `SKIMROOM_STORAGE_DIR`:
+
+```bash
+skimroom dashboard start          # http://127.0.0.1:7878
+skimroom dashboard stop
+```
+
+The dashboard shows request counts, sizes, and outcomes. It never stores or shows prompts,
+responses, or credentials.
+
+**Later, to try optimization**, add `--optimize-tool-results`:
+
+```bash
+skimroom wrap codex --optimize-tool-results
+```
+
+Large JSON and repetitive log output from tools is then compacted before it is forwarded. Shortened
+logs keep their exact original in your storage directory, where the agent can fetch it through
+Skimroom's MCP server.
+
+## What is supported
+
+| Agent       | Command                | Works with                                                  | Not supported                                       |
+| ----------- | ---------------------- | ----------------------------------------------------------- | --------------------------------------------------- |
+| Claude Code | `skimroom wrap claude` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `apiKeyHelper` | Claude subscription login (refused before launch)   |
+| Codex CLI   | `skimroom wrap codex`  | `OPENAI_API_KEY`, `CODEX_API_KEY`, stored Codex sign-in     | `CODEX_ACCESS_TOKEN` alone; Codex older than 0.20.0 |
+| Gemini CLI  | `skimroom wrap gemini` | `GEMINI_API_KEY`                                            | Google sign-in, Vertex AI, Gemini Code Assist       |
+
+- **Codex with a ChatGPT sign-in:** Skimroom passes the sign-in through unchanged, but whether the
+  live API accepts it this way has not been verified.
+- **Codex Code Mode:** the full cycle, from a tool call through optimization to retrieving the
+  original, was tested with Codex CLI 0.172.0 on Windows against a mock API, not a live model.
+- **Gemini CLI:** tested with a stand-in, not with a real installed Gemini CLI.
+- Desktop apps, IDE extensions, and agent sessions you start without `skimroom wrap` are not
+  affected.
+
+With `--optimize-tool-results`, these parts of a request can be compacted. Everything else is left
+alone:
+
+| API              | Content                                                                  |
+| ---------------- | ------------------------------------------------------------------------ |
+| Anthropic        | `tool_result` text                                                       |
+| OpenAI Responses | `function_call_output` strings and `custom_tool_call_output` text blocks |
+| Gemini           | `functionResponse.response.output` strings                               |
+
+Beyond the wrappers, the package includes:
+
+- **SDK:** the optimization engine, storage, and proxy as a typed ESM library
+  ([Library usage](#library-usage)).
+- **MCP server:** read-only retrieval of stored originals over STDIO
+  ([MCP server](#mcp-server-read-only-context-retrieval-over-stdio)).
+- **Token estimator:** optional and offline, for OpenAI-compatible models. It needs the optional
+  peer dependency: `npm install gpt-tokenizer`
+  ([Token measurement](#token-measurement-optional-openai-compatible-estimator)).
+
+Known limitations of this release are listed in [CHANGELOG.md](CHANGELOG.md). The rest of this page
+is reference material. Please report problems in the
+[issue tracker](https://github.com/SUJALSPATEL/Skimroom/issues).
 
 ## Library usage
 
@@ -283,7 +273,8 @@ if (result.tokenEstimate) {
 ### Local proxy (observe-only by default)
 
 The local proxy is an HTTP server that sits between an AI agent and an LLM provider. By default
-it is a **transparent observe-only forwarder** for Anthropic's Messages API: it records
+it is a **transparent observe-only forwarder**. `skimroom proxy start` serves Anthropic's Messages
+API; the OpenAI Responses and Gemini APIs are served through `skimroom wrap` or the SDK. It records
 content-free traffic metadata and exposes an extension point for optimization stages, but it
 never rewrites provider requests or converts streaming responses. It makes no optimization or
 token-saving claim. Live optimization of eligible `tool_result` content is **opt-in** (see
@@ -441,7 +432,7 @@ the request is forwarded byte-for-byte unchanged instead of risking silent round
 ```bash
 # 1. Start the MCP server with the shared durable directory (see MCP server above).
 #    For example, in Claude Code:
-claude mcp add --transport stdio skimroom -- node /absolute/path/to/Skimroom/dist/cli.js mcp serve --storage-dir /absolute/path/to/skimroom-store
+claude mcp add --transport stdio skimroom -- skimroom mcp serve --storage-dir /absolute/path/to/skimroom-store
 
 # 2. Start the proxy with optimization and the SAME directory:
 skimroom proxy start --optimize-tool-results --storage-dir /absolute/path/to/skimroom-store
@@ -871,7 +862,8 @@ overrides**: no Codex configuration file, `CODEX_HOME`, project `.codex/config.t
 MCP configuration, or authentication file is modified, and no detached daemon is started. The
 session is **observe-only by default**: OpenAI Responses API requests are forwarded unchanged
 unless `--optimize-tool-results` is explicitly passed, in which case eligible
-`function_call_output` string outputs are optimized before forwarding (see
+`function_call_output` strings and `custom_tool_call_output` text blocks are optimized before
+forwarding (see
 [Optimizing function-call outputs](#optimizing-function-call-outputs-in-a-wrapped-codex-session)
 below). See [docs/adr/0009-codex-integration.md](docs/adr/0009-codex-integration.md) and
 [docs/adr/0010-openai-function-output-optimization.md](docs/adr/0010-openai-function-output-optimization.md)
@@ -1122,7 +1114,7 @@ configuration, modifies no `CODEX_HOME`, and contacts no upstream.
   receive the session MCP registration. The Codex Desktop app, IDE integrations, and Codex
   sessions started independently are **not** intercepted.
 - OpenAI request optimization in this release is limited to eligible `function_call_output`
-  string outputs via `--optimize-tool-results` (see above); there is no system/developer prompt,
+  strings and `custom_tool_call_output` text blocks via `--optimize-tool-results` (see above); there is no system/developer prompt,
   user message, tool-schema, function-argument, reasoning-item, or streamed-output optimization,
   no general request compression, and no WebSocket proxy.
 - ChatGPT-subscription authentication through the local proxy is preserved but not request-level
@@ -1167,8 +1159,8 @@ skimroom wrap gemini --help
   strategies as `wrap claude`/`wrap codex`; default is observe-only.
 - `skimroom doctor` includes read-only Gemini CLI discovery, version, and `GEMINI_API_KEY`
   presence checks.
-- **Limits:** this integration has not been verified against a real, installed Gemini CLI in
-  every environment (see ADR 0012); if your session does not route through the proxy as
+- **Limits:** this integration has not been tested with a real, installed Gemini CLI (see
+  ADR 0012); if your session does not route through the proxy as
   expected, check `skimroom doctor` and file an issue with the Gemini CLI version you used.
 
 ### Local dashboard (`skimroom dashboard`)
@@ -1207,7 +1199,9 @@ skimroom dashboard --host 127.0.0.1 --port 7878
 - **Limitations:** `skimroom proxy start` does not yet feed the event journal (only `wrap
 claude`/`wrap codex`/`wrap gemini` sessions do); the background daemon is a detached child process
   tracked by a lock file, not an OS service; event history is bounded (newest ~5,000 records) and
-  rotates, it is not a long-term analytics store.
+  rotates, it is not a long-term analytics store. Journal rotation has no cross-process lock, so
+  sessions rotating at the same moment can lose events, and `dashboard stop` identifies the
+  background process by PID.
 
 ### MCP server (read-only context retrieval over STDIO)
 
@@ -1298,16 +1292,8 @@ the session when a durable directory is configured (see
 [Claude Code integration](#claude-code-integration-skimroom-wrap-claude-and-skimroom-doctor) and
 [Codex integration](#codex-integration-skimroom-wrap-codex-and-skimroom-doctor)). For any other
 client, or for a persistent manual setup, configure the server yourself using the official MCP
-commands below. `skimroom` is not yet published to npm; until it is, use a locally built
-repository executable (or an installed local package):
-
-```bash
-npm run build
-# In the commands below, <server-command> is either:
-#   skimroom                                    (global/local install of the CLI, once available)
-#   node /absolute/path/to/Skimroom/dist/cli.js (this repository after `npm run build`)
-# On Windows, use an absolute Windows path, e.g. node C:\path\to\Skimroom\dist\cli.js
-```
+commands below. `<server-command>` is `skimroom` after `npm install -g skimroom@alpha`, or
+`node /absolute/path/to/Skimroom/dist/cli.js` from a repository checkout after `npm run build`.
 
 **Claude Code** (current official docs: `claude mcp add [options] <name> -- <command> [args...]`):
 
@@ -1315,10 +1301,10 @@ npm run build
 claude mcp add --transport stdio skimroom -- <server-command> mcp serve --storage-dir <absolute-path>
 ```
 
-For example, from a built checkout on macOS/Linux:
+For example, with a global install on macOS/Linux:
 
 ```bash
-claude mcp add --transport stdio skimroom -- node /absolute/path/to/Skimroom/dist/cli.js mcp serve --storage-dir /absolute/path/to/skimroom-store
+claude mcp add --transport stdio skimroom -- skimroom mcp serve --storage-dir /absolute/path/to/skimroom-store
 ```
 
 Everything after `--` is passed to the server command untouched. To supply the directory through
@@ -1350,7 +1336,7 @@ codex mcp add skimroom -- <server-command> mcp serve --storage-dir <absolute-pat
 For example:
 
 ```bash
-codex mcp add skimroom -- node /absolute/path/to/Skimroom/dist/cli.js mcp serve --storage-dir /absolute/path/to/skimroom-store
+codex mcp add skimroom -- skimroom mcp serve --storage-dir /absolute/path/to/skimroom-store
 ```
 
 Or with the environment variable form:
@@ -1459,8 +1445,8 @@ What it does not claim:
 - `skimroom wrap codex` routes only the Codex CLI process it launches and only for that session.
   It cannot intercept the Codex Desktop app, IDE integrations, or independently started Codex
   sessions, and it does not change your provider, billing, or credentials. OpenAI Responses API
-  traffic is forwarded unchanged in observe-only mode; no OpenAI request optimization, token
-  savings, or ChatGPT-subscription proxy compatibility claim is made.
+  traffic is forwarded unchanged unless you pass `--optimize-tool-results`. No claim is made about
+  token savings or about the live API accepting a ChatGPT sign-in through the proxy.
 
 ## CLI
 
@@ -1483,7 +1469,10 @@ skimroom wrap claude [--optimize-tool-results] [--storage-dir <path>]
                      [--tool-result-min-savings-ratio <r>] [--host <loopback>] [--port <port>]
                      [--upstream-url <url>] [--override-base-url]
                      [-- <claude arguments>]
-skimroom wrap codex [--storage-dir <path>] [--host <loopback>] [--port <port>]
+skimroom wrap codex [--optimize-tool-results] [--storage-dir <path>]
+                    [--tool-result-strategies <list>] [--tool-result-min-bytes <n>]
+                    [--tool-result-min-savings-bytes <n>]
+                    [--tool-result-min-savings-ratio <r>] [--host <loopback>] [--port <port>]
                     [--upstream-url <url>] [--override-provider]
                     [-- <codex arguments>]
 skimroom wrap gemini [--optimize-tool-results] [--storage-dir <path>] [--host <loopback>]
@@ -1496,6 +1485,7 @@ skimroom dashboard stop
 skimroom dashboard --help
 skimroom wrap claude --help
 skimroom wrap codex --help
+skimroom wrap gemini --help
 ```
 
 `proxy start` runs in the foreground and stops gracefully on `SIGINT`/`SIGTERM`. It is
@@ -1506,13 +1496,16 @@ is reachable. `mcp serve` runs the native MCP server on STDIO (no HTTP server, d
 configuration generator) and stops cleanly on client disconnect or `SIGINT`/`SIGTERM`;
 persistent storage must be configured explicitly with `--storage-dir` (precedence) or
 `SKIMROOM_STORAGE_DIR`, with no default directory. `doctor` runs read-only diagnostics for the
-Skimroom installation, Node runtime, Claude Code, and Codex. `wrap claude` runs one Claude Code
+Skimroom installation, Node runtime, Claude Code, Codex, and Gemini CLI. `wrap claude` runs one Claude Code
 session behind a session-scoped local proxy (see
 [Claude Code integration](#claude-code-integration-skimroom-wrap-claude-and-skimroom-doctor)).
-`wrap codex` runs one observe-only Codex CLI session behind a session-scoped local proxy using
-the OpenAI Responses adapter (see
-[Codex integration](#codex-integration-skimroom-wrap-codex-and-skimroom-doctor)).
-Other commands are not implemented yet.
+`wrap codex` runs one Codex CLI session behind a session-scoped local proxy using the OpenAI
+Responses adapter (see
+[Codex integration](#codex-integration-skimroom-wrap-codex-and-skimroom-doctor)). `wrap gemini` does
+the same for Gemini CLI with an API key (see
+[Gemini CLI integration](#gemini-cli-integration-skimroom-wrap-gemini-and-skimroom-doctor)). All
+three are observe-only unless `--optimize-tool-results` is passed. `dashboard` serves the local
+activity view (see [Local dashboard](#local-dashboard-skimroom-dashboard)).
 
 ## Development
 
@@ -1525,6 +1518,7 @@ npm test            # Vitest
 npm run benchmark   # byte reduction + storage latency/dedup (no token claims)
 npm run build       # emit dist/
 npm run smoke       # package smoke test of the built CLI and packed tarball (after build)
+npm run smoke:consumer  # pack, install into a clean project, exercise the installed package
 npm run check       # typecheck, lint, format check, test, build (not benchmarks)
 ```
 
@@ -1562,8 +1556,8 @@ The optimization benchmark requires the dev dependency `gpt-tokenizer` (installe
 The tool-result benchmark justifies the default live thresholds over 30 deterministic
 tool-result fixtures and reports bytes only (no local Anthropic tokenizer exists). See
 [CONTRIBUTING.md](CONTRIBUTING.md) for project layout and conventions, and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (ADR 0001–0009
-in [docs/adr/](docs/adr/)).
+[ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and its decision records (in
+[docs/adr/](docs/adr/)).
 
 ## License
 
