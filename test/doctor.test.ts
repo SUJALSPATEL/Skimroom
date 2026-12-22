@@ -20,6 +20,7 @@ import {
   type DoctorReport,
   type DoctorRuntime,
 } from "../src/doctor.js";
+import { DurableContentStore } from "../src/storage/durable-content-store.js";
 import { createSandbox, type Sandbox } from "./helpers/claude-mock.js";
 import { createCodexSandbox, type CodexSandbox } from "./helpers/codex-mock.js";
 
@@ -425,7 +426,8 @@ describe("skimroom doctor", () => {
     expect(check(existing, "Durable store state")?.status).toBe("PASS");
 
     const populated = tempDir();
-    writeFileSync(join(populated, "index.json"), JSON.stringify({ entries: [] }));
+    // A real store, so the check cannot drift from the format on disk.
+    await new DurableContentStore({ directory: populated }).put("original");
     const withIndex = await buildDoctorReport(
       doctorRuntime(
         sandbox,
