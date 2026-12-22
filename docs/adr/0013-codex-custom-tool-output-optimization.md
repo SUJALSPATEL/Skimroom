@@ -54,41 +54,82 @@ The dashboard's event summarizer (`src/dashboard/events.ts`) now sums
 event as "optimized," so Code-Mode optimizations are counted correctly
 without a new dashboard record kind.
 
-### Part C: real Codex Code-Mode verification, and an honest, reported limitation
+### Part C: how real Codex declares and routes `exec`
 
-A real, installed Codex CLI (0.172.0, the same version ADR 0011 investigated)
-was used for this milestone -- a genuine real-CLI attempt, not a
-protocol-fixture-only test. `test/codex-real-cli.test.ts` gained a new opt-in
-test (`SKIMROOM_RUN_CODEX_CUSTOM_TOOL_OUTPUT_INTEGRATION=1`) that scripts a
-`custom_tool_call` turn naming the `exec` tool, with JavaScript input calling
-a deterministic test MCP tool through Code Mode's documented
-`tools.mcp__<server>__<tool>(...)` interface, then inspects whatever real
-Codex actually submits on the next real request through the real local
-proxy.
+Verified against the installed `codex-cli 0.172.0` on Windows 11, by capturing its
+requests through the real wrapper and reading the matching source tag
+(`rust-v0.172.0`).
 
-**Confirmed finding:** real Codex 0.172.0's own router replied to this
-externally-scripted `custom_tool_call` with a plain-string output --
-`"unsupported custom tool call: exec"` -- rather than executing Code Mode.
-This is the same "unsupported" response shape its router already uses for an
-unrecognized `function_call` name (ADR 0011, Part B). It means a model-issued
-`custom_tool_call` naming `exec` cannot simply be synthesized by name; real
-Codex's internal mechanism for invoking its own Code-Mode exec tool is tied
-to something more specific than the `{ type, name, call_id, input }` shape
-documented for OpenAI's general-purpose custom/freeform tool contract --
-most plausibly the exact `additional_tools` tool declaration/id Codex itself
-sent on the session's first request (ADR 0011, Part A), which this milestone
-did not attempt to reverse-engineer further.
+**Correction.** This ADR originally reported that Codex rejects an externally
+scripted `custom_tool_call` for `exec`, and guessed that routing depended on the
+`additional_tools` declaration ID. Both were wrong. The original test selected
+`--model gpt-5`, which is not in this release's model catalog. Codex fell back to
+default metadata, did not enable Code Mode, and never declared `exec`; its
+`"unsupported custom tool call: exec"` reply was correct.
 
-Per this project's explicit rule against fabricating real-CLI success, and
-per this milestone's explicit "do not rediscover the Codex protocol from
-scratch" instruction, this is reported as an honest, confirmed limitation
-rather than worked around: the test detects this exact "unsupported custom
-tool call" response and reports it as an explicit skip reason distinct from
-a Skimroom defect, instead of asserting a fabricated pass. The optimizer
-itself was validated directly against hand-built but protocol-accurate
-`custom_tool_call_output` request bodies in the unit/integration test suite
-(`test/openai-transform.test.ts`), which does not depend on this open
-question.
+**Code Mode depends on the model.** A bundled catalog entry can set
+`tool_mode: code_mode_only` (`codex debug models --bundled` lists them;
+`gpt-5.6-luna` is one, `gpt-5.5` is not). The two request shapes observed:
+
+| Model          | Top-level `tools`     | `additional_tools` item | `exec` declared |
+| -------------- | --------------------- | ----------------------- | --------------- |
+| `gpt-5`        | functions, namespaces | absent                  | no              |
+| `gpt-5.6-luna` | absent                | first `input` item      | yes             |
+
+For `gpt-5.6-luna` the declaration is:
+
+```text
+{ type: "additional_tools", id: "at_<uuid>", role: "developer", tools: [
+  { type: "namespace", name: "functions", tools: [
+    { type: "custom", name: "exec", format: { type: "grammar", syntax: "lark", ... } },
+    { type: "function", name: "wait", ... },
+    { type: "function", name: "request_user_input", ... } ] } ] }
+```
+
+**Routing rule.** `core/src/tools/router.rs` builds the lookup key from the call's
+`namespace` and `name` only, and a missing or empty namespace becomes `functions`
+(`protocol/src/tool_name.rs`). Observed results agree:
+
+| `namespace` | `name`            | Result                         |
+| ----------- | ----------------- | ------------------------------ |
+| absent      | `exec`            | runs                           |
+| `functions` | `exec`            | runs                           |
+| `other`     | `exec`            | `unsupported custom tool call` |
+| absent      | `functions__exec` | `unsupported custom tool call` |
+
+The `additional_tools` item ID takes no part in routing, and no session-specific
+identifier is needed. `call_id` is echoed on the output.
+
+**Input.** `input` is raw JavaScript, optionally preceded by one `// @exec:` pragma
+line. MCP tools are `await tools.mcp__<server>__<tool>(args)`; `text(value)` emits
+an output block. The result is a `custom_tool_call_output` whose first
+`input_text` block is a short status header (`Script completed`, wall time) and
+whose later blocks hold what the script emitted. The header is below the size
+threshold, so only the result block is optimized.
+
+**MCP approval.** Under `codex exec` the approval policy is `never`, so a tool that
+needs approval fails. Codex requires none for a tool annotated
+`readOnlyHint: true`; the test's tool really is read-only and says so. No approval
+or sandbox override is used.
+
+### Part C2: the verified cycle
+
+`test/codex-real-cli.test.ts`
+(`SKIMROOM_RUN_CODEX_CUSTOM_TOOL_OUTPUT_INTEGRATION=1`) runs the whole path with
+the real CLI: Codex declares `exec`, the mock calls the declared tool, Code Mode
+runs the JavaScript, the MCP tool executes once, Codex submits the output,
+Skimroom optimizes it, a separately spawned MCP process restores the original
+bytes, and Codex finishes the turn. A recording relay between Codex and Skimroom
+captures what Codex sent, so the test can show that one block changed and nothing
+else did. In that run a 5,599-byte log was delivered as 522 bytes.
+
+Failures name the stage that broke, and nothing is skipped once the test is
+enabled. Codex 0.172.0 also attempts connections to `github.com`,
+`api.github.com`, `chatgpt.com`, and `ab.chatgpt.com`; the test points Codex at a
+loopback proxy that refuses and records them.
+
+No production code changed: the existing transformer handled the real request
+correctly.
 
 ### Part D: regression
 
@@ -102,10 +143,11 @@ confirming this addition does not affect any other provider or the existing
 - Real Codex Code-Mode's `custom_tool_call_output` shape is now optimized by
   the same reversible pipeline as every other provider's tool-output
   content, closing the gap ADR 0011 identified.
-- The real mechanism for a model to request Codex's own `exec` tool by name
-  remains unverified and is recorded here as the clearest next step for
-  anyone pursuing a fully real-CLI-driven Code-Mode execution test, rather
-  than silently dropped or claimed solved.
+- The cycle is verified for one CLI version (0.172.0), one model entry
+  (`gpt-5.6-luna`), and one platform (Windows 11). Other Codex versions may use a
+  different wire shape or model catalog.
+- The mock scripts the model's turn, so this shows that Codex accepts and runs
+  such a call, not that a live model would produce it.
 - No claim is made about token savings; only exact UTF-8 byte measurements.
 
 ## Alternatives considered
@@ -119,9 +161,6 @@ confirming this addition does not affect any other provider or the existing
   unsupported/multimodal block:** rejected; partial optimization of a mixed
   array risks guessing at semantics the API does not document, so the whole
   item is conservatively left untouched instead.
-- **Attempting to reverse-engineer the exact real `custom_tool_call`
-  invocation mechanism for `exec` through further live experimentation:**
-  rejected for this milestone; explicitly out of scope per the instruction
-  not to repeat the kind of open-ended protocol rediscovery already
-  performed in ADR 0011, and not required to deliver or validate the
-  optimizer itself.
+- **Approving the test tool through configuration**
+  (`default_tools_approval_mode`): unnecessary, because an accurate read-only
+  annotation already avoids the prompt.

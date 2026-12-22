@@ -24,7 +24,8 @@ real CLI (not assumed from documentation). Findings:
 
 1. **Real Codex 0.172.0 does not declare a `tools` array on the Responses API request at all.**
    Tool metadata is instead embedded as a `type: "additional_tools"` input item (role
-   `developer`) describing a namespaced tool tree.
+   `developer`) describing a namespaced tool tree. (Later finding, ADR 0013: this holds for
+   models whose catalog entry enables Code Mode; others get a normal top-level `tools` array.)
 2. **The model's default, primary execution path is a single custom freeform tool named `exec`**
    (`type: "custom"`, OpenAI's "Code Mode"): the model submits raw JavaScript, which Codex runs in
    a real, sandboxed V8 isolate. Nested capabilities -- including `exec_command` (actual shell

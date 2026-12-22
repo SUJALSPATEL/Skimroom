@@ -283,9 +283,9 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 
 ---
 
-## IMPLEMENTED (current branch: `codex-custom-tool-output-optimization`)
+## DONE (continued, 4)
 
-- **Codex Code-Mode `custom_tool_call_output` optimization (ADR 0013).** Closes the ADR 0011 gap:
+- **Codex Code-Mode `custom_tool_call_output` optimization (ADR 0013, merged).** Closes the ADR 0011 gap:
   real Codex's default Code-Mode shell/MCP execution path submits results as
   `custom_tool_call_output` (an array of typed blocks), not `function_call_output` (a plain
   string), and the optimizer previously only examined the latter.
@@ -303,51 +303,38 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
     independence, multi-item handling, conservative whole-item skip on malformed/mixed blocks,
     idempotency, reversibility (exact original retrieval via `DurableContentStore`), unsafe-number
     protection, and non-interference with existing `function_call_output` optimization.
-  - `test/codex-real-cli.test.ts`: new opt-in real-CLI test
-    (`SKIMROOM_RUN_CODEX_CUSTOM_TOOL_OUTPUT_INTEGRATION=1`), run against a real, installed Codex
-    CLI (0.172.0) in this environment. **Confirmed finding:** real Codex's own router rejected an
-    externally-scripted `custom_tool_call` naming `exec` as unresolvable (`"unsupported custom
-tool call: exec"`), the same "unsupported" shape its router uses for an unrecognized
-    `function_call` name. The exact real wire mechanism for invoking Codex's own Code-Mode `exec`
-    tool was not independently re-discovered in this milestone (explicitly out of scope -- see
-    "do not rediscover the Codex protocol from scratch"); the test detects this exact case and
-    reports it as an honest limitation rather than a fabricated pass. The optimizer itself is
-    validated directly against protocol-accurate hand-built request bodies, which does not depend
-    on this open question.
   - `benchmark/custom-tool-output-fixtures.ts`/`.bench.ts`: representative Code-Mode output shapes
     (repetitive shell logs, JSON tool output, mixed multi-block arrays, below-threshold content)
     measured through the real transformer. Bytes only; no token-savings claim.
   - Full existing suite (Anthropic, Gemini, OpenAI `function_call_output`, Codex wrapper,
     dashboard, MCP retrieval) re-run unchanged and passing.
-  - **Not resolved by this milestone:** the real wire mechanism for a model to request Codex's
-    own `exec` tool by name remains unverified; see ADR 0013 for the precise confirmed finding and
-    why it was not pursued further here.
+- **Codex native Code-Mode invocation verified end to end (ADR 0013).** The earlier
+  `"unsupported custom tool call: exec"` result came from testing with a model that does not enable
+  Code Mode, not from a Codex routing restriction.
+  - Routing uses only the call's `namespace` (default `functions`) and `name`; the
+    `additional_tools` item ID is not involved.
+  - The opt-in real-CLI test now runs the complete cycle with Codex CLI 0.172.0 and fails with a
+    named stage instead of skipping.
+  - Test and documentation changes only; the transformer needed no fix.
 
 ---
 
 ## IN PROGRESS
 
-- Nothing open. Codex Code-Mode custom-tool-output optimization is implemented on
-  `codex-custom-tool-output-optimization`, validated, and ready for independent review and a
-  direct merge to `main`.
+- Nothing open.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Re-discover the real wire mechanism for Codex's own `exec` Code-Mode tool invocation (ADR
-   0013 finding).** Real Codex 0.172.0 rejects an externally-scripted `custom_tool_call` naming
-   `exec` by name alone; the actual mechanism is likely tied to the specific `additional_tools`
-   declaration/id Codex's own first request sends (ADR 0011, Part A). Closing this would let the
-   opt-in real-CLI test in ADR 0013 exercise a genuine, fully real end-to-end Code-Mode MCP tool
-   cycle instead of reporting the current honest limitation.
+1. **Re-verify Code Mode on other Codex versions and platforms.** The end-to-end test has been run
+   with 0.172.0 on Windows only (ADR 0013).
 2. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
    (ADR 0011); only revisit if a real Codex usage pattern is found that requires WebSocket
    transport to `openai_base_url`.
 3. ~~Real Codex CLI coverage of the function-output optimization path.~~ Done: the real
-   multi-turn `function_call`/`function_call_output` cycle is verified (ADR 0011); the
-   `custom_tool_call_output` cycle is verified up to Codex's own `exec`-invocation mechanism,
-   which remains open (item 1 above, ADR 0013).
+   multi-turn `function_call`/`function_call_output` cycle is verified (ADR 0011); so is
+   the complete Code-Mode `custom_tool_call_output` cycle (ADR 0013).
 4. **Broader proxy optimization** applying the engine to additional validated, eligible request
    content (beyond Anthropic `tool_result` strings and OpenAI `function_call_output` strings —
    system, tools, user text) with explicit eligibility and preservation guarantees per content
