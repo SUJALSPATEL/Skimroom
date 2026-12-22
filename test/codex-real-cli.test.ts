@@ -1084,7 +1084,18 @@ describe.skipIf(!customToolOutputIntegrationEnabled || realCodexPath === undefin
         // installation's real `exec` runtime expects, or the session could
         // not complete. Both are environment/protocol-assumption limitations
         // distinct from a Skimroom defect, and are reported rather than
-        // asserted away.
+        // asserted away. Only swallow this as the known limitation when the
+        // diagnostics actually indicate a Skimroom-recognized conflict or a
+        // Codex-side rejection; an unexplained crash must still fail loudly
+        // so a genuine regression is never masked as this limitation.
+        const looksLikeKnownLimitation = /overrides the Skimroom MCP server configuration/i.test(
+          diagnostics,
+        );
+        if (!looksLikeKnownLimitation) {
+          throw new Error(
+            `real Codex session failed for a reason that does not match the documented custom_tool_call_output limitation (exitCode=${String(exitCode)}, requests=${String(upstream.requests.length)}):\n${diagnostics}`,
+          );
+        }
         console.log(
           `skip: real Codex did not complete the scripted custom_tool_call cycle as assumed (exitCode=${String(exitCode)}, requests=${String(upstream.requests.length)}).\n${diagnostics}`,
         );
