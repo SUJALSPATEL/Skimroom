@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SKIMROOM_STORAGE_DIR_ENV } from "./mcp/config.js";
@@ -703,9 +704,22 @@ export function run(
   }
 }
 
-const entry = process.argv[1];
+/**
+ * Whether this module is the program being run. npm installs the command as a
+ * symbolic link on Linux and macOS, so both sides are resolved to real paths.
+ */
+function isProgramEntry(entry: string | undefined): boolean {
+  if (entry === undefined) {
+    return false;
+  }
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) {
+if (isProgramEntry(process.argv[1])) {
   const outcome = run(process.argv.slice(2));
   if (typeof outcome === "number") {
     process.exitCode = outcome;
