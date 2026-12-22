@@ -593,6 +593,18 @@ request is re-serialized as JSON, so insignificant whitespace outside the replac
 is normalized; as with Anthropic requests, a number that cannot be re-serialized exactly leaves
 the whole request byte-for-byte unchanged instead of risking silent rounding.
 
+**`custom_tool_call_output` (real Codex's default Code-Mode shell/MCP path)**
+
+Real Codex's default tool-execution path runs a custom `exec` tool and submits shell/MCP results
+as `custom_tool_call_output` items, not `function_call_output` (see ADR 0011/0013). This shape is
+optimized too, with its own eligibility rule: `output` must be an **array** of
+`{ type: "input_text", text: string }` blocks; if any block is malformed, multimodal, or of an
+unknown type, the **entire item** is left unchanged rather than guessing at partial semantics.
+Eligible blocks are optimized **independently** — block count, order, and every other block's
+content are always preserved exactly; blocks are never concatenated, reordered, or reconstructed.
+The same idempotency marker, reversible `log-compaction` retention, and byte-only measurement
+apply per block as for `function_call_output`.
+
 **Strategies, thresholds, and enabling it**
 
 Identical options to the Anthropic path (`--optimize-tool-results`, `--tool-result-strategies`,
@@ -1046,6 +1058,11 @@ skimroom wrap codex --optimize-tool-results --storage-dir ./.skimroom
   added, and no Anthropic-specific transformation is ever applied to Codex traffic.
 - The session status line reads `Mode: Function-output optimization (live)` instead of
   `Mode: Observe-only (no transformations)` when optimization is active.
+- The same `--optimize-tool-results` flag also covers real Codex's default Code-Mode
+  `custom_tool_call_output` shell/MCP results (see ADR 0011/0013) — there is no separate flag.
+  Eligible `input_text` blocks inside a `custom_tool_call_output.output` array are optimized
+  independently of `function_call_output` items, with the same reversible strategies and durable
+  retention.
 
 #### Session-scoped MCP registration
 

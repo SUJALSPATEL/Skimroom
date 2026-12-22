@@ -134,6 +134,56 @@ export interface FunctionOutputOutcomeRecord {
 }
 
 /**
+ * Bounded counts of OpenAI Responses `custom_tool_call_output` items (or
+ * their individual `input_text` blocks) that were structurally ineligible
+ * for optimization. Tracked separately from `IneligibleFunctionOutputCounts`
+ * because `custom_tool_call_output.output` is always an array of typed
+ * blocks (never a plain string), and a single malformed or unsupported
+ * block type conservatively disqualifies the whole item rather than being
+ * skipped on its own.
+ */
+export interface IneligibleCustomToolOutputCounts {
+  /** Items with no `output` field at all. */
+  readonly missingOutput: number;
+  /** Items whose `output` is present but not an array. */
+  readonly nonArrayOutput: number;
+  /**
+   * Items whose `output` array contains at least one block that is not a
+   * well-formed `{ type: "input_text", text: string }` block (for example a
+   * multimodal/image block, or a malformed `input_text` block); the entire
+   * item is left unchanged rather than guessing at partial semantics.
+   */
+  readonly malformedBlocks: number;
+  /** Eligible `input_text` blocks shorter than the configured minimum input size. */
+  readonly belowMinInputBytes: number;
+  /** Blocks whose text already contains a Skimroom optimization marker/reference. */
+  readonly alreadyOptimized: number;
+  /** Blocks with text content that is unsupported or unclassifiable. */
+  readonly unsupported: number;
+}
+
+/**
+ * Content-free outcome for one eligible `input_text` block inside a
+ * `custom_tool_call_output` item's `output` array.
+ *
+ * `itemIndex` identifies the item's position in the request's `input`
+ * array; `blockIndex` identifies the block's position within that item's
+ * `output` array. Neither reveals content.
+ */
+export interface CustomToolOutputOutcomeRecord {
+  readonly itemIndex: number;
+  readonly blockIndex: number;
+  readonly status: "optimized" | "skipped";
+  readonly strategy?: ToolResultTransformationStrategy;
+  readonly originalBytes: number;
+  readonly optimizedBytes?: number;
+  readonly bytesSaved?: number;
+  readonly skipReason?: ToolResultSkipReason;
+  readonly originalRetained?: boolean;
+  readonly retrievalReferenceAvailable?: boolean;
+}
+
+/**
  * Bounded counts of Gemini `functionResponse.response.output` parts that were
  * structurally ineligible for optimization. Tracked separately because Gemini
  * nests the output a level deeper (`parts[].functionResponse.response.output`)
@@ -202,8 +252,15 @@ export type ProxyTransformationRecord =
       readonly ineligibleFunctionOutputs: IneligibleFunctionOutputCounts;
       readonly eligibleFunctionOutputs: number;
       readonly optimizedFunctionOutputs: number;
-      /** Per-item outcomes for eligible items, bounded and in request order. */
-      readonly outcomes: readonly FunctionOutputOutcomeRecord[];
+      /**
+       * Per-item/per-block outcomes for eligible `function_call_output`
+       * items and `custom_tool_call_output` blocks, bounded and in request
+       * order. The two outcome shapes are distinguished by the presence of
+       * `blockIndex` (custom tool outputs only).
+       */
+      readonly outcomes: readonly (
+        FunctionOutputOutcomeRecord | CustomToolOutputOutcomeRecord
+      )[];
       /** True when `outcomes` omits additional eligible items beyond the bound. */
       readonly outcomesTruncated: boolean;
       /** Wall-clock duration of the transformation stage. */
@@ -212,6 +269,11 @@ export type ProxyTransformationRecord =
       readonly requestBytesAfter?: number;
       /** Total delivered bytes saved across optimized function outputs. */
       readonly bytesSaved?: number;
+      /** `custom_tool_call_output` items examined, present only when any were found. */
+      readonly examinedCustomToolOutputs?: number;
+      readonly ineligibleCustomToolOutputs?: IneligibleCustomToolOutputCounts;
+      readonly eligibleCustomToolOutputs?: number;
+      readonly optimizedCustomToolOutputs?: number;
     }
   | {
       readonly kind: "function-responses";

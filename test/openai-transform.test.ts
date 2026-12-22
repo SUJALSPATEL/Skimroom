@@ -9,6 +9,7 @@ import { OPENAI_RESPONSES_ROUTE } from "../src/providers/openai.js";
 import { DurableContentStore } from "../src/storage/durable-content-store.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import { SKIMROOM_NOTICE_MARKER } from "../src/proxy/transformation.js";
+import type { ContentReference } from "../src/storage/content-store.js";
 
 const stores: InMemoryContentStore[] = [];
 
@@ -83,6 +84,25 @@ function functionCall(extra: Record<string, unknown> = {}): Record<string, unkno
 
 function userMessage(text: string): Record<string, unknown> {
   return { type: "message", role: "user", content: [{ type: "input_text", text }] };
+}
+
+function inputTextBlock(
+  text: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return { type: "input_text", text, ...extra };
+}
+
+function customToolCallOutput(
+  output: unknown,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    type: "custom_tool_call_output",
+    call_id: "call_custom_01",
+    ...(output === undefined ? {} : { output }),
+    ...extra,
+  };
 }
 
 describe("OpenAI function-output transformer: eligibility", () => {
@@ -559,5 +579,330 @@ describe("OpenAI function-output transformer: integrity and idempotency", () => 
       outcomesTruncated: false,
       durationMs: 12.5,
     });
+  });
+});
+
+describe("OpenAI custom-tool-call-output transformer: eligibility", () => {
+  it("transforms an eligible input_text block in a custom_tool_call_output item", async () => {
+    const original = repetitiveLog(80);
+    const store = new InMemoryContentStore();
+    stores.push(store);
+    const raw = responsesRequest([
+      userMessage("run the tool"),
+      customToolCallOutput([inputTextBlock(original)]),
+    ]);
+    const outcome = await transformer({ enabled: true, storage: store }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.examinedFunctionOutputs).toBe(0);
+    expect(outcome.record.examinedCustomToolOutputs).toBe(1);
+    expect(outcome.record.eligibleCustomToolOutputs).toBe(1);
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(1);
+    expect(outcome.record.outcomes).toEqual([
+      expect.objectContaining({
+        itemIndex: 1,
+        blockIndex: 0,
+        status: "optimized",
+        strategy: "log-compaction",
+      }),
+    ]);
+    const parsed = JSON.parse(outcome.body.toString("utf8")) as {
+      input: {
+        type: string;
+        call_id: string;
+        output?: { type: string; text: string }[];
+      }[];
+    };
+    const delivered = parsed.input[1];
+    expect(delivered?.type).toBe("custom_tool_call_output");
+    expect(delivered?.call_id).toBe("call_custom_01");
+    expect(delivered?.output).toHaveLength(1);
+    expect(delivered?.output?.[0]?.type).toBe("input_text");
+    expect(delivered?.output?.[0]?.text).toContain(SKIMROOM_NOTICE_MARKER);
+  });
+
+  it("processes multiple input_text blocks independently without flattening or reordering", async () => {
+    const small = "ok";
+    const bigJson = prettyJson(20);
+    const bigLog = repetitiveLog(80);
+    const store = new InMemoryContentStore();
+    stores.push(store);
+    const raw = responsesRequest([
+      customToolCallOutput([
+        inputTextBlock(small),
+        inputTextBlock(bigJson),
+        inputTextBlock(bigLog),
+      ]),
+    ]);
+    const outcome = await transformer({ enabled: true, storage: store }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(2);
+    expect(
+      outcome.record.outcomes.map((o) => [
+        "blockIndex" in o ? o.blockIndex : undefined,
+        o.status,
+        o.strategy,
+      ]),
+    ).toEqual([
+      [1, "optimized", "json-compaction"],
+      [2, "optimized", "log-compaction"],
+    ]);
+    const parsed = JSON.parse(outcome.body.toString("utf8")) as {
+      input: { output: { type: string; text: string }[] }[];
+    };
+    const blocks = parsed.input[0]?.output ?? [];
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0]?.text).toBe(small);
+    expect(JSON.parse(blocks[1]?.text ?? "")).toEqual(JSON.parse(bigJson));
+    expect(blocks[2]?.text).toContain(SKIMROOM_NOTICE_MARKER);
+  });
+
+  it("handles multiple custom_tool_call_output items independently", async () => {
+    const store = new InMemoryContentStore();
+    stores.push(store);
+    const raw = responsesRequest([
+      customToolCallOutput([inputTextBlock(repetitiveLog(80))], { call_id: "a" }),
+      customToolCallOutput([inputTextBlock(prettyJson(20))], { call_id: "b" }),
+    ]);
+    const outcome = await transformer({ enabled: true, storage: store }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.examinedCustomToolOutputs).toBe(2);
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(2);
+  });
+
+  it("counts below-threshold and empty text as ineligible without modifying them", async () => {
+    const raw = responsesRequest([
+      customToolCallOutput([inputTextBlock("short"), inputTextBlock("")]),
+    ]);
+    const outcome = await transformer({ enabled: true, minInputBytes: 1024 }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("unchanged");
+    if (outcome.kind !== "unchanged") return;
+    expect(outcome.record.examinedCustomToolOutputs).toBe(1);
+    expect(outcome.record.ineligibleCustomToolOutputs?.belowMinInputBytes).toBe(2);
+    expect(outcome.record.eligibleCustomToolOutputs).toBe(0);
+  });
+
+  it("leaves missing or non-array output untouched", async () => {
+    const raw = responsesRequest([
+      customToolCallOutput(undefined, { call_id: "a" }),
+      customToolCallOutput("not an array", { call_id: "b" }),
+    ]);
+    const outcome = await transformer({ enabled: true }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("unchanged");
+    if (outcome.kind !== "unchanged") return;
+    expect(outcome.record.examinedCustomToolOutputs).toBe(2);
+    expect(outcome.record.ineligibleCustomToolOutputs?.missingOutput).toBe(1);
+    expect(outcome.record.ineligibleCustomToolOutputs?.nonArrayOutput).toBe(1);
+  });
+
+  it("conservatively skips the entire item when any block is malformed or unsupported", async () => {
+    const bigLog = repetitiveLog(80);
+    const raw = responsesRequest([
+      // A multimodal/image-like block mixed with an otherwise-eligible
+      // text block: the whole item is left unchanged.
+      customToolCallOutput([
+        inputTextBlock(bigLog),
+        { type: "input_image", image_url: "data:image/png;base64,AA==" },
+      ]),
+      // A block claiming to be input_text but with non-string text.
+      customToolCallOutput([{ type: "input_text", text: 42 }], { call_id: "b" }),
+      // An unknown block type entirely.
+      customToolCallOutput([{ type: "future_block_kind" }], { call_id: "c" }),
+    ]);
+    const original = Buffer.from(raw, "utf8");
+    const outcome = await transformer({ enabled: true }).transform(original, request());
+    expect(outcome.kind).toBe("unchanged");
+    if (outcome.kind !== "unchanged") return;
+    expect(outcome.record.examinedCustomToolOutputs).toBe(3);
+    expect(outcome.record.ineligibleCustomToolOutputs?.malformedBlocks).toBe(3);
+    expect(outcome.record.eligibleCustomToolOutputs).toBe(0);
+  });
+
+  it("never confuses custom_tool_call_output with function_call_output or function_call", async () => {
+    const raw = responsesRequest([
+      functionCall({ call_id: "a" }),
+      functionCallOutput(prettyJson(20), { call_id: "a" }),
+      customToolCallOutput([inputTextBlock(repetitiveLog(80))], { call_id: "b" }),
+    ]);
+    const store = new InMemoryContentStore();
+    stores.push(store);
+    const outcome = await transformer({ enabled: true, storage: store }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.examinedFunctionOutputs).toBe(1);
+    expect(outcome.record.optimizedFunctionOutputs).toBe(1);
+    expect(outcome.record.examinedCustomToolOutputs).toBe(1);
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(1);
+  });
+
+  it("is idempotent: a block already carrying the Skimroom marker is left unchanged", async () => {
+    const already = `${SKIMROOM_NOTICE_MARKER}\nskimroom://v1/${"a".repeat(64)}`;
+    const raw = responsesRequest([
+      customToolCallOutput([
+        inputTextBlock(already.repeat(50)),
+        inputTextBlock(repetitiveLog(80)),
+      ]),
+    ]);
+    const store = new InMemoryContentStore();
+    stores.push(store);
+    const outcome = await transformer({ enabled: true, storage: store }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    // Only the second (unmarked) block was optimized; the already-marked
+    // block was left untouched and not re-wrapped or double-referenced.
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(1);
+    expect(outcome.record.ineligibleCustomToolOutputs?.alreadyOptimized).toBe(1);
+    const parsed = JSON.parse(outcome.body.toString("utf8")) as {
+      input: { output: { text: string }[] }[];
+    };
+    expect(parsed.input[0]?.output[0]?.text).toBe(already.repeat(50));
+  });
+
+  it("skips log compaction when storage is unavailable, preserving the original block", async () => {
+    const raw = responsesRequest([
+      customToolCallOutput([inputTextBlock(repetitiveLog(120))]),
+    ]);
+    const outcome = await transformer({ enabled: true }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("unchanged");
+    if (outcome.kind !== "unchanged") return;
+    expect(outcome.record.eligibleCustomToolOutputs).toBe(1);
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(0);
+    expect(outcome.record.outcomes[0]).toMatchObject({
+      status: "skipped",
+      strategy: "log-compaction",
+      skipReason: "storage-unavailable",
+    });
+  });
+});
+
+describe("OpenAI custom-tool-call-output transformer: preservation and reversibility", () => {
+  it("preserves call_id, id, status, extra block properties, and unrelated items", async () => {
+    const raw = JSON.stringify({
+      model: "gpt-5",
+      previous_response_id: "resp_abc",
+      input: [
+        userMessage("run the tool"),
+        {
+          type: "custom_tool_call_output",
+          id: "ctc_1",
+          call_id: "call_custom_01",
+          status: "completed",
+          unknown_field: { keep: true },
+          output: [
+            inputTextBlock(repetitiveLog(80), { annotations: ["kept"] }),
+            inputTextBlock("short, stays untouched"),
+          ],
+        },
+      ],
+    });
+    const store = new InMemoryContentStore();
+    stores.push(store);
+    const outcome = await transformer({ enabled: true, storage: store }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    const parsed = JSON.parse(outcome.body.toString("utf8")) as Record<string, unknown>;
+    const originalParsed = JSON.parse(raw) as { input: Record<string, unknown>[] };
+    const input = parsed["input"] as Record<string, unknown>[];
+    expect(input[0]).toEqual(originalParsed.input[0]);
+    const item = input[1] as Record<string, unknown>;
+    expect(item["id"]).toBe("ctc_1");
+    expect(item["call_id"]).toBe("call_custom_01");
+    expect(item["status"]).toBe("completed");
+    expect(item["unknown_field"]).toEqual({ keep: true });
+    const blocks = item["output"] as Record<string, unknown>[];
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]?.["annotations"]).toEqual(["kept"]);
+    expect(blocks[1]).toEqual(inputTextBlock("short, stays untouched"));
+  });
+
+  it("retains the exact original block via durable storage and retrieves it unchanged", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "skimroom-openai-custom-"));
+    try {
+      const store = new DurableContentStore({ directory });
+      const original = repetitiveLog(100);
+      const raw = responsesRequest([customToolCallOutput([inputTextBlock(original)])]);
+      const outcome = await transformer({ enabled: true, storage: store }).transform(
+        Buffer.from(raw, "utf8"),
+        request(),
+      );
+      expect(outcome.kind).toBe("transformed");
+      if (outcome.kind !== "transformed") return;
+      const parsed = JSON.parse(outcome.body.toString("utf8")) as {
+        input: { output: { text: string }[] }[];
+      };
+      const deliveredText = parsed.input[0]?.output[0]?.text ?? "";
+      const match = /skimroom:\/\/v1\/[a-f0-9]{64}/.exec(deliveredText);
+      expect(match).not.toBeNull();
+      if (match === null) return;
+      const reference = match[0] as ContentReference;
+      const retrieved = await store.get(reference);
+      expect(retrieved.content).toBe(original);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves requests with unsafe JSON numbers byte-identical", async () => {
+    const t = transformer({ enabled: true });
+    const raw =
+      '{"model":"gpt-5","trace_seed":12345678901234567890,' +
+      `"input":[{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":${JSON.stringify(repetitiveLog(80))}}]}]}`;
+    const outcome = await t.transform(Buffer.from(raw, "utf8"), request());
+    expect(outcome.kind).toBe("unchanged");
+    expect(outcome.record.examinedCustomToolOutputs).toBeUndefined();
+  });
+
+  it("leaves existing function_call_output optimization unchanged when custom items are also present", async () => {
+    const fnOutput = prettyJson(20);
+    const raw = responsesRequest([
+      functionCallOutput(fnOutput, { call_id: "a" }),
+      customToolCallOutput([{ type: "input_image", image_url: "x" }], { call_id: "b" }),
+    ]);
+    const outcome = await transformer({ enabled: true }).transform(
+      Buffer.from(raw, "utf8"),
+      request(),
+    );
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.optimizedFunctionOutputs).toBe(1);
+    expect(outcome.record.ineligibleCustomToolOutputs?.malformedBlocks).toBe(1);
+    const parsed = JSON.parse(outcome.body.toString("utf8")) as {
+      input: Record<string, unknown>[];
+    };
+    expect(JSON.parse(parsed.input[0]?.["output"] as string)).toEqual(
+      JSON.parse(fnOutput),
+    );
+    expect(parsed.input[1]?.["output"]).toEqual([
+      { type: "input_image", image_url: "x" },
+    ]);
   });
 });

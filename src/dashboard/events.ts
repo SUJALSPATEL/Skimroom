@@ -79,7 +79,7 @@ function summarizeTransformation(
     record.kind === "tool-results"
       ? record.optimizedToolResults
       : record.kind === "function-outputs"
-        ? record.optimizedFunctionOutputs
+        ? record.optimizedFunctionOutputs + (record.optimizedCustomToolOutputs ?? 0)
         : record.optimizedFunctionResponses;
   let strategy: "json-compaction" | "log-compaction" | undefined;
   let skipReason: string | undefined;
