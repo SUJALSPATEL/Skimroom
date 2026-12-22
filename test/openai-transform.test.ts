@@ -905,4 +905,71 @@ describe("OpenAI custom-tool-call-output transformer: preservation and reversibi
       { type: "input_image", image_url: "x" },
     ]);
   });
+
+  it("optimizes only the result block of a Codex 0.172.0 Code-Mode request", async () => {
+    // Sanitized from a real capture (ADR 0013): the tool declaration is an
+    // input item, and Code Mode prefixes the result with a short status block.
+    const log = repetitiveLog(80);
+    const body = {
+      model: "gpt-5.6-luna",
+      stream: true,
+      input: [
+        {
+          type: "additional_tools",
+          id: "at_00000000-0000-7000-8000-000000000000",
+          role: "developer",
+          tools: [
+            {
+              type: "namespace",
+              name: "functions",
+              description: "",
+              tools: [
+                {
+                  type: "custom",
+                  name: "exec",
+                  description: "Run JavaScript.",
+                  format: { type: "grammar", syntax: "lark", definition: "start: /.+/" },
+                },
+              ],
+            },
+          ],
+        },
+        userMessage("Run the test tool."),
+        {
+          type: "custom_tool_call",
+          id: "ctc_1",
+          status: "completed",
+          call_id: "call_1",
+          name: "exec",
+          namespace: "functions",
+          input: "text((await tools.mcp__probe__repeat_log({})).content[0].text);",
+        },
+        {
+          type: "custom_tool_call_output",
+          id: "ctco_1",
+          call_id: "call_1",
+          output: [
+            inputTextBlock("Script completed\nWall time 0.0 seconds\nOutput:\n"),
+            inputTextBlock(log),
+          ],
+        },
+      ],
+    };
+    const outcome = await transformer({
+      enabled: true,
+      storage: new InMemoryContentStore(),
+    }).transform(Buffer.from(JSON.stringify(body), "utf8"), request());
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(1);
+
+    const parsed = JSON.parse(outcome.body.toString("utf8")) as {
+      input: Record<string, unknown>[];
+    };
+    const blocks = parsed.input[3]?.["output"] as { text: string }[];
+    expect(blocks[1]?.text).toContain("skimroom://v1/");
+    // Restoring that one block must reproduce the request exactly.
+    blocks[1] = { ...blocks[1], text: log };
+    expect(parsed).toEqual(body);
+  });
 });

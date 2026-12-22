@@ -67,7 +67,6 @@ export function computeIntegrationStatuses(
           : "unknown",
       connectivityVerified: false,
       knownLimitations: [
-        "custom_tool_call_output (Codex's default shell/MCP execution path) is not yet optimized; only function_call_output is.",
         "ChatGPT-subscription authentication forwarding is preserved but not request-level verified.",
       ],
     },

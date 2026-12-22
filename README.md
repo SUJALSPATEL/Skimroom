@@ -593,9 +593,9 @@ request is re-serialized as JSON, so insignificant whitespace outside the replac
 is normalized; as with Anthropic requests, a number that cannot be re-serialized exactly leaves
 the whole request byte-for-byte unchanged instead of risking silent rounding.
 
-**`custom_tool_call_output` (real Codex's default Code-Mode shell/MCP path)**
+**`custom_tool_call_output` (Codex's Code-Mode shell/MCP path)**
 
-Real Codex's default tool-execution path runs a custom `exec` tool and submits shell/MCP results
+For models that enable Code Mode, Codex runs a custom `exec` tool and submits shell/MCP results
 as `custom_tool_call_output` items, not `function_call_output` (see ADR 0011/0013). This shape is
 optimized too, with its own eligibility rule: `output` must be an **array** of
 `{ type: "input_text", text: string }` blocks; if any block is malformed, multimodal, or of an
@@ -1058,7 +1058,7 @@ skimroom wrap codex --optimize-tool-results --storage-dir ./.skimroom
   added, and no Anthropic-specific transformation is ever applied to Codex traffic.
 - The session status line reads `Mode: Function-output optimization (live)` instead of
   `Mode: Observe-only (no transformations)` when optimization is active.
-- The same `--optimize-tool-results` flag also covers real Codex's default Code-Mode
+- The same `--optimize-tool-results` flag also covers Codex's Code-Mode
   `custom_tool_call_output` shell/MCP results (see ADR 0011/0013) — there is no separate flag.
   Eligible `input_text` blocks inside a `custom_tool_call_output.output` array are optimized
   independently of `function_call_output` items, with the same reversible strategies and durable
@@ -1541,6 +1541,12 @@ validated reference is `codex-cli 0.172.0`; newer versions are checked only by v
 ```bash
 SKIMROOM_CODEX_REAL_CLI=/path/to/codex npx vitest run test/codex-real-cli.test.ts
 ```
+
+Add `SKIMROOM_RUN_CODEX_CUSTOM_TOOL_OUTPUT_INTEGRATION=1` to also run the Code-Mode cycle: Codex
+runs a script that calls a test MCP tool, Skimroom optimizes the result, and a separate MCP process
+restores the original bytes. It was verified with Codex CLI 0.172.0 on Windows and depends on that
+release's model catalog. Once enabled it never skips; a failure names the stage that broke (see
+ADR 0013).
 
 Additional benchmarks (run directly with the development-only `tsx` runner; see
 [docs/benchmarks.md](docs/benchmarks.md) for methodology and measured results):

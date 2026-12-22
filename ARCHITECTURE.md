@@ -54,10 +54,10 @@ content-free, bounded event journal derived from the existing proxy observabilit
 new optional `ContentStore.listReferences()` method; a small typed, loopback-only, paginated
 local HTTP API serves it, with no mutation endpoints and no settings editor in this release.
 **Codex Code-Mode custom-tool-output optimization** extends the OpenAI Responses transformer to
-`custom_tool_call_output` items -- real Codex's default Code-Mode shell/MCP execution path (ADR 0011) -- optimizing each well-formed `input_text` block independently while conservatively
-leaving an item untouched if any block is malformed, multimodal, or of an unknown type; the exact
-real wire mechanism for a model to request Codex's own `exec` tool by name remains unverified and
-is reported as an open question rather than solved (ADR 0013). Every other surface described here
+`custom_tool_call_output` items -- the shell/MCP execution path for models that enable Code Mode (ADR 0011) -- optimizing each well-formed `input_text` block independently while conservatively
+leaving an item untouched if any block is malformed, multimodal, or of an unknown type. The full
+cycle, from Codex's own `exec` declaration through a real MCP call to exact retrieval, is verified
+with Codex CLI 0.172.0 (ADR 0013). Every other surface described here
 is **PLANNED** or **DEFERRED**.
 
 ---

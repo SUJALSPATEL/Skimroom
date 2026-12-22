@@ -56,7 +56,8 @@ export async function startMockUpstream(
         res.end(JSON.stringify({ ok: true, bytes: body.length }));
         return;
       }
-      void Promise.resolve(handler(req, res, body, captured)).catch(() => {
+      const handled = (async () => handler(req, res, body, captured))();
+      void handled.catch(() => {
         if (!res.headersSent) {
           res.statusCode = 500;
           res.end("mock handler failed");
