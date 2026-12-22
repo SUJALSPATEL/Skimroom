@@ -139,6 +139,11 @@ function verifyPackedFileList(): void {
     "dist/agents/codex.js",
     "dist/providers/openai.js",
     "dist/providers/openai-transform.js",
+    "dist/dashboard/cli.js",
+    "dist/dashboard/server.js",
+    "dist/dashboard/public/index.html",
+    "dist/dashboard/public/styles.css",
+    "dist/dashboard/public/app.js",
     "README.md",
     "LICENSE",
   ]) {
@@ -266,6 +271,20 @@ async function main(): Promise<void> {
     check(
       unsupported.status === 1 && unsupported.stderr.includes("unsupported wrap target"),
       "unsupported wrap target did not fail with a clear error",
+    );
+
+    const dashboardHelp = runCli(cliPath, ["dashboard", "--help"]);
+    check(dashboardHelp.status === 0, "skimroom dashboard --help exited non-zero");
+    check(
+      dashboardHelp.stdout.includes("skimroom dashboard"),
+      "skimroom dashboard --help is missing dashboard usage",
+    );
+
+    const dashboardStatus = runCli(cliPath, ["dashboard", "status"]);
+    check(
+      (dashboardStatus.status === 0 || dashboardStatus.status === 1) &&
+        dashboardStatus.stdout.includes("Skimroom Dashboard"),
+      "skimroom dashboard status did not produce a readable status line",
     );
   }
 

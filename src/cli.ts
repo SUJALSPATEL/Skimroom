@@ -58,6 +58,7 @@ Commands:
   proxy start     Start the local Anthropic proxy in the foreground
   proxy status    Check a running local proxy
   mcp serve       Run the local MCP server over STDIO
+  dashboard       Start a local, read-only activity/metrics dashboard
 
 Skimroom is a local-first agent context optimization runtime.
 Run "skimroom wrap --help", "skimroom proxy --help", or "skimroom mcp --help"
@@ -683,6 +684,14 @@ export function run(
     case "mcp":
       return import("./mcp/cli.js").then((module) =>
         module.runMcpCommand(argv.slice(1), io, runtime),
+      );
+    case "dashboard":
+      return Promise.all([import("./dashboard/cli.js"), import("./agents/wrap.js")]).then(
+        ([dashboardModule, wrapModule]) =>
+          dashboardModule.runDashboardCommand(argv.slice(1), io, {
+            env: runtime.env,
+            cliEntrypoint: wrapModule.resolveInstalledCliEntrypoint(),
+          }),
       );
     default:
       io.writeError(`skimroom: unknown command "${command}"\n`);

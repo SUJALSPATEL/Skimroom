@@ -17,6 +17,7 @@
  * never exits while the child is still running unless explicitly terminated.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,7 @@ import { buildClaudeSessionArgs, createClaudeAdapter } from "./claude-adapter.js
 import { createCodexAdapter } from "./codex-adapter.js";
 import { createGeminiAgentAdapter } from "./gemini-adapter.js";
 import { buildSkimroomMcpServerEntry } from "./session.js";
+import { appendDashboardEvent, toDashboardEvent } from "../dashboard/events.js";
 import { SKIMROOM_STORAGE_DIR_ENV } from "../mcp/config.js";
 import { ProxyConfigurationError, ProxyStartupError } from "../proxy/errors.js";
 import { LocalProxy } from "../proxy/local-proxy.js";
@@ -822,6 +824,7 @@ export async function runWrapSession(
   }
 
   // ---- Step 6: start the local proxy ------------------------------------
+  const dashboardSessionId = randomUUID();
   let proxy: LocalProxy;
   try {
     proxy = new LocalProxy({
@@ -832,6 +835,21 @@ export async function runWrapSession(
         ? {}
         : { upstreamBaseUrl: options.upstreamBaseUrl }),
       ...(transformation === undefined ? {} : { transformation }),
+      ...(storageDirectory === undefined
+        ? {}
+        : {
+            observability: {
+              onRecord: (record) => {
+                void appendDashboardEvent(
+                  storageDirectory,
+                  toDashboardEvent(record, {
+                    agentId: adapter.id as "claude" | "codex" | "gemini",
+                    sessionId: dashboardSessionId,
+                  }),
+                );
+              },
+            },
+          }),
     });
   } catch (error) {
     if (error instanceof ProxyConfigurationError) {

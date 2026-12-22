@@ -14,8 +14,10 @@ server over STDIO** for bounded context retrieval from the shared durable store 
 export and `skimroom mcp serve`), plus session-scoped **Claude Code** (`skimroom wrap claude`),
 **Codex** (`skimroom wrap codex`), and **Gemini CLI** (`skimroom wrap gemini`, API-key
 authentication only) wrappers and read-only **environment diagnostics** (`skimroom doctor`) for
-all three agents. A dashboard and framework middleware are planned and are **not** available
-yet; Vertex AI, Google sign-in, and Gemini Code Assist are not supported.
+all three agents, plus a **local, read-only dashboard** (`skimroom dashboard`) for proxy
+activity, optimization metrics, integration status, and durable storage inspection. Framework
+middleware is planned and is **not** available yet; Vertex AI, Google sign-in, and Gemini Code
+Assist are not supported.
 
 ## What works today
 
@@ -1152,6 +1154,44 @@ skimroom wrap gemini --help
   every environment (see ADR 0012); if your session does not route through the proxy as
   expected, check `skimroom doctor` and file an issue with the Gemini CLI version you used.
 
+### Local dashboard (`skimroom dashboard`)
+
+A local, read-only, loopback-only browser dashboard that visualizes Skimroom's existing proxy
+activity, optimization metrics, agent integration status, and durable storage state. It is an
+operational interface, not a replacement for the CLI, MCP server, or core runtime, and it
+introduces no new metrics beyond what the runtime already collects.
+
+```bash
+skimroom dashboard             # foreground, Ctrl+C to stop
+skimroom dashboard start       # background, detached
+skimroom dashboard status
+skimroom dashboard stop
+skimroom dashboard --host 127.0.0.1 --port 7878
+```
+
+- **Data sources.** Overview/Activity read a bounded, content-free event journal
+  (`dashboard-events.jsonl`) written as a sibling of the durable content store directory, so it is
+  only populated when a wrapped session configures `--storage-dir`/`SKIMROOM_STORAGE_DIR`; a
+  dashboard with no durable storage configured anywhere still runs, but shows no cross-process
+  activity. The Storage page reads the same `ContentStore` the proxy and MCP server already use
+  (`statistics()`/the new `listReferences()`); the Integrations page uses only cheap, non-intrusive
+  static detection (PATH discovery and environment-variable presence), never a live connectivity
+  check, and never reads credential files.
+- **Privacy, by construction.** The event journal and every dashboard API response contain only
+  timestamps, provider/agent identity, route, strategy, outcome, byte counts, and session/
+  reference identifiers -- never prompts, responses, tool output, function arguments, headers, or
+  credentials. "Optimized" in the metrics means an actual transformed request, never merely an
+  eligible candidate under observe-only.
+- **Security.** Binds to a loopback host only (a non-loopback `--host` is rejected); every request's
+  `Host` header is checked to block DNS-rebinding; no CORS headers are ever sent; only `GET` is
+  accepted; static assets are served with path-traversal containment checks. Read-only in this
+  release: no settings editor, no mutation endpoints, no content-store administration, no original
+  content preview (that remains an explicit MCP `retrieve_original` operation).
+- **Limitations:** `skimroom proxy start` does not yet feed the event journal (only `wrap
+claude`/`wrap codex`/`wrap gemini` sessions do); the background daemon is a detached child process
+  tracked by a lock file, not an OS service; event history is bounded (newest ~5,000 records) and
+  rotates, it is not a long-term analytics store.
+
 ### MCP server (read-only context retrieval over STDIO)
 
 Skimroom includes a native local MCP server that exposes retained original content to MCP
@@ -1429,7 +1469,14 @@ skimroom wrap claude [--optimize-tool-results] [--storage-dir <path>]
 skimroom wrap codex [--storage-dir <path>] [--host <loopback>] [--port <port>]
                     [--upstream-url <url>] [--override-provider]
                     [-- <codex arguments>]
+skimroom wrap gemini [--optimize-tool-results] [--storage-dir <path>] [--host <loopback>]
+                     [--port <port>] [--upstream-url <url>] [-- <gemini arguments>]
 skimroom wrap --help
+skimroom dashboard [--host <loopback>] [--port <port>] [--open]
+skimroom dashboard start [--host <loopback>] [--port <port>] [--open]
+skimroom dashboard status
+skimroom dashboard stop
+skimroom dashboard --help
 skimroom wrap claude --help
 skimroom wrap codex --help
 ```

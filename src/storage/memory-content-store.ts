@@ -7,8 +7,10 @@ import {
   ContentNotFoundError,
   contentReferenceFromDigest,
   type ContentReference,
+  type ContentReferencePage,
   type ContentStore,
   type ContentStoreStatistics,
+  type ListReferencesOptions,
   type RetainOptions,
   type RetainedContent,
   type StoredContent,
@@ -197,6 +199,26 @@ export class InMemoryContentStore implements ContentStore {
       }
     }
     return { entries, bytes };
+  }
+
+  /** Bounded, content-free page of entry metadata, newest-stored first. */
+  listReferences(options: ListReferencesOptions = {}): ContentReferencePage {
+    const limit = Math.min(Math.max(options.limit ?? 50, 1), 500);
+    const offset = Math.max(options.offset ?? 0, 0);
+    const live = [...this.entries.entries()].filter(
+      ([, entry]) => !this.isExpired(entry),
+    );
+    live.sort((a, b) => b[1].storedAt - a[1].storedAt);
+    const page = live.slice(offset, offset + limit);
+    return {
+      entries: page.map(([reference, entry]) => ({
+        reference,
+        bytes: entry.bytes,
+        storedAt: entry.storedAt,
+        ...(entry.expiresAt === undefined ? {} : { expiresAt: entry.expiresAt }),
+      })),
+      hasMore: offset + limit < live.length,
+    };
   }
 
   private lookup(reference: ContentReference): Entry {
