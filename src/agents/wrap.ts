@@ -217,7 +217,7 @@ Claude Code arguments:
 
 Codex arguments:
   Everything after \`--\` is forwarded verbatim to Codex, for example
-  \`skimroom wrap codex -- --continue\`, \`-- --model <model>\`, or
+  \`skimroom wrap codex -- resume --last\`, \`-- --model <model>\`, or
   \`-- --sandbox workspace-write\`.
 
 Authentication:
@@ -592,7 +592,7 @@ export function parseCodexWrapArguments(args: readonly string[]): ParseOk | Pars
         error:
           option === undefined
             ? "Missing option"
-            : `Unknown option "${option}". Pass Codex arguments after \`--\`, for example: skimroom wrap codex -- --continue`,
+            : `Unknown option "${option}". Pass Codex arguments after \`--\`, for example: skimroom wrap codex -- resume --last`,
       };
     }
   }

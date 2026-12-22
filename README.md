@@ -110,6 +110,8 @@ is reference material. Please report problems in the
 
 ## Library usage
 
+The package is ESM-only. TypeScript projects also need Node's types: `npm install -D @types/node`.
+
 ### JSON compaction (lossless in JSON semantics)
 
 ```ts
@@ -278,7 +280,7 @@ The local proxy is an HTTP server that sits between an AI agent and an LLM provi
 it is a **transparent observe-only forwarder**. `skimroom proxy start` serves Anthropic's Messages
 API; the OpenAI Responses and Gemini APIs are served through `skimroom wrap` or the SDK. It records
 content-free traffic metadata and exposes an extension point for optimization stages, but it
-never rewrites provider requests or converts streaming responses. It makes no optimization or
+does not rewrite provider requests in this mode, and never converts streaming responses. It makes no
 token-saving claim. Live optimization of eligible `tool_result` content is **opt-in** (see
 [Live tool-result optimization](#live-tool-result-optimization-opt-in-reversible)).
 
@@ -346,8 +348,9 @@ await proxy.stop();
   requests), request status, response status, byte counts, time to first byte, duration,
   streaming flag, error category, and candidate areas. They never contain prompts, responses,
   headers, query strings, arbitrary request-path text, credentials, or bodies. Records live in a
-  bounded in-memory buffer (default 1,000, configurable or disabled) and are never persisted by
-  the proxy. The internal `GET /__skimroom/status` endpoint reports runtime diagnostics.
+  bounded in-memory buffer (default 1,000, configurable or disabled) and are not persisted by
+  the proxy itself. `skimroom wrap` sessions with a storage directory also append a content-free
+  summary of each request to the [dashboard](#local-dashboard-skimroom-dashboard) journal. The internal `GET /__skimroom/status` endpoint reports runtime diagnostics.
 - **Optimization boundary:** `createObserveOnlyOptimizationMiddleware()` receives only
   content-free request metadata, reports candidate areas (`system`, `messages`, `tools`), and
   always sets `transformed: false`. An attached `Skimroom` engine is never invoked in
@@ -371,11 +374,10 @@ await proxy.stop();
   ignores late results. Forced-shutdown cancellation is recorded as
   `aborted`/`client-disconnected`. See
   [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md) for decisions and rationale.
-- **Not implemented:** request transformations for OpenAI Responses API traffic (the OpenAI
-  path is observe-only), Anthropic request optimization beyond eligible `tool_result` string
-  content, a Google adapter, a WebSocket proxy transport, daemon mode, configuration files,
-  persistent observability, token counting in the proxy, and a public standalone CLI mode that
-  selects the OpenAI provider. See
+- **Not implemented:** request optimization beyond the tool-result content listed under
+  [What is supported](#what-is-supported), a WebSocket proxy transport, daemon mode, configuration
+  files, token counting in the proxy, and a standalone `proxy start` mode for the OpenAI or Gemini
+  APIs. See
   [docs/adr/0005-local-proxy.md](docs/adr/0005-local-proxy.md),
   [docs/adr/0007-live-tool-result-optimization.md](docs/adr/0007-live-tool-result-optimization.md),
   and [docs/adr/0009-codex-integration.md](docs/adr/0009-codex-integration.md) for decisions
@@ -450,8 +452,8 @@ skimroom proxy start --optimize-tool-results \
   --storage-dir /absolute/path/to/skimroom-store
 ```
 
-- `--optimize-tool-results` is required to opt in; without it the proxy is observe-only and
-  ignores `--storage-dir` and an ambient `SKIMROOM_STORAGE_DIR`.
+- `--optimize-tool-results` is required to opt in; without it the proxy is observe-only,
+  rejects `--storage-dir`, and ignores an ambient `SKIMROOM_STORAGE_DIR`.
 - `--storage-dir <absolute-path>` (or `SKIMROOM_STORAGE_DIR` when `--storage-dir` is omitted)
   configures the durable store used for lossy retention. There is no default directory, and
   the in-memory store is never selected implicitly for live lossy transformation. Use the
@@ -527,7 +529,7 @@ with message/block indices, strategy, original/optimized/saved bytes, skip reaso
 rewritten, and total bytes saved. Records never contain original or optimized tool output,
 notices, references, headers, credentials, prompts, or request bodies. The `transformed` flag
 is `true` only when the forwarded body differs from the incoming body. Records stay in the
-bounded in-memory buffer and are not persisted.
+bounded in-memory buffer; only the content-free summary described above is ever written to disk.
 
 **Idempotency and prompt cache**
 
@@ -880,7 +882,7 @@ skimroom wrap codex --storage-dir ./.skimroom
 # explicit live reversible function-output optimization sharing one durable directory
 skimroom wrap codex --optimize-tool-results --storage-dir ./.skimroom
 # Codex arguments go after `--` and are forwarded unchanged and in order
-skimroom wrap codex -- --continue
+skimroom wrap codex -- resume --last
 skimroom wrap codex -- --model <model>
 skimroom wrap codex -- --sandbox workspace-write
 # full options
@@ -1181,7 +1183,7 @@ skimroom dashboard --host 127.0.0.1 --port 7878
 ```
 
 - **Data sources.** Overview/Activity read a bounded, content-free event journal
-  (`dashboard-events.jsonl`) written as a sibling of the durable content store directory, so it is
+  (`dashboard-events.jsonl`) written inside the durable storage directory, so it is
   only populated when a wrapped session configures `--storage-dir`/`SKIMROOM_STORAGE_DIR`; a
   dashboard with no durable storage configured anywhere still runs, but shows no cross-process
   activity. The Storage page reads the same `ContentStore` the proxy and MCP server already use

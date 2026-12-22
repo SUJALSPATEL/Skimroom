@@ -176,7 +176,7 @@ describe("parseCodexWrapArguments", () => {
     const unknown = parseCodexWrapArguments(["--nope"]);
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) {
-      expect(unknown.error).toContain("skimroom wrap codex -- --continue");
+      expect(unknown.error).toContain("skimroom wrap codex -- resume --last");
     }
     const badStorage = parseCodexWrapArguments(["--storage-dir", "--override-provider"]);
     expect(badStorage.ok).toBe(false);
