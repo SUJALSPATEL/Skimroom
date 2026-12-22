@@ -74,6 +74,16 @@ export async function removeLock(path: string): Promise<void> {
  * on every platform Node supports checks liveness without sending a real
  * signal. `EPERM` means the process exists but is owned by another user,
  * which still counts as "running" for our purposes.
+ *
+ * Known limitation: the lock file records only a pid (plus host/port/
+ * startedAt), not a fingerprint beyond that. If the dashboard process dies
+ * without cleaning up its lock (for example `kill -9`) and the OS later
+ * recycles that pid for an unrelated process, `checkLock` will report
+ * "running" and `dashboard stop` will send a signal to that unrelated
+ * process. This is accepted rather than engineered around: it requires an
+ * unclean exit followed by pid reuse before the user next runs `stop`, a
+ * narrow window, and is consistent with how other local dev tools track a
+ * single background process.
  */
 export function isProcessAlive(pid: number): boolean {
   try {

@@ -25,7 +25,7 @@ import {
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 
-import { isLoopbackHost } from "../proxy/local-proxy.js";
+import { isLoopbackHost, isLoopbackHostHeader } from "../proxy/local-proxy.js";
 import {
   getActivity,
   getHealth,
@@ -61,17 +61,6 @@ export interface DashboardServerOptions {
 /** Thrown when the server is configured with an unsafe or invalid host. */
 export class DashboardConfigurationError extends Error {
   override readonly name = "DashboardConfigurationError";
-}
-
-function isLoopbackHostHeader(value: string | undefined, boundHost: string): boolean {
-  if (value === undefined) {
-    return false;
-  }
-  const hostname = value.split(":")[0]?.trim() ?? "";
-  if (hostname.length === 0) {
-    return false;
-  }
-  return isLoopbackHost(hostname) || hostname === boundHost;
 }
 
 function jsonResponse(res: ServerResponse, result: ApiResult): void {
@@ -168,12 +157,12 @@ export class DashboardServer {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const boundHost = this.listeningAddress?.host ?? this.host;
-    if (!isLoopbackHostHeader(req.headers.host, boundHost)) {
+    if (!isLoopbackHostHeader(req.headers.host)) {
       res.writeHead(421, { "content-type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ error: { message: "Misdirected request" } }));
       return;
     }
+    const boundHost = this.listeningAddress?.host ?? this.host;
     // No CORS headers are ever set: the absence of Access-Control-Allow-*
     // means a browser blocks any cross-origin page from reading the
     // response, even though the request itself reaches this loopback server.

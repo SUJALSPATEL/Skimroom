@@ -61,6 +61,42 @@ function get(
   });
 }
 
+/**
+ * Like `get`, but sends `rawPath` as the literal HTTP request-line path
+ * rather than passing it through `new URL(...)`, whose WHATWG parser
+ * normalizes `..` segments client-side before a request is ever sent. A
+ * real path-traversal attempt arrives at the server with the literal
+ * unnormalized path, so the server's own containment check must be what
+ * stops it -- this must not rely on the test's own HTTP client doing that
+ * normalization for it.
+ */
+function getRawPath(baseUrl: string, rawPath: string): Promise<SimpleResponse> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const target = new URL(baseUrl);
+    const req = httpRequest(
+      {
+        host: target.hostname,
+        port: target.port,
+        path: rawPath,
+        method: "GET",
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          resolvePromise({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", rejectPromise);
+    req.end();
+  });
+}
+
 describe("DashboardServer: configuration", () => {
   it("rejects a non-loopback host", () => {
     expect(
@@ -118,7 +154,10 @@ describe("DashboardServer: security", () => {
     const server = new DashboardServer({ port: 0, staticDirectory: makeStaticDir() });
     servers.push(server);
     const address = await server.start();
-    const res = await get(`${address.url}/../../package.json`);
+    // Sent as a literal, unnormalized request-line path: `get()`'s use of
+    // `new URL(...)` would collapse "../" client-side before the request
+    // ever reaches the server, which would make this assertion vacuous.
+    const res = await getRawPath(address.url, "/../../package.json");
     expect(res.status).toBe(404);
     expect(res.body).not.toContain("skimroom");
   });

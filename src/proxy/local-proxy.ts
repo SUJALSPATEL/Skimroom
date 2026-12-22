@@ -187,7 +187,13 @@ function isValidHostPort(port: string): boolean {
   return /^\d{1,5}$/.test(port) && Number(port) <= 65_535;
 }
 
-function isLoopbackHostHeader(value: string | undefined): boolean {
+/**
+ * Validates a `Host` header value as a loopback address (optionally with a
+ * port), correctly handling bracketed IPv6 literals (`[::1]:7878`). Shared
+ * with the dashboard server so DNS-rebinding protection has one correct
+ * implementation rather than a second, weaker one.
+ */
+export function isLoopbackHostHeader(value: string | undefined): boolean {
   if (value === undefined) {
     return false;
   }

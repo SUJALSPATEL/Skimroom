@@ -272,7 +272,14 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
     the journal; the daemon lifecycle has no Windows-service integration (it is a detached child
     process with a lock file, not a service); the storage explorer's real-CLI-adjacent detection
     inherits the same "static support, not verified connectivity" limitation already documented
-    for the Gemini/Codex integrations.
+    for the Gemini/Codex integrations; the event journal's rotation has no cross-process lock, so
+    two sessions rotating (or rotating while a third appends) at nearly the same moment can lose
+    a handful of recent events to a last-writer-wins rename -- never corrupts the file, bounded
+    to the cap boundary, accepted rather than adding real locking to a best-effort telemetry
+    journal; and `dashboard stop`'s liveness check is pid-only, so an unclean dashboard exit
+    followed by OS pid reuse before the next `stop` could in principle signal an unrelated
+    process (a narrow window, consistent with how other local dev tools track one background
+    process).
 
 ---
 

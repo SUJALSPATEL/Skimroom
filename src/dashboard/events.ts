@@ -189,6 +189,17 @@ export async function appendDashboardEvent(
 
 let rotationInFlight = false;
 
+/**
+ * Known limitation: `rotationInFlight` only guards against two rotations
+ * racing inside this one process. Rotation itself is read-all -> write-tmp
+ * -> rename, with no cross-process lock, so two separate `wrap` sessions
+ * rotating at nearly the same moment -- or one rotating while another
+ * appends a new line -- can have the later rename silently overwrite the
+ * other's work, losing one or more recent events. This never corrupts the
+ * file (each line is still well-formed JSON) and is bounded to roughly the
+ * cap boundary, so it was accepted rather than adding real cross-process
+ * locking to a best-effort telemetry journal.
+ */
 async function maybeRotate(path: string): Promise<void> {
   if (rotationInFlight) {
     return;

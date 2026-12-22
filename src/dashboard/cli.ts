@@ -19,6 +19,7 @@ import {
   checkLock,
   isProcessAlive,
   lockFilePath,
+  readLock,
   removeLock,
   writeLock,
 } from "./lifecycle.js";
@@ -294,7 +295,15 @@ async function runStart(
     await new Promise((resolveWait) => setTimeout(resolveWait, 150));
   }
   if (!healthy) {
-    await removeLock(path);
+    // Only clear the lock if it still names the process this invocation
+    // spawned: a near-simultaneous second "start" could have already lost
+    // the port race and be about to time out here too, while the first
+    // invocation's dashboard is alive and holds the lock correctly.
+    // Deleting that lock would orphan a working dashboard as untracked.
+    const current = await readLock(path);
+    if (current?.pid === child.pid) {
+      await removeLock(path);
+    }
     io.writeError(
       `skimroom: the dashboard process did not become ready at ${url} within 5 seconds.\n`,
     );

@@ -7,7 +7,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runDashboardCommand, type DashboardIO } from "../src/dashboard/cli.js";
-import { checkLock, lockFilePath, writeLock } from "../src/dashboard/lifecycle.js";
+import {
+  checkLock,
+  lockFilePath,
+  readLock,
+  writeLock,
+} from "../src/dashboard/lifecycle.js";
 
 const directories: string[] = [];
 
@@ -136,6 +141,36 @@ describe("runDashboardCommand: start detects an already-running dashboard", () =
     expect(stdout.join("")).toContain("already running");
     expect(spawnCalled).toBe(false);
   });
+
+  it("never deletes a lock another process already overwrote with its own pid", async () => {
+    // Regression test: a near-simultaneous second "start" could lose the
+    // port race and time out waiting for health, but it must never delete
+    // the lock a different (winning) process already wrote for itself.
+    const lockDir = makeLockDir();
+    const path = lockFilePath(lockDir);
+    const fakeChild = { pid: 424_242, unref: () => undefined } as unknown as ReturnType<
+      typeof spawnType
+    >;
+    const spawnChild = (() => fakeChild) as unknown as typeof spawnType;
+    const otherPid = 515_151;
+    setTimeout(() => {
+      void writeLock(path, {
+        pid: otherPid,
+        host: "127.0.0.1",
+        port: 7878,
+        startedAt: new Date().toISOString(),
+      });
+    }, 50);
+    const { io, stderr } = capture();
+    const code = await runDashboardCommand(["start", "--port", "0"], io, {
+      lockDirectory: lockDir,
+      spawnChild,
+    });
+    expect(code).toBe(1);
+    expect(stderr.join("")).toContain("did not become ready");
+    const finalLock = await readLock(path);
+    expect(finalLock?.pid).toBe(otherPid);
+  }, 10_000);
 });
 
 function getJson(url: string): Promise<{ status: number; body: string }> {
