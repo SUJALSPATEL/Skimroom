@@ -304,6 +304,8 @@ async function runStart(
     if (current?.pid === child.pid) {
       await removeLock(path);
     }
+    // Nothing tracks this process any more, so do not leave it running.
+    child.kill();
     io.writeError(
       `skimroom: the dashboard process did not become ready at ${url} within 5 seconds.\n`,
     );
