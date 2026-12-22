@@ -213,9 +213,9 @@ status` classification (raw output discarded, `auth.json` never read); read-only
 
 ---
 
-## IMPLEMENTED (current branch: `local-dashboard`)
+## DONE (continued, 3)
 
-- **Local dashboard and observability.** A browser dashboard that visualizes Skimroom's existing
+- **Local dashboard and observability (merged).** A browser dashboard that visualizes Skimroom's existing
   proxy activity, optimization metrics, agent integration status, and durable storage state. No
   new metrics or claims beyond what the runtime already collects; read-only in this release (no
   mutation endpoints, no settings editor, no content-store administration).
@@ -283,29 +283,71 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 
 ---
 
+## IMPLEMENTED (current branch: `codex-custom-tool-output-optimization`)
+
+- **Codex Code-Mode `custom_tool_call_output` optimization (ADR 0013).** Closes the ADR 0011 gap:
+  real Codex's default Code-Mode shell/MCP execution path submits results as
+  `custom_tool_call_output` (an array of typed blocks), not `function_call_output` (a plain
+  string), and the optimizer previously only examined the latter.
+  - Extended `src/providers/openai-transform.ts` in place: no new provider, no new transformer
+    module, no new compression algorithm. Only well-formed `{ type: "input_text", text: string }`
+    blocks are eligible; an item with any other block (malformed, multimodal, or an unknown
+    future type) is left entirely unchanged. Eligible blocks are optimized independently --
+    block count, order, and every other block are always preserved exactly.
+  - `ProxyTransformationRecord`'s `"function-outputs"` variant gained optional
+    `examined/ineligible/eligible/optimizedCustomToolOutputs` fields and a discriminated
+    `outcomes` union (`FunctionOutputOutcomeRecord | CustomToolOutputOutcomeRecord`, told apart by
+    `blockIndex`) -- additive only; every existing `function_call_output` record and test is
+    unaffected. The dashboard's event summarizer now counts both kinds of optimization.
+  - `test/openai-transform.test.ts`: 13 new focused tests covering eligibility, multi-block
+    independence, multi-item handling, conservative whole-item skip on malformed/mixed blocks,
+    idempotency, reversibility (exact original retrieval via `DurableContentStore`), unsafe-number
+    protection, and non-interference with existing `function_call_output` optimization.
+  - `test/codex-real-cli.test.ts`: new opt-in real-CLI test
+    (`SKIMROOM_RUN_CODEX_CUSTOM_TOOL_OUTPUT_INTEGRATION=1`), run against a real, installed Codex
+    CLI (0.172.0) in this environment. **Confirmed finding:** real Codex's own router rejected an
+    externally-scripted `custom_tool_call` naming `exec` as unresolvable (`"unsupported custom
+tool call: exec"`), the same "unsupported" shape its router uses for an unrecognized
+    `function_call` name. The exact real wire mechanism for invoking Codex's own Code-Mode `exec`
+    tool was not independently re-discovered in this milestone (explicitly out of scope -- see
+    "do not rediscover the Codex protocol from scratch"); the test detects this exact case and
+    reports it as an honest limitation rather than a fabricated pass. The optimizer itself is
+    validated directly against protocol-accurate hand-built request bodies, which does not depend
+    on this open question.
+  - `benchmark/custom-tool-output-fixtures.ts`/`.bench.ts`: representative Code-Mode output shapes
+    (repetitive shell logs, JSON tool output, mixed multi-block arrays, below-threshold content)
+    measured through the real transformer. Bytes only; no token-savings claim.
+  - Full existing suite (Anthropic, Gemini, OpenAI `function_call_output`, Codex wrapper,
+    dashboard, MCP retrieval) re-run unchanged and passing.
+  - **Not resolved by this milestone:** the real wire mechanism for a model to request Codex's
+    own `exec` tool by name remains unverified; see ADR 0013 for the precise confirmed finding and
+    why it was not pursued further here.
+
+---
+
 ## IN PROGRESS
 
-- Nothing open. The local dashboard is implemented on `local-dashboard`, validated, and ready for
-  independent review and a direct merge to `main`.
+- Nothing open. Codex Code-Mode custom-tool-output optimization is implemented on
+  `codex-custom-tool-output-optimization`, validated, and ready for independent review and a
+  direct merge to `main`.
 
 ---
 
 ## NEXT (recommended)
 
-1. **Extend optimization to `custom_tool_call_output` (ADR 0011 finding).** Real Codex's default
-   Code-Mode shell/MCP execution path returns results as `custom_tool_call_output` (an array of
-   `input_text` blocks), which the current OpenAI transformer does not examine. This is the
-   dominant real-world shape and the clearest concrete next milestone; it needs its own
-   eligibility design (array-of-blocks output, marker placement across blocks) rather than a
-   quick patch to the existing `function_call_output` transformer.
+1. **Re-discover the real wire mechanism for Codex's own `exec` Code-Mode tool invocation (ADR
+   0013 finding).** Real Codex 0.172.0 rejects an externally-scripted `custom_tool_call` naming
+   `exec` by name alone; the actual mechanism is likely tied to the specific `additional_tools`
+   declaration/id Codex's own first request sends (ADR 0011, Part A). Closing this would let the
+   opt-in real-CLI test in ADR 0013 exercise a genuine, fully real end-to-end Code-Mode MCP tool
+   cycle instead of reporting the current honest limitation.
 2. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
    (ADR 0011); only revisit if a real Codex usage pattern is found that requires WebSocket
    transport to `openai_base_url`.
-3. **Real Codex CLI coverage of the function-output optimization path.** The opt-in real-CLI
-   suite (`test/codex-real-cli.test.ts`) currently verifies observe-only routing and MCP
-   registration; extending it to a real multi-turn `function_call`/`function_call_output` cycle
-   needs care around Codex's sandbox/tool-approval interaction (an initial manual probe hung) and
-   should be designed as its own follow-up rather than rushed into this milestone.
+3. ~~Real Codex CLI coverage of the function-output optimization path.~~ Done: the real
+   multi-turn `function_call`/`function_call_output` cycle is verified (ADR 0011); the
+   `custom_tool_call_output` cycle is verified up to Codex's own `exec`-invocation mechanism,
+   which remains open (item 1 above, ADR 0013).
 4. **Broader proxy optimization** applying the engine to additional validated, eligible request
    content (beyond Anthropic `tool_result` strings and OpenAI `function_call_output` strings —
    system, tools, user text) with explicit eligibility and preservation guarantees per content
