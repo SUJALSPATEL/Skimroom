@@ -52,15 +52,18 @@ Commands:
   --version, -v   Print the installed version
   --help, -h      Print this help
   wrap claude     Run Claude Code behind a session-scoped local proxy
-  wrap codex      Run Codex behind a session-scoped local proxy (observe-only)
-  wrap gemini     Run Gemini CLI behind a session-scoped local proxy (observe-only)
+  wrap codex      Run Codex behind a session-scoped local proxy
+  wrap gemini     Run Gemini CLI behind a session-scoped local proxy
   doctor          Run read-only diagnostics for Claude Code, Codex, and Gemini CLI integration
   proxy start     Start the local Anthropic proxy in the foreground
   proxy status    Check a running local proxy
   mcp serve       Run the local MCP server over STDIO
   dashboard       Start a local, read-only activity/metrics dashboard
 
-Skimroom is a local-first agent context optimization runtime.
+Skimroom is a local-first agent context optimization runtime (public alpha).
+Wrapped sessions and the proxy are observe-only unless you pass
+--optimize-tool-results.
+
 Run "skimroom wrap --help", "skimroom proxy --help", or "skimroom mcp --help"
 for command options.
 `;

@@ -890,8 +890,8 @@ function checkMcp(runtime: DoctorRuntime, cliEntrypointOk: boolean): DoctorCheck
 const DOCTOR_USAGE = `Usage:
   skimroom doctor
 
-Runs read-only diagnostics for using Claude Code and Codex with Skimroom:
-installation, Node runtime, agent discovery and versions, authentication
+Runs read-only diagnostics for using Claude Code, Codex, and Gemini CLI with
+Skimroom: installation, Node runtime, agent discovery and versions, authentication
 compatibility, provider configuration, proxy readiness, durable storage, and
 MCP integration. Doctor never creates directories, edits settings or Codex
 configuration, reads auth.json, prints credential values, or calls a network
