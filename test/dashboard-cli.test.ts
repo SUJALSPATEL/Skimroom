@@ -148,9 +148,12 @@ describe("runDashboardCommand: start detects an already-running dashboard", () =
     // the lock a different (winning) process already wrote for itself.
     const lockDir = makeLockDir();
     const path = lockFilePath(lockDir);
-    const fakeChild = { pid: 424_242, unref: () => undefined } as unknown as ReturnType<
-      typeof spawnType
-    >;
+    let killed = 0;
+    const fakeChild = {
+      pid: 424_242,
+      unref: () => undefined,
+      kill: () => (killed += 1),
+    } as unknown as ReturnType<typeof spawnType>;
     const spawnChild = (() => fakeChild) as unknown as typeof spawnType;
     const otherPid = 515_151;
     setTimeout(() => {
@@ -168,6 +171,8 @@ describe("runDashboardCommand: start detects an already-running dashboard", () =
     });
     expect(code).toBe(1);
     expect(stderr.join("")).toContain("did not become ready");
+    // The child that never became ready is stopped, not left untracked.
+    expect(killed).toBe(1);
     const finalLock = await readLock(path);
     expect(finalLock?.pid).toBe(otherPid);
   }, 10_000);

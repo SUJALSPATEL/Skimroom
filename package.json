@@ -1,14 +1,23 @@
 {
   "name": "skimroom",
-  "version": "0.1.0",
-  "description": "Local-first agent context optimization runtime",
+  "version": "0.1.0-alpha.1",
+  "description": "Local-first proxy, SDK, and MCP server that measures and reversibly reduces the context AI coding agents send to LLM providers (public alpha)",
   "license": "MIT",
+  "author": "Sujal Patel",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SUJALSPATEL/Skimroom.git"
+  },
+  "homepage": "https://github.com/SUJALSPATEL/Skimroom#readme",
+  "bugs": {
+    "url": "https://github.com/SUJALSPATEL/Skimroom/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.0.0"
   },
   "bin": {
-    "skimroom": "./dist/cli.js"
+    "skimroom": "dist/cli.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -29,11 +38,17 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-dashboard-assets.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "prepack": "npm run clean && npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -42,15 +57,22 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build",
     "smoke": "tsx scripts/package-smoke.ts",
+    "smoke:consumer": "tsx scripts/package-consumer.ts",
     "benchmark": "tsx benchmark/reversible.bench.ts"
   },
   "keywords": [
     "ai-agents",
-    "context",
-    "compression",
-    "optimization",
     "llm",
-    "tokens"
+    "context",
+    "context-optimization",
+    "compression",
+    "proxy",
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "cli"
   ],
   "devDependencies": {
     "@eslint/js": "^10.0.1",

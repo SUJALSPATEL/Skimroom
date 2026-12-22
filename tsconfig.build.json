@@ -3,7 +3,10 @@
   "compilerOptions": {
     "noEmit": false,
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    // The package ships no TypeScript sources, so maps would point nowhere.
+    "declarationMap": false,
+    "sourceMap": false
   },
   "include": ["src"]
 }

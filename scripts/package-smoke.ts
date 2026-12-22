@@ -136,6 +136,9 @@ function verifyPackedFileList(): void {
     "dist/index.js",
     "dist/index.d.ts",
     "dist/mcp/index.js",
+    "dist/mcp/index.d.ts",
+    "dist/tokenizers/openai.js",
+    "dist/tokenizers/openai.d.ts",
     "dist/agents/codex.js",
     "dist/providers/openai.js",
     "dist/providers/openai-transform.js",
@@ -145,17 +148,19 @@ function verifyPackedFileList(): void {
     "dist/dashboard/public/styles.css",
     "dist/dashboard/public/app.js",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
+    "package.json",
   ]) {
     check(paths.has(required), `packed tarball is missing ${required}`);
   }
   for (const path of paths) {
-    const excluded =
-      path.startsWith("src/") ||
-      path.startsWith("test/") ||
-      path.startsWith("scripts/") ||
-      path.startsWith(".github/");
-    check(!excluded, `packed tarball unexpectedly includes ${path}`);
+    // Allowlist, so nothing new can slip in: built output and four documents.
+    const expected =
+      /^dist\/.+\.(js|d\.ts)$/.test(path) ||
+      /^dist\/dashboard\/public\/[^/]+\.(html|css|js)$/.test(path) ||
+      ["README.md", "CHANGELOG.md", "LICENSE", "package.json"].includes(path);
+    check(expected, `packed tarball unexpectedly includes ${path}`);
   }
 }
 
@@ -288,6 +293,11 @@ async function main(): Promise<void> {
     );
   }
 
+  // npm publish drops or rewrites a bin path it considers malformed ("./" prefix).
+  check(
+    /^dist\/[\w-]+\.js$/.test(pkg.bin.skimroom),
+    `bin.skimroom must be a plain relative path, got ${pkg.bin.skimroom}`,
+  );
   verifyPackedFileList();
 
   if (failures.length > 0) {

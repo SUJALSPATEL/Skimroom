@@ -319,9 +319,20 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 
 ---
 
+## IMPLEMENTED (current branch: `npm-alpha-release`)
+
+- **npm public alpha (`0.1.0-alpha.1`).** Package metadata, a README written for people who have
+  never cloned the repository, a changelog, and a consumer test (`npm run smoke:consumer`) that
+  packs the package, installs it into an empty project, and exercises the CLI, SDK, MCP server,
+  tokenizer, storage, and dashboard from the installed copy. CI runs it on every platform. No
+  optimization behavior changed.
+
+---
+
 ## IN PROGRESS
 
-- Nothing open.
+- Using the published package in observe-only mode to find real issues before changing the
+  optimizer.
 
 ---
 

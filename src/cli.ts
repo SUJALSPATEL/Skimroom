@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SKIMROOM_STORAGE_DIR_ENV } from "./mcp/config.js";
@@ -52,15 +53,18 @@ Commands:
   --version, -v   Print the installed version
   --help, -h      Print this help
   wrap claude     Run Claude Code behind a session-scoped local proxy
-  wrap codex      Run Codex behind a session-scoped local proxy (observe-only)
-  wrap gemini     Run Gemini CLI behind a session-scoped local proxy (observe-only)
+  wrap codex      Run Codex behind a session-scoped local proxy
+  wrap gemini     Run Gemini CLI behind a session-scoped local proxy
   doctor          Run read-only diagnostics for Claude Code, Codex, and Gemini CLI integration
   proxy start     Start the local Anthropic proxy in the foreground
   proxy status    Check a running local proxy
   mcp serve       Run the local MCP server over STDIO
   dashboard       Start a local, read-only activity/metrics dashboard
 
-Skimroom is a local-first agent context optimization runtime.
+Skimroom is a local-first agent context optimization runtime (public alpha).
+Wrapped sessions and the proxy are observe-only unless you pass
+--optimize-tool-results.
+
 Run "skimroom wrap --help", "skimroom proxy --help", or "skimroom mcp --help"
 for command options.
 `;
@@ -700,9 +704,22 @@ export function run(
   }
 }
 
-const entry = process.argv[1];
+/**
+ * Whether this module is the program being run. npm installs the command as a
+ * symbolic link on Linux and macOS, so both sides are resolved to real paths.
+ */
+function isProgramEntry(entry: string | undefined): boolean {
+  if (entry === undefined) {
+    return false;
+  }
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) {
+if (isProgramEntry(process.argv[1])) {
   const outcome = run(process.argv.slice(2));
   if (typeof outcome === "number") {
     process.exitCode = outcome;

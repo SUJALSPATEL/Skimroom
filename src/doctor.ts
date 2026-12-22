@@ -756,11 +756,13 @@ function checkStorage(runtime: DoctorRuntime): DoctorCheck[] {
     if (indexExists) {
       try {
         const parsed = JSON.parse(readTextFile(join(raw, "index.json"))) as unknown;
+        // The store writes { version: 1, entries: { <digest>: {...} } }.
+        const entries =
+          typeof parsed === "object" && parsed !== null
+            ? (parsed as Record<string, unknown>)["entries"]
+            : undefined;
         const looksValid =
-          typeof parsed === "object" &&
-          parsed !== null &&
-          !Array.isArray(parsed) &&
-          Array.isArray((parsed as Record<string, unknown>)["entries"]);
+          typeof entries === "object" && entries !== null && !Array.isArray(entries);
         checks.push({
           status: looksValid ? "PASS" : "WARNING",
           label: "Durable store index",
@@ -890,8 +892,8 @@ function checkMcp(runtime: DoctorRuntime, cliEntrypointOk: boolean): DoctorCheck
 const DOCTOR_USAGE = `Usage:
   skimroom doctor
 
-Runs read-only diagnostics for using Claude Code and Codex with Skimroom:
-installation, Node runtime, agent discovery and versions, authentication
+Runs read-only diagnostics for using Claude Code, Codex, and Gemini CLI with
+Skimroom: installation, Node runtime, agent discovery and versions, authentication
 compatibility, provider configuration, proxy readiness, durable storage, and
 MCP integration. Doctor never creates directories, edits settings or Codex
 configuration, reads auth.json, prints credential values, or calls a network
