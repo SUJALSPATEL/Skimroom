@@ -90,6 +90,38 @@ export interface ContentStoreStatistics {
 }
 
 /**
+ * Metadata-only summary of one retained entry. Never includes the content
+ * itself; intended for operational inspection (for example the dashboard's
+ * storage explorer), not for reconstructing original text.
+ */
+export interface ContentReferenceSummary {
+  readonly reference: ContentReference;
+  /** UTF-8 byte length of the retained content. */
+  readonly bytes: number;
+  /** Epoch milliseconds when the entry was stored. */
+  readonly storedAt: number;
+  /** Epoch milliseconds when the entry was last accessed, if tracked. */
+  readonly lastAccessedAt?: number;
+  /** Epoch milliseconds when the entry expires, if it does. */
+  readonly expiresAt?: number;
+}
+
+/** A single page of {@link ContentReferenceSummary} results. */
+export interface ContentReferencePage {
+  readonly entries: readonly ContentReferenceSummary[];
+  /** True when more entries exist past this page. */
+  readonly hasMore: boolean;
+}
+
+/** Options for listing reference summaries. */
+export interface ListReferencesOptions {
+  /** Maximum entries to return. Implementations must enforce a hard cap. */
+  readonly limit?: number;
+  /** Skips this many entries (ordered newest-stored-first) before collecting. */
+  readonly offset?: number;
+}
+
+/**
  * Storage abstraction for original content.
  *
  * Implementations must:
@@ -123,6 +155,12 @@ export interface ContentStore {
    * implement it.
    */
   statistics?(): MaybePromise<ContentStoreStatistics>;
+  /**
+   * Returns a bounded, content-free page of entry metadata, newest-stored
+   * first. Optional for the same reason as `statistics`; stores that cannot
+   * list entries cheaply may omit it.
+   */
+  listReferences?(options?: ListReferencesOptions): MaybePromise<ContentReferencePage>;
 }
 
 /** Base class for storage failures, carrying a stable code. */

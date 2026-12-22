@@ -24,8 +24,11 @@ import {
   ContentStoreConfigurationError,
   contentReferenceFromDigest,
   type ContentReference,
+  type ContentReferencePage,
+  type ContentReferenceSummary,
   type ContentStore,
   type ContentStoreStatistics,
+  type ListReferencesOptions,
   type RetainOptions,
   type RetainedContent,
   type StoredContent,
@@ -513,6 +516,36 @@ export class DurableContentStore implements ContentStore {
       }
     }
     return { entries, bytes };
+  }
+
+  /**
+   * Bounded, content-free page of entry metadata, newest-stored first. Never
+   * reads or returns retained content; only index metadata (digest, byte
+   * length, timestamps). Expired entries are excluded but not pruned.
+   */
+  async listReferences(
+    options: ListReferencesOptions = {},
+  ): Promise<ContentReferencePage> {
+    const limit = Math.min(Math.max(options.limit ?? 50, 1), 500);
+    const offset = Math.max(options.offset ?? 0, 0);
+    const state = await this.readIndex();
+    const now = this.now();
+    const live: { readonly digest: string; readonly entry: IndexEntry }[] = [];
+    for (const [digest, entry] of state.index) {
+      if (isLiveIndexEntry(entry, now)) {
+        live.push({ digest, entry });
+      }
+    }
+    live.sort((a, b) => b.entry.storedAt - a.entry.storedAt);
+    const page = live.slice(offset, offset + limit);
+    const entries: ContentReferenceSummary[] = page.map(({ digest, entry }) => ({
+      reference: contentReferenceFromDigest(digest),
+      bytes: entry.bytes,
+      storedAt: entry.storedAt,
+      lastAccessedAt: entry.lastAccessedAt,
+      ...(entry.expiresAt === undefined ? {} : { expiresAt: entry.expiresAt }),
+    }));
+    return { entries, hasMore: offset + limit < live.length };
   }
 
   /** Number of live index entries (expired entries excluded, not pruned). */
