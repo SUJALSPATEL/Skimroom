@@ -67,7 +67,7 @@ export function computeIntegrationStatuses(
           : "unknown",
       connectivityVerified: false,
       knownLimitations: [
-        "ChatGPT-subscription authentication forwarding is preserved but not request-level verified.",
+        "A ChatGPT sign-in is passed through, but the OpenAI API rejected it in a live test. Use an API key.",
       ],
     },
     {

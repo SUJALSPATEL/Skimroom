@@ -716,7 +716,7 @@ describe("skimroom doctor", () => {
     expect(readdirSync(sandbox.codexHome).sort()).toEqual(["config.toml"]);
   }, 30_000);
 
-  it("reports ChatGPT sign-in as stored authentication with an honest unverified caveat", async () => {
+  it("warns that the live API rejected a ChatGPT sign-in", async () => {
     const sandbox = makeCodexSandbox();
     const entry = join(sandbox.root, "cli.js");
     writeFileSync(entry, "// entry\n");
@@ -730,8 +730,8 @@ describe("skimroom doctor", () => {
       cliEntrypoint: entry,
     });
     const auth = check(report, "Codex authentication");
-    expect(auth?.status).toBe("PASS");
+    expect(auth?.status).toBe("WARNING");
     expect(auth?.detail).toBe("Stored Codex sign-in (ChatGPT)");
-    expect(auth?.hints?.join(" ")).toContain("not been request-level verified");
+    expect(auth?.hints?.join(" ")).toContain("rejected a ChatGPT sign-in");
   }, 30_000);
 });

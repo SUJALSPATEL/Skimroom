@@ -739,7 +739,15 @@ export async function runWrapSession(
     }
     return 1;
   }
-  const { executable, version, authLabel, notes, conflictNotes, overrides } = preflight;
+  const {
+    executable,
+    version,
+    authLabel,
+    authLikelyRejected,
+    notes,
+    conflictNotes,
+    overrides,
+  } = preflight;
 
   // ---- Step 4: optimization configuration -------------------------------
   const storageResolution = resolveWrapStorageDirectory(options, env, cwd);
@@ -946,7 +954,11 @@ export async function runWrapSession(
   // ---- Step 9: status output --------------------------------------------
   io.write("✓ Environment validated\n");
   io.write(`✓ ${displayName} detected${version === undefined ? "" : ` (${version})`}\n`);
-  io.write(`✓ Authentication compatible (${authLabel})\n`);
+  io.write(
+    authLikelyRejected === true
+      ? `! Authentication will probably be rejected (${authLabel})\n`
+      : `✓ Authentication compatible (${authLabel})\n`,
+  );
   io.write("✓ Local proxy started\n");
   if (storageDirectory !== undefined) {
     io.write(`✓ Durable storage ready (${storageDirectory})\n`);

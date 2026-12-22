@@ -485,7 +485,7 @@ async function checkCodex(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
     const authPlan = planCodexAuth(env, loginStatus);
     if (authPlan.ok) {
       checks.push({
-        status: "PASS",
+        status: authPlan.plan.likelyRejected === true ? "WARNING" : "PASS",
         label: "Codex authentication",
         detail: authPlan.plan.label,
         ...(authPlan.plan.notes.length === 0 ? {} : { hints: authPlan.plan.notes }),
@@ -517,7 +517,7 @@ async function checkCodex(runtime: DoctorRuntime): Promise<DoctorCheck[]> {
     detail:
       "stored Codex sign-in (preserved via requires_openai_auth), OPENAI_API_KEY, CODEX_API_KEY",
     hints: [
-      "ChatGPT-subscription authentication through the local proxy has not been request-level verified; Skimroom keeps the stored sign-in and never switches modes automatically.",
+      "An API key is needed in practice: the OpenAI API rejected a ChatGPT sign-in sent through the local proxy.",
       "CODEX_ACCESS_TOKEN alone is not used because its attachment to custom-provider requests cannot be verified.",
     ],
   });

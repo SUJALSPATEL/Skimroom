@@ -3,8 +3,9 @@
 Short checks for a real agent session behind the installed package. They stay in observe-only mode:
 do not pass `--optimize-tool-results`.
 
-**Cost:** steps 3 and 4 send one small real request to your provider with your own credentials. It
-is billed, or counts against your plan, like any other request. Steps 1 and 2 send nothing.
+**Cost:** step 3 sends one small prompt to your provider with your own credentials, billed like any
+other request. If the provider returns an error, the agent may retry several times. The other steps
+send nothing.
 
 Set up a disposable workspace and a private storage directory (PowerShell: use
 `$env:SKIMROOM_STORAGE_DIR = "$PWD\store"`):
@@ -24,7 +25,7 @@ export SKIMROOM_STORAGE_DIR="$PWD/store"
    | Agent       | Command                                                                                                      | Needs                                    |
    | ----------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
    | Claude Code | `skimroom wrap claude -- -p "Reply with exactly: ok"`                                                        | API key, bearer token, or `apiKeyHelper` |
-   | Codex       | `skimroom wrap codex -- exec --ephemeral --skip-git-repo-check --sandbox read-only "Reply with exactly: ok"` | API key or stored sign-in                |
+   | Codex       | `skimroom wrap codex -- exec --ephemeral --skip-git-repo-check --sandbox read-only "Reply with exactly: ok"` | API key (a ChatGPT sign-in is rejected)  |
    | Gemini CLI  | `skimroom wrap gemini -- -p "Reply with exactly: ok"`                                                        | `GEMINI_API_KEY`                         |
 
 4. **Check the result:** the agent answers and exits with code 0. Run `skimroom dashboard start` and
