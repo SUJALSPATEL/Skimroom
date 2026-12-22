@@ -71,7 +71,7 @@ interface RealCodexSandbox {
   readonly codexHome: string;
   readonly binDir: string;
   readonly env: Record<string, string>;
-  cleanup(): void;
+  cleanup(): Promise<void>;
 }
 
 function launcherContent(realPath: string): string {
@@ -129,6 +129,20 @@ function createRealCodexSandbox(realPath: string): RealCodexSandbox {
   }
   env["PATH"] = pathEntries.join(delimiter);
   env["CODEX_HOME"] = codexHome;
+  // Codex also reads personal skills from the home directory.
+  env["HOME"] = root;
+  env["USERPROFILE"] = root;
+  // Codex contacts several hosts on startup. Send anything that is not loopback
+  // to a closed local port; clients that honor proxy settings cannot get out.
+  for (const key of Object.keys(env)) {
+    if (/^(https?|all|no)_proxy$/i.test(key)) {
+      Reflect.deleteProperty(env, key);
+    }
+  }
+  for (const key of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
+    env[key] = "http://127.0.0.1:9";
+  }
+  env["NO_PROXY"] = "127.0.0.1,localhost";
   env["OPENAI_API_KEY"] = DUMMY_API_KEY;
 
   return {
@@ -137,12 +151,17 @@ function createRealCodexSandbox(realPath: string): RealCodexSandbox {
     codexHome,
     binDir,
     env,
-    cleanup: () => {
-      try {
-        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-      } catch {
-        // Best effort test cleanup.
+    cleanup: async () => {
+      // Windows can hold files briefly after a killed process tree exits.
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        try {
+          rmSync(root, { recursive: true, force: true });
+          return;
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
       }
+      console.warn(`could not remove the temporary sandbox ${root}`);
     },
   };
 }
@@ -472,20 +491,17 @@ async function connectMcpClient(
   storageDirectory: string,
 ): Promise<{ readonly client: Client; readonly close: () => Promise<void> }> {
   const repositoryRootPath = join(dirname(dirname(fileURLToPath(import.meta.url))));
-  const distCli = join(repositoryRootPath, "dist", "cli.js");
-  const useDist = existsSync(distCli);
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: useDist
-      ? [distCli, "mcp", "serve", "--storage-dir", storageDirectory]
-      : [
-          join(repositoryRootPath, "node_modules", "tsx", "dist", "cli.mjs"),
-          join(repositoryRootPath, "src", "cli.ts"),
-          "mcp",
-          "serve",
-          "--storage-dir",
-          storageDirectory,
-        ],
+    // Run from source: `dist` may be stale and would hide a regression.
+    args: [
+      join(repositoryRootPath, "node_modules", "tsx", "dist", "cli.mjs"),
+      join(repositoryRootPath, "src", "cli.ts"),
+      "mcp",
+      "serve",
+      "--storage-dir",
+      storageDirectory,
+    ],
     cwd: repositoryRootPath,
     stderr: "pipe",
   });
@@ -510,7 +526,7 @@ afterEach(async () => {
     await upstream.close();
   }
   for (const sandbox of sandboxes.splice(0)) {
-    sandbox.cleanup();
+    await sandbox.cleanup();
   }
 });
 
@@ -858,6 +874,8 @@ const CODEX_TIMEOUT_MS = 60_000;
 type CodeModeStage =
   | "codex-version"
   | "codex-timeout"
+  | "codex-launch"
+  | "mock-upstream"
   | "tool-declaration-missing"
   | "mock-call-mismatch"
   | "codex-rejected-call"
@@ -867,6 +885,7 @@ type CodeModeStage =
   | "skimroom-proxy"
   | "transformer-skipped"
   | "transformer-incorrect"
+  | "dashboard-metrics"
   | "durable-retrieval"
   | "final-response"
   | "non-loopback-traffic";
@@ -888,12 +907,12 @@ const PROBE_LOG = Array.from(
 ).join("\n");
 
 /**
- * A trusted MCP server with one deterministic tool. It appends a line to
- * `invocationLog` per call, which is independent evidence that it ran. The
+ * A trusted MCP server with one deterministic tool. It appends each request
+ * method to `probeLog`, which is independent evidence that it ran. The
  * tool truthfully declares itself read-only, so Codex needs no approval
  * override to call it.
  */
-function writeProbeMcpServer(directory: string, invocationLog: string): string {
+function writeProbeMcpServer(directory: string, probeLog: string): string {
   const path = join(directory, "probe-mcp-server.mjs");
   writeFileSync(
     path,
@@ -910,6 +929,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } catch {
     return;
   }
+  appendFileSync(${JSON.stringify(probeLog)}, msg.method + "\\n");
   if (msg.method === "initialize") {
     reply(msg.id, {
       protocolVersion: "2024-11-05",
@@ -928,7 +948,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       ],
     });
   } else if (msg.method === "tools/call") {
-    appendFileSync(${JSON.stringify(invocationLog)}, msg.params.name + "\\n");
     reply(msg.id, { content: [{ type: "text", text: LOG }] });
   }
 });
@@ -1046,9 +1065,9 @@ function startRecordingRelay(target: () => string): Promise<MockUpstream> {
 }
 
 /**
- * A loopback HTTP proxy that refuses everything. Codex is pointed at it for
- * all non-loopback hosts, so outside traffic is blocked and its destination
- * recorded rather than sent.
+ * A loopback HTTP proxy that refuses everything and records what was asked
+ * for. Codex is pointed at it through the standard proxy variables, so this
+ * covers clients that honor them; it is not an OS-level firewall.
  */
 async function startOutboundBlocker(): Promise<{
   readonly url: string;
@@ -1117,19 +1136,26 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
         failStage("codex-version", "could not read the real Codex version");
       }
 
-      const invocationLog = join(sandbox.root, "probe-invocations.log");
-      const probePath = writeProbeMcpServer(sandbox.root, invocationLog);
+      const probeLog = join(sandbox.root, "probe-requests.log");
+      const probePath = writeProbeMcpServer(sandbox.root, probeLog);
       const blocker = await startOutboundBlocker();
       upstreams.push({ ...blocker, port: 0, requests: [] });
 
       let declared: DeclaredTool | undefined;
+      let mockFailures = 0;
       const upstream = await startMockUpstream((request, response, body) => {
+        response.once("finish", () => {
+          mockFailures += response.statusCode === 200 ? 0 : 1;
+        });
         if (request.method !== "POST" || request.url !== "/v1/responses") {
           response.writeHead(404, { "content-type": "application/json" });
           response.end(JSON.stringify({ error: { message: "unexpected mock route" } }));
           return;
         }
-        if (upstream.requests.length === 1) {
+        // Keyed on content, not arrival order, so a retry cannot shift turns.
+        if (
+          !parseInput(body).some((item) => item["type"] === "custom_tool_call_output")
+        ) {
           declared = findCodeModeDeclaration(body);
           if (declared !== undefined) {
             writeCodeModeCallTurn(response, declared);
@@ -1217,7 +1243,6 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
             HTTP_PROXY: blocker.url,
             HTTPS_PROXY: blocker.url,
             ALL_PROXY: blocker.url,
-            NO_PROXY: "127.0.0.1,localhost",
           },
           cwd: sandbox.workDir,
           cliEntrypoint,
@@ -1232,6 +1257,18 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
       if (run.timedOut) {
         failStage("codex-timeout", counts);
       }
+      if (mockFailures > 0) {
+        failStage(
+          "mock-upstream",
+          `${String(mockFailures)} failed responses (${counts})`,
+        );
+      }
+      if (relay.requests.length === 0) {
+        failStage(
+          "codex-launch",
+          `Codex sent no request (${counts}, wrapper stderr: ${describeText(stderr.join(""))}, Codex stderr: ${describeText(codexStderr)})`,
+        );
+      }
       const posts = relay.requests.filter((request) => request.method === "POST");
       const forwarded = upstream.requests.filter((request) => request.method === "POST");
       const firstSent = posts[0];
@@ -1239,7 +1276,7 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
       if (firstSent === undefined || firstForwarded === undefined) {
         failStage(
           "skimroom-proxy",
-          `the first request did not cross the proxy (${counts}, wrapper stderr: ${describeText(stderr.join(""))})`,
+          `the first request did not cross the proxy (${counts})`,
         );
       }
       if (!firstForwarded.body.equals(firstSent.body)) {
@@ -1288,6 +1325,12 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
       if (!Array.isArray(sentBlocks)) {
         failStage("custom-output-missing", "output is not an array of blocks");
       }
+      const probeRequests = existsSync(probeLog)
+        ? readFileSync(probeLog, "utf8").trim().split("\n")
+        : [];
+      if (!probeRequests.includes("tools/list")) {
+        failStage("mcp-invocation", "Codex never listed the MCP server's tools");
+      }
       const texts = (sentBlocks as unknown[]).map((block) =>
         isRecord(block) && block["type"] === "input_text" ? block["text"] : undefined,
       );
@@ -1297,11 +1340,9 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
       }
 
       // --- The MCP tool genuinely ran, once -----------------------------
-      const invocations = existsSync(invocationLog)
-        ? readFileSync(invocationLog, "utf8").trim().split("\n")
-        : [];
-      if (invocations.length !== 1 || invocations[0] !== PROBE_TOOL_NAME) {
-        failStage("mcp-invocation", `${String(invocations.length)} recorded invocations`);
+      const calls = probeRequests.filter((method) => method === "tools/call");
+      if (calls.length !== 1) {
+        failStage("mcp-invocation", `${String(calls.length)} recorded tool calls`);
       }
       if (texts.length !== 2 || original !== PROBE_LOG) {
         failStage(
@@ -1337,20 +1378,24 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
       }
 
       // --- The dashboard counts one applied optimization ----------------
-      await expect
-        .poll(async () =>
-          (await readDashboardEvents(dashboardEventsPath(storageDirectory))).map(
-            (event) => event.outcome,
-          ),
-        )
-        .toEqual(expect.arrayContaining(["optimized"]));
-      const events = await readDashboardEvents(dashboardEventsPath(storageDirectory));
-      const optimizedEvents = events.filter((event) => event.outcome === "optimized");
-      expect(optimizedEvents).toHaveLength(1);
-      expect(optimizedEvents[0]?.strategy).toBe("log-compaction");
-      expect(optimizedEvents[0]?.bytesSaved).toBe(
-        Buffer.byteLength(original) - Buffer.byteLength(delivered),
-      );
+      // Journal writes are asynchronous, so allow a moment for them to land.
+      const readOptimized = async () =>
+        (await readDashboardEvents(dashboardEventsPath(storageDirectory))).filter(
+          (event) => event.outcome === "optimized",
+        );
+      let optimized = await readOptimized();
+      for (let attempt = 0; attempt < 20 && optimized.length === 0; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        optimized = await readOptimized();
+      }
+      if (
+        optimized.length !== 1 ||
+        optimized[0]?.strategy !== "log-compaction" ||
+        optimized[0].bytesSaved !==
+          Buffer.byteLength(original) - Buffer.byteLength(delivered)
+      ) {
+        failStage("dashboard-metrics", `${String(optimized.length)} optimized events`);
+      }
 
       // --- A separate MCP process restores the exact original -----------
       const mcp = await connectMcpClient(storageDirectory);
