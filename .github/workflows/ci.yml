@@ -51,3 +51,6 @@ jobs:
 
       - name: Package smoke test
         run: npm run smoke
+
+      - name: Install the packed package and test it as a consumer
+        run: npm run smoke:consumer
