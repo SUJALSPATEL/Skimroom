@@ -158,8 +158,9 @@ interface ChunkMetadata {
 }
 
 function chunkMetadata(result: Awaited<ReturnType<Client["callTool"]>>): ChunkMetadata {
-  const value: unknown = result.structuredContent;
-  return value as ChunkMetadata;
+  expect(result.structuredContent).toBeUndefined();
+  const blocks = result.content as unknown as readonly { text?: string }[];
+  return JSON.parse(blocks[0]?.text ?? "") as ChunkMetadata;
 }
 
 function chunkText(result: Awaited<ReturnType<Client["callTool"]>>): string {
@@ -358,6 +359,8 @@ describe("Skimroom MCP process-level retrieval", () => {
       expect(corruptedResult.isError).toBe(true);
       expect(textContent(corruptedResult)).toContain('"code":"integrity"');
       expect(textContent(corruptedResult)).not.toContain("corrupted bytes");
+      expect(textContent(corruptedResult)).not.toContain("content to corrupt later");
+      expect(textContent(corruptedResult)).not.toContain(directory);
     } finally {
       await server.close();
     }

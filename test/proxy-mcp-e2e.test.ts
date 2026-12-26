@@ -167,7 +167,8 @@ interface ChunkMetadata {
 }
 
 function chunkMetadata(result: Awaited<ReturnType<Client["callTool"]>>): ChunkMetadata {
-  return result.structuredContent as ChunkMetadata;
+  const blocks = result.content as unknown as readonly { text?: string }[];
+  return JSON.parse(blocks[0]?.text ?? "") as ChunkMetadata;
 }
 
 function chunkText(result: Awaited<ReturnType<Client["callTool"]>>): string {
