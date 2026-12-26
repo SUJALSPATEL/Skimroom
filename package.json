@@ -1,6 +1,6 @@
 {
   "name": "skimroom",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Local-first proxy, SDK, and MCP server that measures and reversibly reduces the context AI coding agents send to LLM providers (public alpha)",
   "license": "MIT",
   "author": "Sujal Patel",
