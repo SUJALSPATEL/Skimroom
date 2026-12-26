@@ -14,7 +14,8 @@ npm run check
 ```
 
 `npm run check` runs type checking, lint, the formatting check, tests, and the build in one
-pass. CI runs the same steps on Node 22 and Node 24.
+pass. CI runs the same steps, plus the package smoke and consumer tests, on Node 22
+and 24 across Ubuntu, Windows, and macOS.
 
 ## Project layout
 
@@ -30,10 +31,16 @@ src/
   storage/              content stores and retrieval
   strategies/
     strategy.ts         OptimizationStrategy interface
-    json-compaction.ts  lossless-in-semantics strategy
+    json-compaction.ts  whitespace-only JSON strategy
     log-compaction.ts   reversible log strategy
   tokenizers/
     openai.ts           optional OpenAI-compatible estimator (separate export)
+  agents/               Claude Code, Codex, and Gemini CLI wrappers
+  dashboard/            local read-only dashboard, API, and static assets
+  doctor.ts             read-only diagnostics
+  mcp/                  read-only MCP server (separate export)
+  providers/            Anthropic, OpenAI, and Gemini adapters and transformers
+  proxy/                loopback proxy and transformation pipeline
 test/                   Vitest suites, mirroring src/
 benchmark/              byte, token, tokenizer, and storage benchmarks with fixtures + harness
 docs/adr/               architecture decision records

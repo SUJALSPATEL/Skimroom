@@ -190,3 +190,12 @@ the README against current official host documentation.
   and expose excessive content. Bounded paginated retrieval is mandatory.
 - **Duplicating statistics in MCP handlers:** rejected; optional `ContentStore.statistics()`
   keeps metadata owned by stores.
+
+## Amendment (0.1.0-alpha.2): retrieval returns text blocks only
+
+`retrieve_original` no longer returns `structuredContent` or declares an `outputSchema`. Claude Code
+and Codex give the model `structuredContent` instead of `content` when both are present, and only the
+metadata was there, so the model never saw the original. The result is now two text blocks: the
+metadata as JSON, then exactly the original chunk. `inspect_reference` and `storage_statistics` are
+unchanged, because their structured content is the whole answer. Clients that read
+`structuredContent` from `retrieve_original` must parse the first text block instead.

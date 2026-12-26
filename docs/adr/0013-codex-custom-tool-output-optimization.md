@@ -167,3 +167,8 @@ confirming this addition does not affect any other provider or the existing
 - **Approving the test tool through configuration**
   (`default_tools_approval_mode`): unnecessary, because an accurate read-only
   annotation already avoids the prompt.
+
+## Amendment (0.1.0-alpha.2): what the retrieval step proved
+
+The test restored the original through its own MCP client. It did not show that Codex passes the
+original to its model, and in 0.1.0-alpha.1 it did not. See the amendment to ADR 0006.

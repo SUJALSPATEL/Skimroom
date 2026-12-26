@@ -314,59 +314,82 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
   - Routing uses only the call's `namespace` (default `functions`) and `name`; the
     `additional_tools` item ID is not involved.
   - The opt-in real-CLI test now runs the complete cycle with Codex CLI 0.172.0 and fails with a
-    named stage instead of skipping.
+    named stage instead of skipping. It restores the original through a separate MCP client, not
+    through Codex.
   - Test and documentation changes only; the transformer needed no fix.
 
 ---
 
-## IMPLEMENTED (current branch: `npm-alpha-release`)
+## DONE (continued, 5)
 
 - **npm public alpha (`0.1.0-alpha.1`).** Package metadata, a README written for people who have
   never cloned the repository, a changelog, and a consumer test (`npm run smoke:consumer`) that
   packs the package, installs it into an empty project, and exercises the CLI, SDK, MCP server,
   tokenizer, storage, and dashboard from the installed copy. CI runs it on every platform. No
-  optimization behavior changed.
+  optimization behavior changed. Published on 2026-12-22.
 
 ---
 
 ## IN PROGRESS
 
+- **`0.1.0-alpha.2` (not published yet).** Three correctness fixes from the December 26 audit:
+  - `retrieve_original` returns the original where Claude Code and Codex show it to the model
+    (ADR 0006 amendment).
+  - JSON compaction removes only whitespace, and optimizing one field no longer re-serializes the
+    rest of the request (ADR 0007 amendment).
+  - A crashed process that held the storage lock can no longer cause retained originals to be lost.
 - Using the published package in observe-only mode to find real issues before changing the
   optimizer.
 
 ---
 
+## KNOWN ISSUES (reproduced in the audit, not fixed in alpha.2)
+
+- The dashboard shows rejected requests (for example 401) as observed instead of failed.
+- An oversized request usually ends in a dropped connection instead of a readable 413.
+- Waiting for a busy storage lock can delay a request by up to five seconds per log.
+- Colored (ANSI) tool output is always skipped, because it is classified as binary.
+- `skimroom dashboard start` can report success when another process already uses the port.
+
+---
+
 ## NEXT (recommended)
 
-1. **Re-verify Code Mode on other Codex versions and platforms.** The end-to-end test has been run
+1. **Prove retrieval with a live model.** Opt-in tests exist (`test/mcp-agent-live.test.ts`); they
+   use the developer's own subscription, so they never run in CI.
+2. **Evaluate a Claude Code hook** that shortens large shell output without a proxy. Experimental,
+   and not part of the published package. Shell results over 8,000 characters made up 22% of
+   tool-result text in this project's own sessions and 58% in twelve others. That is their size,
+   not a measured saving.
+3. **Re-verify Code Mode on other Codex versions and platforms.** The end-to-end test has been run
    with 0.172.0 on Windows only (ADR 0013).
-2. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
+4. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
    (ADR 0011); only revisit if a real Codex usage pattern is found that requires WebSocket
    transport to `openai_base_url`.
-3. ~~Real Codex CLI coverage of the function-output optimization path.~~ Done: the real
+5. ~~Real Codex CLI coverage of the function-output optimization path.~~ Done: the real
    multi-turn `function_call`/`function_call_output` cycle is verified (ADR 0011); so is
    the complete Code-Mode `custom_tool_call_output` cycle (ADR 0013).
-4. **Broader proxy optimization** applying the engine to additional validated, eligible request
+6. **Broader proxy optimization** applying the engine to additional validated, eligible request
    content (beyond Anthropic `tool_result` strings and OpenAI `function_call_output` strings —
    system, tools, user text) with explicit eligibility and preservation guarantees per content
    area.
-5. **Additional optimization strategies with measured token results.** The benchmark harness can
+7. **Additional optimization strategies with measured token results.** The benchmark harness can
    evaluate new strategies directly (for example HTML-to-text or source-code whitespace
    handling); any information-dropping strategy must be reversible via retention.
-6. **Additional provider adapters** implementing the `ProviderAdapter` contract without transport
+8. **Additional provider adapters** implementing the `ProviderAdapter` contract without transport
    changes. Gemini is now implemented (API-key path only); Vertex AI and Gemini Code Assist
    remain out of scope.
-7. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
-   as the data source for the future dashboard and cache inspection; keep provider pricing out
+9. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
+   as the data source for the dashboard and cache inspection; keep provider pricing out
    of it.
-8. **Provider token counting as opt-in remote integrations.** Design separate, explicit,
-   asynchronous integrations for Anthropic `messages.count_tokens` and Google Gemini
-   `countTokens` only if users need them, with per-request or per-session consent, provider
-   credentials, and clear scope metadata. The local core never calls a provider.
-9. **Revisit durable storage at very large entry counts** only if a concrete use case requires
-   tens of thousands of live entries with low write/recency-read latency; measurements at
-   100–10,000 entries do not justify a segmented or log-structured index today.
-10. **Extend the MCP surface only after real usage feedback:** for example opt-in search or
+10. **Provider token counting as opt-in remote integrations.** Design separate, explicit,
+    asynchronous integrations for Anthropic `messages.count_tokens` and Google Gemini
+    `countTokens` only if users need them, with per-request or per-session consent, provider
+    credentials, and clear scope metadata. The local core never calls a provider.
+11. **Revisit durable storage at very large entry counts** only if a concrete use case requires
+    tens of thousands of live entries with low write/recency-read latency; measurements at
+    100–10,000 entries do not justify a segmented or log-structured index today.
+12. **Extend the MCP surface only after real usage feedback:** for example opt-in search or
     retrieval guidance, additional read-only inspection tools, or installation helpers — keeping
     the existing read-only, bounded, STDIO-only security model unless a separate design justifies
     otherwise.
@@ -393,6 +416,10 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 
 ## DEFERRED
 
+- **Removing repeated content (for example re-read files).** Measured on 2026-12-27 over 10,281 tool
+  results from this project and twelve others: 2.0-3.5% of tool-result text repeats something still
+  in the agent's context, for an estimated net saving of 1-3% at best. Most repetition comes after
+  the agent compacts its context, when the earlier copy is gone. Not worth a prototype now.
 - **Semantic / embedding-based optimization.** Deferred: non-deterministic, hard to measure,
   and dependent on a second runtime or a hosted model.
 - **Rust Node-API addon.** Only if profiling demonstrates a real hotspot.
