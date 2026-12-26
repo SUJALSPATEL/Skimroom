@@ -1404,10 +1404,12 @@ describe.skipIf(!customToolOutputIntegrationEnabled)(
         name: "retrieve_original",
         arguments: { reference },
       });
-      const metadata: unknown = retrieval.structuredContent;
       const parts = Array.isArray(retrieval.content)
         ? (retrieval.content as unknown[])
         : [];
+      const metadata: unknown = isRecord(parts[0])
+        ? JSON.parse(String(parts[0]["text"]))
+        : undefined;
       const restored = isRecord(parts[1]) ? parts[1]["text"] : undefined;
       if (
         !isRecord(metadata) ||
