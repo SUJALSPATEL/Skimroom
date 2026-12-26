@@ -15,10 +15,10 @@
  * - Only the eligible `output` string is replaced. `functionResponse.name`,
  *   `functionResponse.id`, every other field of `response`, part/content
  *   ordering, and every unrelated top-level request property are preserved
- *   exactly.
+ *   exactly: the replacement is spliced into the original bytes, so everything
+ *   outside the replaced string (number spellings, duplicate keys, whitespace)
+ *   is forwarded byte-for-byte.
  * - When nothing is transformed, the exact original body bytes are returned.
- * - If the parsed request contains a number `JSON.stringify` cannot
- *   round-trip exactly, the request is left byte-for-byte unchanged.
  *
  * The generic optimization strategies, classification, and the Skimroom
  * Context Notice are never reimplemented here; this module classifies and
@@ -26,10 +26,14 @@
  * the Anthropic and OpenAI transformers do.
  */
 import {
+  parseRequestBody,
+  replaceJsonStrings,
+  type JsonStringEdit,
+} from "../proxy/request-body.js";
+import {
   classifyToolResult,
   containsSkimroomMarker,
   evaluateToolResult,
-  hasInexactNumber,
 } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
@@ -155,15 +159,15 @@ interface AnalysisResult {
 }
 
 async function analyzeAndTransform(
-  parsed: Record<string, unknown>,
-  contents: unknown[],
+  rawBody: Buffer,
+  contents: readonly unknown[],
   config: ResolvedToolResultConfig,
   signal: AbortSignal,
 ): Promise<AnalysisResult> {
   const ineligible = emptyIneligible();
   const outcomes: FunctionResponseOutcomeRecord[] = [];
   let examined = 0;
-  let mutated = false;
+  const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
 
   for (let contentIndex = 0; contentIndex < contents.length; contentIndex += 1) {
@@ -246,17 +250,19 @@ async function analyzeAndTransform(
 
       // Replace only `response.output`. `functionResponse.name`,
       // `functionResponse.id`, every other field of `response`, and every
-      // unknown field are left exactly as parsed.
-      const replacementResponse: Record<string, unknown> = {
-        ...response,
-        output: evaluation.deliveredContent,
-      };
-      const replacementFunctionResponse: Record<string, unknown> = {
-        ...functionResponse,
-        response: replacementResponse,
-      };
-      parts[partIndex] = { ...part, functionResponse: replacementFunctionResponse };
-      mutated = true;
+      // unknown field keep their original bytes.
+      edits.push({
+        path: [
+          "contents",
+          contentIndex,
+          "parts",
+          partIndex,
+          "functionResponse",
+          "response",
+          "output",
+        ],
+        value: evaluation.deliveredContent,
+      });
       bytesSaved += evaluation.bytesSaved;
       outcomes.push({
         contentIndex,
@@ -272,7 +278,8 @@ async function analyzeAndTransform(
     }
   }
 
-  const body = mutated ? Buffer.from(JSON.stringify(parsed), "utf8") : Buffer.alloc(0);
+  const mutated = edits.length > 0;
+  const body = mutated ? replaceJsonStrings(rawBody, edits) : rawBody;
   return {
     body,
     mutated,
@@ -310,7 +317,7 @@ export function createGeminiFunctionResponseTransformer(
 
       let parsed: unknown;
       try {
-        parsed = JSON.parse(body.toString("utf8"));
+        parsed = parseRequestBody(body);
       } catch {
         return unchangedOutcome(Math.max(0, performance.now() - started));
       }
@@ -324,14 +331,7 @@ export function createGeminiFunctionResponseTransformer(
 
       let result: AnalysisResult;
       try {
-        // `hasInexactNumber` recurses over the full parsed body; a
-        // pathologically deep structure could exhaust the call stack. That
-        // check is covered by the same fail-open guarantee as the rest of
-        // the analysis, so it runs inside this try as well.
-        if (hasInexactNumber(parsed)) {
-          return unchangedOutcome(Math.max(0, performance.now() - started));
-        }
-        result = await analyzeAndTransform(parsed, contents, config, request.signal);
+        result = await analyzeAndTransform(body, contents, config, request.signal);
       } catch {
         // Fail open: any unexpected error preserves the original bytes.
         return unchangedOutcome(Math.max(0, performance.now() - started));

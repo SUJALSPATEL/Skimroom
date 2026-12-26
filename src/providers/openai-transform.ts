@@ -24,12 +24,10 @@
  *   item ordering, and every unrelated top-level request property
  *   (`previous_response_id`, `conversation`, `instructions`, `tools`,
  *   `metadata`, cache-related configuration, and anything not yet defined by
- *   the API) are preserved exactly.
+ *   the API) are preserved exactly: replacements are spliced into the
+ *   original bytes, so everything outside the replaced strings (number
+ *   spellings, duplicate keys, whitespace) is forwarded byte-for-byte.
  * - When nothing is transformed, the exact original body bytes are returned.
- * - If the parsed request contains a number that `JSON.stringify` cannot
- *   round-trip exactly (integers beyond `Number.MAX_SAFE_INTEGER`,
- *   non-finite values, or `-0`), the request is left byte-for-byte unchanged
- *   so unrelated fields are never altered by re-serialization.
  *
  * The generic optimization strategies, classification, and the Skimroom
  * Context Notice are never reimplemented here; this module classifies and
@@ -40,10 +38,14 @@
  * altered, because it is not present in the request.
  */
 import {
+  parseRequestBody,
+  replaceJsonStrings,
+  type JsonStringEdit,
+} from "../proxy/request-body.js";
+import {
   classifyToolResult,
   containsSkimroomMarker,
   evaluateToolResult,
-  hasInexactNumber,
 } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
@@ -230,8 +232,8 @@ function isWellFormedInputTextBlock(
 }
 
 async function analyzeAndTransform(
-  parsed: Record<string, unknown>,
-  input: unknown[],
+  rawBody: Buffer,
+  input: readonly unknown[],
   config: ResolvedToolResultConfig,
   signal: AbortSignal,
 ): Promise<AnalysisResult> {
@@ -241,7 +243,7 @@ async function analyzeAndTransform(
   let examined = 0;
   let customExamined = 0;
   let customOptimizedCount = 0;
-  let mutated = false;
+  const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
 
   for (let itemIndex = 0; itemIndex < input.length; itemIndex += 1) {
@@ -274,8 +276,6 @@ async function analyzeAndTransform(
         readonly type: "input_text";
         readonly text: string;
       }[];
-      let itemMutated = false;
-      const replacementBlocks: unknown[] = [...blocks];
       for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
         if (isAborted(signal)) {
           break;
@@ -307,11 +307,12 @@ async function analyzeAndTransform(
           });
           continue;
         }
-        replacementBlocks[blockIndex] = {
-          ...blocks[blockIndex],
-          text: evaluation.deliveredContent,
-        };
-        itemMutated = true;
+        // Only this block's `text` string is replaced; the item's other fields
+        // and every other block keep their original bytes.
+        edits.push({
+          path: ["input", itemIndex, "output", blockIndex, "text"],
+          value: evaluation.deliveredContent,
+        });
         customOptimizedCount += 1;
         bytesSaved += evaluation.bytesSaved;
         outcomes.push({
@@ -325,14 +326,6 @@ async function analyzeAndTransform(
           originalRetained: evaluation.originalRetained,
           retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
         });
-      }
-      if (itemMutated) {
-        // Only the `output` array is rebuilt, block-for-block; `call_id`,
-        // `id`, `type`, `status`, and every unknown field are left exactly
-        // as parsed, and every non-optimized block keeps its original
-        // object reference.
-        input[itemIndex] = { ...item, output: replacementBlocks };
-        mutated = true;
       }
       continue;
     }
@@ -395,14 +388,12 @@ async function analyzeAndTransform(
       continue;
     }
 
-    // Replace only the `output` field of this item. `call_id`, `id`, `type`,
-    // `status`, and every unknown field are left exactly as parsed.
-    const replacement: Record<string, unknown> = {
-      ...item,
-      output: evaluation.deliveredContent,
-    };
-    input[itemIndex] = replacement;
-    mutated = true;
+    // Replace only the `output` string of this item. `call_id`, `id`, `type`,
+    // `status`, and every unknown field keep their original bytes.
+    edits.push({
+      path: ["input", itemIndex, "output"],
+      value: evaluation.deliveredContent,
+    });
     bytesSaved += evaluation.bytesSaved;
     outcomes.push({
       itemIndex,
@@ -416,7 +407,8 @@ async function analyzeAndTransform(
     });
   }
 
-  const body = mutated ? Buffer.from(JSON.stringify(parsed), "utf8") : Buffer.alloc(0);
+  const mutated = edits.length > 0;
+  const body = mutated ? replaceJsonStrings(rawBody, edits) : rawBody;
   return {
     body,
     mutated,
@@ -457,7 +449,7 @@ export function createOpenAiFunctionOutputTransformer(
 
       let parsed: unknown;
       try {
-        parsed = JSON.parse(body.toString("utf8"));
+        parsed = parseRequestBody(body);
       } catch {
         return unchangedOutcome(Math.max(0, performance.now() - started));
       }
@@ -470,16 +462,10 @@ export function createOpenAiFunctionOutputTransformer(
       if (!Array.isArray(input)) {
         return unchangedOutcome(Math.max(0, performance.now() - started));
       }
-      if (hasInexactNumber(parsed)) {
-        // A rewrite would re-serialize unrelated fields through
-        // JSON.stringify and silently alter numbers the parser cannot
-        // represent exactly.
-        return unchangedOutcome(Math.max(0, performance.now() - started));
-      }
 
       let result: AnalysisResult;
       try {
-        result = await analyzeAndTransform(parsed, input, config, request.signal);
+        result = await analyzeAndTransform(body, input, config, request.signal);
       } catch {
         // Fail open: any unexpected error preserves the original bytes.
         return unchangedOutcome(Math.max(0, performance.now() - started));

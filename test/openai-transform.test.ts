@@ -374,29 +374,19 @@ describe("OpenAI function-output transformer: integrity and idempotency", () => 
     }
   });
 
-  it("preserves requests whose numbers cannot be re-serialized exactly", async () => {
+  it("optimizes a request with inexact numbers elsewhere and keeps their spelling", async () => {
     const t = transformer({ enabled: true });
     const output = prettyJson();
     // An unrelated top-level field carries an integer beyond MAX_SAFE_INTEGER,
-    // and another carries -0. Rewriting the request through JSON.stringify
-    // would silently change those values, so the request stays byte-identical.
-    const raw =
+    // and another carries -0. Neither may change when the output does.
+    const body = (content: string): string =>
       '{"model":"gpt-5","trace_seed":12345678901234567890,"temperature":-0,' +
-      `"input":[{"type":"function_call_output","call_id":"call_01","output":${JSON.stringify(output)}}]}`;
-    const original = Buffer.from(raw, "utf8");
-    const outcome = await t.transform(original, request());
-    expect(outcome.kind).toBe("unchanged");
-    expect(outcome.record.examinedFunctionOutputs).toBe(0);
-    expect(outcome.record.optimizedFunctionOutputs).toBe(0);
-    // The same request with safe numbers is still transformed.
-    const safe = JSON.stringify({
-      model: "gpt-5",
-      trace_seed: 1234567890,
-      temperature: -0.5,
-      input: [functionCallOutput(output)],
-    });
-    const transformed = await t.transform(Buffer.from(safe, "utf8"), request());
-    expect(transformed.kind).toBe("transformed");
+      `"input":[{"type":"function_call_output","call_id":"call_01","output":${JSON.stringify(content)}}]}`;
+    const outcome = await t.transform(Buffer.from(body(output), "utf8"), request());
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.optimizedFunctionOutputs).toBe(1);
+    expect(outcome.body.toString("utf8")).toBe(body(JSON.stringify(JSON.parse(output))));
   });
 
   it("preserves call_id, id, status, previous_response_id, tools, and unknown fields", async () => {
@@ -871,14 +861,17 @@ describe("OpenAI custom-tool-call-output transformer: preservation and reversibi
     }
   });
 
-  it("leaves requests with unsafe JSON numbers byte-identical", async () => {
+  it("keeps the spelling of inexact numbers elsewhere in the request", async () => {
     const t = transformer({ enabled: true });
-    const raw =
+    const output = prettyJson();
+    const body = (text: string): string =>
       '{"model":"gpt-5","trace_seed":12345678901234567890,' +
-      `"input":[{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":${JSON.stringify(repetitiveLog(80))}}]}]}`;
-    const outcome = await t.transform(Buffer.from(raw, "utf8"), request());
-    expect(outcome.kind).toBe("unchanged");
-    expect(outcome.record.examinedCustomToolOutputs).toBeUndefined();
+      `"input":[{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":${JSON.stringify(text)}}]}]}`;
+    const outcome = await t.transform(Buffer.from(body(output), "utf8"), request());
+    expect(outcome.kind).toBe("transformed");
+    if (outcome.kind !== "transformed") return;
+    expect(outcome.record.optimizedCustomToolOutputs).toBe(1);
+    expect(outcome.body.toString("utf8")).toBe(body(JSON.stringify(JSON.parse(output))));
   });
 
   it("leaves existing function_call_output optimization unchanged when custom items are also present", async () => {

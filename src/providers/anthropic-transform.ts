@@ -12,12 +12,11 @@
  *   blocks are never modified.
  * - Only the eligible tool-result `content` field is replaced. Messages,
  *   blocks, roles, ordering, `tool_use_id`, `is_error`, `cache_control`,
- *   unknown fields, and top-level request configuration are preserved.
+ *   unknown fields, and top-level request configuration are preserved: the
+ *   replacement is spliced into the original bytes, so everything outside the
+ *   replaced string (number spellings, duplicate keys, whitespace) is forwarded
+ *   byte-for-byte.
  * - When nothing is transformed, the exact original body bytes are returned.
- * - If the parsed request contains a number that `JSON.stringify` cannot
- *   round-trip exactly (integers beyond `Number.MAX_SAFE_INTEGER`, non-finite
- *   values, or `-0`), the request is left byte-for-byte unchanged so unrelated
- *   fields are never altered by re-serialization.
  *
  * The generic optimization strategies are never reimplemented here; this
  * module classifies and evaluates eligible strings through
@@ -28,10 +27,14 @@
  * request that would actually be forwarded to the Messages API.
  */
 import {
+  parseRequestBody,
+  replaceJsonStrings,
+  type JsonStringEdit,
+} from "../proxy/request-body.js";
+import {
   classifyToolResult,
   containsSkimroomMarker,
   evaluateToolResult,
-  hasInexactNumber,
 } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
@@ -158,7 +161,6 @@ interface AnalysisResult {
 
 async function analyzeAndTransform(
   rawBody: Buffer,
-  parsed: Record<string, unknown>,
   messages: readonly unknown[],
   config: ResolvedToolResultConfig,
   signal: AbortSignal,
@@ -166,7 +168,7 @@ async function analyzeAndTransform(
   const ineligible = emptyIneligible();
   const outcomes: ToolResultOutcomeRecord[] = [];
   let examined = 0;
-  let mutated = false;
+  const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
@@ -246,15 +248,13 @@ async function analyzeAndTransform(
         continue;
       }
 
-      // Replace only the `content` field of this block. All other block
+      // Replace only the `content` string of this block. All other block
       // fields, including tool_use_id, is_error, cache_control, and unknown
-      // provider fields, are left exactly as parsed.
-      const replacement: Record<string, unknown> = {
-        ...block,
-        content: evaluation.deliveredContent,
-      };
-      content[blockIndex] = replacement;
-      mutated = true;
+      // provider fields, keep their original bytes.
+      edits.push({
+        path: ["messages", messageIndex, "content", blockIndex, "content"],
+        value: evaluation.deliveredContent,
+      });
       bytesSaved += evaluation.bytesSaved;
       outcomes.push({
         messageIndex,
@@ -270,7 +270,8 @@ async function analyzeAndTransform(
     }
   }
 
-  const body = mutated ? Buffer.from(JSON.stringify(parsed), "utf8") : rawBody;
+  const mutated = edits.length > 0;
+  const body = mutated ? replaceJsonStrings(rawBody, edits) : rawBody;
   return {
     body,
     mutated,
@@ -308,16 +309,11 @@ export function createAnthropicToolResultTransformer(
 
       let parsed: unknown;
       try {
-        parsed = JSON.parse(body.toString("utf8"));
+        parsed = parseRequestBody(body);
       } catch {
         return unchangedOutcome(body, Math.max(0, performance.now() - started));
       }
       if (!isPlainObject(parsed) || !Array.isArray(parsed["messages"])) {
-        return unchangedOutcome(body, Math.max(0, performance.now() - started));
-      }
-      if (hasInexactNumber(parsed)) {
-        // A rewrite would re-serialize unrelated fields through JSON.stringify
-        // and silently alter numbers the parser cannot represent exactly.
         return unchangedOutcome(body, Math.max(0, performance.now() - started));
       }
 
@@ -325,7 +321,6 @@ export function createAnthropicToolResultTransformer(
       try {
         result = await analyzeAndTransform(
           body,
-          parsed,
           parsed["messages"],
           config,
           request.signal,
