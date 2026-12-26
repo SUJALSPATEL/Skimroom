@@ -115,7 +115,6 @@ describe("Skimroom MCP server: protocol and discovery", () => {
           openWorldHint: false,
         });
         expect(tool.inputSchema).toMatchObject({ type: "object" });
-        expect(tool.outputSchema).toMatchObject({ type: "object" });
       }
 
       const retrieve = tools.find((tool) => tool.name === "retrieve_original");
@@ -129,18 +128,6 @@ describe("Skimroom MCP server: protocol and discovery", () => {
           maxBytes: { type: "integer", minimum: 4, maximum: 65536 },
         },
       });
-      expect(retrieve?.outputSchema).toMatchObject({
-        type: "object",
-        required: [
-          "reference",
-          "offsetBytes",
-          "returnedBytes",
-          "totalBytes",
-          "hasMore",
-          "nextOffsetBytes",
-          "contentNotice",
-        ],
-      });
 
       const inspect = tools.find((tool) => tool.name === "inspect_reference");
       expect(inspect?.inputSchema).toMatchObject({
@@ -148,8 +135,13 @@ describe("Skimroom MCP server: protocol and discovery", () => {
         required: ["reference"],
         properties: { reference: { type: "string" } },
       });
+      expect(inspect?.outputSchema).toMatchObject({
+        type: "object",
+        required: ["reference", "available"],
+      });
       const stats = tools.find((tool) => tool.name === "storage_statistics");
       expect(stats?.inputSchema).toMatchObject({ type: "object" });
+      expect(stats?.outputSchema).toMatchObject({ type: "object" });
     } finally {
       await connection.close();
     }
@@ -174,10 +166,85 @@ describe("Skimroom MCP server: retrieve_original", () => {
     const result = await client.callTool({ name: "retrieve_original", arguments: args });
     return {
       result,
-      output:
-        result.isError === true ? undefined : (structured(result) as RetrieveOutput),
+      output: result.isError === true ? undefined : metadata(result),
     };
   }
+
+  function metadata(result: CallToolResult): RetrieveOutput {
+    expect(result.isError).toBeUndefined();
+    return JSON.parse(textBlocks(result)[0] ?? "") as RetrieveOutput;
+  }
+
+  // Claude Code 2.1.358 and Codex 0.172.0 give the model structuredContent
+  // instead of `content` whenever it is present, and an outputSchema obliges
+  // the server to send it. Either one would hide the original from the model.
+  it("returns the original as text, with no structuredContent or outputSchema", async () => {
+    const store = new InMemoryContentStore();
+    const { reference } = store.put("the original text");
+    const connection = await connect(store);
+    try {
+      const { tools } = await connection.client.listTools();
+      const tool = tools.find(({ name }) => name === "retrieve_original");
+      expect(tool).toBeDefined();
+      expect(tool).not.toHaveProperty("outputSchema");
+
+      const { result } = await retrieve(connection.client, { reference });
+      expect(result).not.toHaveProperty("structuredContent");
+      expect(result.content).toEqual([
+        { type: "text", text: expect.any(String) as string },
+        { type: "text", text: "the original text" },
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("keeps Skimroom's own notices out of the original block", async () => {
+    const store = new InMemoryContentStore();
+    const content = "plain tool output\r\n\ttab, trailing space \n";
+    const { reference } = store.put(content);
+    const connection = await connect(store);
+    try {
+      const { result, output } = await retrieve(connection.client, { reference });
+      const [, original] = textBlocks(result);
+      expect(
+        Buffer.from(original ?? "", "utf8").equals(Buffer.from(content, "utf8")),
+      ).toBe(true);
+      expect(original).not.toContain("[Skimroom Context Notice]");
+      expect(original).not.toContain(output?.contentNotice);
+      expect(original).not.toContain(reference);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("never returns more than the 64 KiB ceiling of a large original", async () => {
+    const store = new InMemoryContentStore();
+    const content = "é中🌍x".repeat(40_000);
+    const { reference } = store.put(content);
+    const connection = await connect(store);
+    try {
+      const { result, output } = await retrieve(connection.client, {
+        reference,
+        maxBytes: 65_536,
+      });
+      const returned = Buffer.byteLength(textBlocks(result)[1] ?? "", "utf8");
+      expect(returned).toBeLessThanOrEqual(65_536);
+      expect(returned).toBeGreaterThan(65_536 - 4);
+      expect(output).toMatchObject({
+        returnedBytes: returned,
+        totalBytes: Buffer.byteLength(content, "utf8"),
+        hasMore: true,
+        nextOffsetBytes: returned,
+      });
+
+      const tooLarge = await retrieve(connection.client, { reference, maxBytes: 65_537 });
+      expect(tooLarge.result.isError).toBe(true);
+      expect(textBlocks(tooLarge.result).join("")).not.toContain("é中🌍x");
+    } finally {
+      await connection.close();
+    }
+  });
 
   it("returns metadata and exact content for a short original", async () => {
     const content = "Hello, 世界 🌍!\nSecond line.";
@@ -189,7 +256,7 @@ describe("Skimroom MCP server: retrieve_original", () => {
         name: "retrieve_original",
         arguments: { reference },
       });
-      const output = structured(result) as RetrieveOutput;
+      const output = metadata(result);
       expect(output).toMatchObject({
         reference,
         offsetBytes: 0,
@@ -201,7 +268,6 @@ describe("Skimroom MCP server: retrieve_original", () => {
       expect(output.contentNotice).toContain("untrusted external data");
       const blocks = textBlocks(result);
       expect(blocks).toHaveLength(2);
-      expect(JSON.parse(blocks[0] ?? "")).toEqual(output);
       expect(blocks[1]).toBe(content);
     } finally {
       await connection.close();
@@ -305,7 +371,7 @@ describe("Skimroom MCP server: retrieve_original", () => {
         name: "retrieve_original",
         arguments: { reference },
       });
-      expect(structured(result)).toMatchObject({
+      expect(metadata(result)).toMatchObject({
         offsetBytes: 0,
         returnedBytes: 0,
         totalBytes: 0,
@@ -417,6 +483,8 @@ describe("Skimroom MCP server: retrieve_original", () => {
         arguments: { reference: corrupted.reference },
       });
       expect(errorPayload(integrity).error.code).toBe("integrity");
+      expect(textBlocks(integrity)).toHaveLength(1);
+      expect(textBlocks(integrity).join("")).not.toContain("tampered content");
     } finally {
       await connection.close();
     }
