@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest";
 import { jsonCompactionStrategy } from "../src/strategies/json-compaction.js";
 import { optimize } from "../src/index.js";
 import type { StrategyContext, StrategyOutcome } from "../src/strategies/strategy.js";
+import {
+  randomJsonText,
+  seededRandom,
+  withoutInsignificantWhitespace,
+} from "./helpers/json-text.js";
 
 const strategy = jsonCompactionStrategy;
 
@@ -120,28 +125,6 @@ describe("json-compaction: scalars and strings", () => {
     expect(JSON.parse(compacted(apply(input)))).toEqual(JSON.parse(input));
   });
 
-  it("normalizes number formatting without changing the value", () => {
-    const output = compacted(apply("[ 1.50, 2.0, 3e2 ]"));
-    expect(output).toBe("[1.5,2,300]");
-    expect(JSON.parse(output)).toEqual([1.5, 2, 300]);
-  });
-
-  it("refuses to rewrite negative zero", () => {
-    const outcome = apply("[ -0 ]");
-    expect(outcome.status).toBe("unchanged");
-    if (outcome.status !== "unchanged") return;
-    expect(outcome.reason).toBe("invalid-content");
-    expect(outcome.message).toContain("cannot be represented exactly");
-  });
-
-  it("refuses to rewrite integers that exceed safe precision", () => {
-    const outcome = apply('{ "big": 123456789012345678901234567890 }');
-    expect(outcome.status).toBe("unchanged");
-    if (outcome.status !== "unchanged") return;
-    expect(outcome.reason).toBe("invalid-content");
-    expect(outcome.message).toContain("cannot be represented exactly");
-  });
-
   it("does not mistake long strings for unsafe integers", () => {
     expect(compacted(apply('{ "id": "123456789012345678901234567890" }'))).toBe(
       '{"id":"123456789012345678901234567890"}',
@@ -151,6 +134,100 @@ describe("json-compaction: scalars and strings", () => {
   it("refuses values JSON.parse rejects", () => {
     expect(apply('{ "x": NaN }').status).toBe("unchanged");
     expect(apply('{ "x": Infinity }').status).toBe("unchanged");
+  });
+});
+
+/** Asserts that only insignificant whitespace went, judged by an independent tokenizer. */
+function expectOnlyWhitespaceRemoved(input: string): void {
+  const expected = withoutInsignificantWhitespace(input);
+  const outcome = apply(input);
+  if (expected === input) {
+    expect(outcome).toMatchObject({
+      status: "unchanged",
+      reason: "no-optimization-benefit",
+    });
+    return;
+  }
+  const output = compacted(outcome);
+  expect(output).toBe(expected);
+  expect(JSON.parse(output)).toEqual(JSON.parse(input));
+  // Idempotent: nothing is left to remove.
+  expect(apply(output).status).toBe("unchanged");
+}
+
+describe("json-compaction: token preservation", () => {
+  it.each([
+    ["duplicate keys", '{ "a": 1, "a": 2 }', '{"a":1,"a":2}'],
+    ["integer-like key order", '{ "b": 0, "10": 1, "9": 2 }', '{"b":0,"10":1,"9":2}'],
+    ["__proto__ keys", '{ "__proto__": { "x": 1 } }', '{"__proto__":{"x":1}}'],
+    [
+      "long decimals",
+      "[ 0.1000000000000000055511151231257827 ]",
+      "[0.1000000000000000055511151231257827]",
+    ],
+    ["trailing zeros", "[ 1.10, 1.50, 2.0 ]", "[1.10,1.50,2.0]"],
+    ["underflow and overflow", "[ 1e-400, -1e400 ]", "[1e-400,-1e400]"],
+    [
+      "integers beyond MAX_SAFE_INTEGER",
+      "[ 9007199254740993, -123456789012345678901234567890 ]",
+      "[9007199254740993,-123456789012345678901234567890]",
+    ],
+    ["negative zero", "[ -0, -0.0, -0e0 ]", "[-0,-0.0,-0e0]"],
+    ["exponents", "[ 3e2, 3E+2, 3e-2, 1.5E-07 ]", "[3e2,3E+2,3e-2,1.5E-07]"],
+    ["escaped quotes", String.raw`[ "\" , \"" , 1 ]`, String.raw`["\" , \"",1]`],
+    [
+      "runs of backslashes",
+      String.raw`[ "\\" , "\\\" ]" , "\\\\" , "\\\\\" " ]`,
+      String.raw`["\\","\\\" ]","\\\\","\\\\\" "]`,
+    ],
+    [
+      "escape spellings",
+      String.raw`[ "\/", "/", "\u00e9", "\u00E9", "é", "\u0020" ]`,
+      String.raw`["\/","/","\u00e9","\u00E9","é","\u0020"]`,
+    ],
+    [
+      "lone surrogate escapes",
+      String.raw`[ "\ud800", "\udc00 \ud800" ]`,
+      String.raw`["\ud800","\udc00 \ud800"]`,
+    ],
+    [
+      "raw Unicode whitespace inside strings",
+      '[ "\u2028 \u2029\u00a0\ufeff" ]',
+      '["\u2028 \u2029\u00a0\ufeff"]',
+    ],
+    ["all four whitespace characters", '\t{\r\n "a" :\t[ ] }\n', '{"a":[]}'],
+    ["nested empty containers", "[ { }, [ [ ], { } ] ]", "[{},[[],{}]]"],
+    ["a top-level number", " -0 ", "-0"],
+    ["a top-level string", String.raw` " \\ " `, String.raw`" \\ "`],
+  ])("keeps %s verbatim", (_name, input, expected) => {
+    expect(compacted(apply(input))).toBe(expected);
+    expectOnlyWhitespaceRemoved(input);
+  });
+
+  it("removes only insignificant whitespace from generated documents", () => {
+    for (let seed = 1; seed <= 2_000; seed += 1) {
+      const input = randomJsonText(seededRandom(seed));
+      try {
+        expectOnlyWhitespaceRemoved(input);
+      } catch (error) {
+        throw new Error(`seed ${String(seed)}: ${JSON.stringify(input)}`, {
+          cause: error,
+        });
+      }
+    }
+  });
+
+  it("handles deep nesting", () => {
+    const depth = 200_000;
+    expect(compacted(apply(`${"[ ".repeat(depth)}${"] ".repeat(depth)}`))).toBe(
+      `${"[".repeat(depth)}${"]".repeat(depth)}`,
+    );
+  });
+
+  it("handles large input", () => {
+    const row = String.raw`{ "id" : 9007199254740993, "p" : 1.10, "s" : " \\\" é " }`;
+    const input = `[ ${Array.from({ length: 40_000 }, () => row).join(" ,\n ")} ]`;
+    expect(compacted(apply(input))).toBe(withoutInsignificantWhitespace(input));
   });
 });
 
@@ -164,6 +241,10 @@ describe("json-compaction: malformed input", () => {
     "",
     "plain text",
     '{"unterminated": "string}',
+    '\ufeff{ "a": 1 }',
+    '{ "a":\u00a01 }',
+    "[ 01 ]",
+    "[ 1. ]",
   ];
 
   for (const input of malformed) {
@@ -225,7 +306,7 @@ describe("json-compaction: through the engine", () => {
     expect(result.appliedStrategies).toHaveLength(1);
     expect(result.appliedStrategies[0]).toMatchObject({
       name: "json-compaction",
-      version: "1.0.0",
+      version: "1.1.0",
     });
     expect(result.statistics.originalBytes).toBe(Buffer.byteLength(input, "utf8"));
     expect(result.statistics.optimizedBytes).toBe(
