@@ -3,8 +3,9 @@
  *
  * Verifies that `npm run build` produced every published entrypoint, that the
  * library and provider/agent modules import cleanly from `dist/`, that the
- * built CLI answers help/version/Codex commands, and that `npm pack` would
- * publish only the intended files. It never contacts a network service and
+ * built CLI answers help/version/Codex commands, that the package declares
+ * exactly the approved runtime dependencies, and that `npm pack` would publish
+ * only the intended files. It never contacts a network service and
  * never reads user credentials.
  */
 import { spawnSync } from "node:child_process";
@@ -23,6 +24,13 @@ interface CliResult {
   readonly stderr: string;
 }
 
+/**
+ * Everything `npm install skimroom` may pull in, with exact versions. Adding or
+ * upgrading a runtime dependency has to be a deliberate change here too.
+ */
+const RUNTIME_DEPENDENCIES = ["@modelcontextprotocol/server@2.6.0", "zod@4.6.7"];
+const OPTIONAL_PEER_DEPENDENCIES = ["gpt-tokenizer@^4.1.2"];
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const failures: string[] = [];
 
@@ -37,7 +45,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function readPackage(): SmokedPackage {
-  const parsed: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const parsed = readJson("package.json");
   if (
     !isRecord(parsed) ||
     typeof parsed["version"] !== "string" ||
@@ -47,6 +55,44 @@ function readPackage(): SmokedPackage {
     throw new Error("package.json is missing version or bin.skimroom");
   }
   return { version: parsed["version"], bin: { skimroom: parsed["bin"]["skimroom"] } };
+}
+
+function listDependencies(value: unknown): string[] {
+  return isRecord(value)
+    ? Object.entries(value)
+        .map(([name, range]) => `${name}@${String(range)}`)
+        .sort()
+    : [];
+}
+
+/** Checks one manifest: package.json, or the lockfile's record of it. */
+function verifyRuntimeDependencies(source: string, manifest: unknown): void {
+  if (!isRecord(manifest)) {
+    failures.push(`${source} has no package manifest`);
+    return;
+  }
+  const expectations: readonly (readonly [string, readonly string[]])[] = [
+    ["dependencies", RUNTIME_DEPENDENCIES],
+    ["optionalDependencies", []],
+    ["peerDependencies", OPTIONAL_PEER_DEPENDENCIES],
+  ];
+  for (const [field, expected] of expectations) {
+    const actual = listDependencies(manifest[field]);
+    check(
+      actual.join() === expected.join(),
+      `${source} ${field} must be [${expected.join(", ")}], got [${actual.join(", ")}]`,
+    );
+  }
+  const peerMeta = manifest["peerDependenciesMeta"];
+  const tokenizer = isRecord(peerMeta) ? peerMeta["gpt-tokenizer"] : undefined;
+  check(
+    isRecord(tokenizer) && tokenizer["optional"] === true,
+    `${source} must keep the gpt-tokenizer peer dependency optional`,
+  );
+}
+
+function readJson(name: string): unknown {
+  return JSON.parse(readFileSync(join(root, name), "utf8"));
 }
 
 function runCli(cliPath: string, args: readonly string[]): CliResult {
@@ -297,6 +343,15 @@ async function main(): Promise<void> {
   check(
     /^dist\/[\w-]+\.js$/.test(pkg.bin.skimroom),
     `bin.skimroom must be a plain relative path, got ${pkg.bin.skimroom}`,
+  );
+  verifyRuntimeDependencies("package.json", readJson("package.json"));
+  const lockfile = readJson("package-lock.json");
+  const lockedPackages = isRecord(lockfile) ? lockfile["packages"] : undefined;
+  const lockedRoot = isRecord(lockedPackages) ? lockedPackages[""] : undefined;
+  verifyRuntimeDependencies("package-lock.json", lockedRoot);
+  check(
+    isRecord(lockedRoot) && lockedRoot["version"] === pkg.version,
+    "package-lock.json does not record the package.json version",
   );
   verifyPackedFileList();
 
