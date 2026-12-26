@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-alpha.2 (unreleased)
+
+### Fixed
+
+- **Retrieving originals:** `retrieve_original` now returns the original text to the agent's model. In
+  alpha.1, Claude Code and Codex showed the model only the metadata (sizes and offsets), so it could
+  not read back a log that had been shortened.
+- **JSON compaction** now removes only insignificant whitespace. In alpha.1, when optimization was
+  switched on, it could drop duplicate keys, change how numbers were written, and reorder keys that
+  look like integers.
+- **Durable storage:** recovering after a process crashed while holding the store's lock no longer
+  loses writes that had already been acknowledged.
+
 ## 0.1.0-alpha.1
 
 First public release, published under the `alpha` dist-tag. Interfaces, options, and stored data
@@ -17,13 +30,25 @@ formats may change between alpha versions.
   OpenAI-compatible token estimator (`skimroom/tokenizers/openai`).
 - **Local dashboard** (`skimroom dashboard`) and read-only diagnostics (`skimroom doctor`).
 
+### Known issues
+
+- **Optimization can alter JSON.** With `--optimize-tool-results`, JSON tool results can lose duplicate
+  keys, have numbers rewritten (`1.50` becomes `1.5`, and very long decimals lose digits), and have
+  integer-like keys reordered. The same can happen to other JSON in a request whenever any tool
+  result in it is optimized, including a log. SDK calls to `optimize` with `contentType: "json"` are
+  affected too. Leave optimization off on this version; it is off by default in the proxy and the
+  wrappers.
+- **`retrieve_original` does not show the original to the model** in Claude Code and Codex, which pass
+  on only its metadata. The original is still intact in the storage directory.
+
 ### Known limitations
 
 - **Claude Code** needs an API key, bearer token, or `apiKeyHelper`. A Claude subscription login is
   refused.
 - **Codex** needs an OpenAI API key. A ChatGPT sign-in is passed through unchanged, but the live API
-  rejected it when tested (401, missing scope `api.responses.write`). The full Code Mode cycle was tested with Codex CLI 0.172.0 on Windows against a mock
-  API only.
+  rejected it when tested (401, missing scope `api.responses.write`). Code Mode was tested with Codex CLI
+  0.172.0 on Windows against a mock API only, and the test read the original back through its own MCP
+  client, not through the model.
 - **Gemini CLI** supports `GEMINI_API_KEY` only, not Google sign-in, Vertex AI, or Gemini Code
   Assist, and has not been tested with a real Gemini CLI.
 - In observe-only mode, `wrap claude` and `wrap gemini` reject `--storage-dir`. Set
