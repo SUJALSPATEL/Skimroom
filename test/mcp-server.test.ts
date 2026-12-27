@@ -362,7 +362,7 @@ describe("Skimroom MCP server: retrieve_original", () => {
     }
   });
 
-  it("supports empty content", async () => {
+  it("reports an empty original explicitly instead of sending an empty block", async () => {
     const store = makeStore("");
     const reference = store.put("").reference;
     const connection = await connect(store);
@@ -378,7 +378,38 @@ describe("Skimroom MCP server: retrieve_original", () => {
         hasMore: false,
         nextOffsetBytes: null,
       });
-      expect(textBlocks(result)[1]).toBe("");
+      expect(result.isError).not.toBe(true);
+      expect(textBlocks(result)).toHaveLength(1);
+      expect(metadata(result).contentNotice).toMatch(/is empty \(0 bytes\)/);
+
+      // An empty original must not be confused with one that does not exist.
+      const missing = await connection.client.callTool({
+        name: "retrieve_original",
+        arguments: { reference: `skimroom://v1/${"0".repeat(64)}` },
+      });
+      expect(missing.isError).toBe(true);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("says that an offset at the end of an original has nothing left", async () => {
+    const store = makeStore("abc");
+    const reference = store.put("abc").reference;
+    const connection = await connect(store);
+    try {
+      const result = await connection.client.callTool({
+        name: "retrieve_original",
+        arguments: { reference, offsetBytes: 3 },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(metadata(result)).toMatchObject({
+        returnedBytes: 0,
+        totalBytes: 3,
+        hasMore: false,
+      });
+      expect(textBlocks(result)).toHaveLength(1);
+      expect(metadata(result).contentNotice).toMatch(/end of the original/);
     } finally {
       await connection.close();
     }

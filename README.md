@@ -1293,7 +1293,8 @@ tools.
   content. Chunk ends back down to a character boundary, so every returned chunk is valid UTF-8
   and concatenating chunks driven by `nextOffsetBytes` reconstructs the original byte-for-byte.
   An offset that lands inside a multi-byte character is rejected with `invalid-offset`; an
-  offset equal to `totalBytes` returns an empty final chunk with `hasMore: false`. Offsets and
+  offset equal to `totalBytes`, or an empty original, succeeds with `returnedBytes: 0` and no second
+  block, and `contentNotice` says which it was. Offsets and
   limits outside their valid ranges are rejected.
 - **Reference validation.** References are parsed by the existing content-reference parser;
   malformed or unsupported values fail with `invalid-reference`. Missing, expired, corrupted,

@@ -199,3 +199,6 @@ metadata was there, so the model never saw the original. The result is now two t
 metadata as JSON, then exactly the original chunk. `inspect_reference` and `storage_statistics` are
 unchanged, because their structured content is the whole answer. Clients that read
 `structuredContent` from `retrieve_original` must parse the first text block instead.
+
+An empty chunk (an empty original, or an offset at the end) succeeds with `returnedBytes: 0` and no
+second block. `contentNotice` says which it was, so it cannot be mistaken for a missing original.
