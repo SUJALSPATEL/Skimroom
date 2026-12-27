@@ -53,3 +53,16 @@ export function validateCapacityOptions(options: CapacityOptions): void {
 export function effectiveEntryLimit(maxBytes: number, maxEntryBytes: number): number {
   return maxBytes === 0 ? maxEntryBytes : Math.min(maxEntryBytes, maxBytes);
 }
+
+/** Rejects a TTL that is not a number: it must not silently mean "never expires". */
+export function validateTtl(ttlMs: number | undefined): void {
+  if (Number.isNaN(ttlMs)) {
+    throw new ContentStoreConfigurationError("ttlMs must be a number");
+  }
+}
+
+/** When content expires; undefined for never, which an infinite TTL means too. */
+export function expiryAfter(storedAt: number, ttlMs: number): number | undefined {
+  const expiresAt = storedAt + ttlMs;
+  return ttlMs > 0 && Number.isFinite(expiresAt) ? expiresAt : undefined;
+}

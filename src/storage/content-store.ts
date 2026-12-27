@@ -47,7 +47,8 @@ export function contentReferenceFromDigest(digest: string): ContentReference {
 export interface RetainOptions {
   /**
    * Time-to-live in milliseconds for this entry. Overrides the store default.
-   * `0` or a negative value means the entry does not expire on its own.
+   * `0`, a negative value, or `Infinity` means the entry does not expire on its
+   * own. `NaN` is rejected.
    */
   readonly ttlMs?: number;
   /** Free-form label for diagnostics; stores may ignore it. */

@@ -27,6 +27,7 @@ import {
   DurableContentStore,
   type DurableContentStoreOptions,
 } from "../src/storage/durable-content-store.js";
+import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 
 const directories: string[] = [];
 
@@ -376,12 +377,27 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
     const before = (await store.listReferences()).entries;
     await store.put("three");
     const raw = await readFile(indexPath(directory), "utf8");
-    await writeFile(indexPath(directory), raw.slice(0, -40));
+    await writeFile(indexPath(directory), raw.slice(0, raw.indexOf(',"checksum"') - 40));
     await rm(join(directory, "index.backup.json"), { force: true });
 
     const recovered = (await store.listReferences()).entries;
     expect(recovered).toHaveLength(2);
     expect(recovered).toEqual(expect.arrayContaining([...before]));
+  });
+
+  it("treats an infinite TTL as no expiry and rejects one that is not a number", async () => {
+    const directory = makeDirectory();
+    for (const store of [openStore(directory), new InMemoryContentStore()]) {
+      const { reference } = await store.put("kept", { ttlMs: Infinity });
+      const original = await store.get(reference);
+      expect(original.content).toBe("kept");
+      expect(original.expiresAt).toBeUndefined();
+      await expect(async () => store.put("x", { ttlMs: NaN })).rejects.toThrow(
+        "ttlMs must be a number",
+      );
+      expect((await store.statistics()).entries).toBe(1);
+    }
+    expect((await openStore(directory).prune()).preservedBlobs).toBeUndefined();
   });
 
   it("does not take a damaged expiry for no expiry", async () => {
@@ -438,6 +454,7 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
     expect((await store.get(reference)).content).toBe(content);
     expect(JSON.parse(await readFile(indexPath(directory), "utf8"))).toEqual({
       version: 1,
+      checksum: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
       entries: { [digest]: { ...entry, lastAccessedAt: 2_000 } },
     });
   });

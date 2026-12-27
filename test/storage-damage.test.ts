@@ -200,7 +200,101 @@ describe.each(damages)(
   },
 );
 
+/** Damage that leaves valid JSON behind. All expiries are 1_000_100. */
+const subtleDamages: [string, (raw: string) => string][] = [
+  ["a renamed key", (raw) => raw.replace('"expiresAt"', '"expiresAu"')],
+  ["a changed digit", (raw) => raw.replace('"expiresAt":1000100', '"expiresAt":9000100')],
+  ["a missing expiry", (raw) => raw.replace(',"expiresAt":1000100', "")],
+  [
+    "a blanked expiry",
+    (raw) => raw.replace(',"expiresAt":1000100', (text) => " ".repeat(text.length)),
+  ],
+  [
+    "a missing expiry and checksum",
+    (raw) => raw.replace(/,"expiresAt":1000100|,"checksum":"\w+"/g, ""),
+  ],
+];
+
+describe.each(subtleDamages)("durable storage: an index with %s", (_name, change) => {
+  function damage(path: string): void {
+    const raw = readFileSync(path, "utf8");
+    const damaged = change(raw);
+    expect(damaged).not.toBe(raw);
+    JSON.parse(damaged);
+    writeFileSync(path, damaged);
+  }
+
+  it("takes the expiry from the backup", async () => {
+    const { index, directory, store, open, advance } = setup();
+    const { reference } = await store.put("secret", { ttlMs: 100 });
+    damage(index);
+    expect((await open().get(reference)).expiresAt).toBe(1_000_100);
+
+    await open().put("a write must not copy the damage to the backup");
+    expect(damagedCopies(directory).length).toBeGreaterThan(0);
+    unlinkSync(index);
+    advance(1_000);
+    await expect(open().get(reference)).rejects.toMatchObject({ code: "expired" });
+  });
+
+  it("does not trust a backup that is damaged like this", async () => {
+    const { index, directory, store, open, advance } = setup();
+    const { reference } = await store.put("secret", { ttlMs: 100 });
+    damage(join(directory, "index.backup.json"));
+    unlinkSync(index);
+    advance(1_000);
+    await expect(open().get(reference)).rejects.toMatchObject({
+      name: "ContentExpiryUnknownError",
+    });
+  });
+});
+
+it("durable storage: refuses what a changed index says when there is no backup", async () => {
+  for (const [name, change] of subtleDamages.slice(0, 4)) {
+    const { index, directory, store, advance } = setup();
+    const { reference } = await store.put("secret", { ttlMs: 100 });
+    unlinkSync(join(directory, "index.backup.json"));
+    writeFileSync(index, change(readFileSync(index, "utf8")));
+    advance(1_000);
+    await expect(store.get(reference), name).rejects.toMatchObject({
+      name: "ContentExpiryUnknownError",
+    });
+    expect(existsSync(blobPath(directory, reference))).toBe(true);
+  }
+});
+
+it("durable storage: an interrupted first write after alpha.1 is not damage", async () => {
+  const { directory, store, open } = setup();
+  const { reference } = await store.put("original");
+  writeAsAlpha1(directory, () => undefined);
+  // The index gets its checksum first, then the backup, then the new entry.
+  crashAtIndexWrite(2);
+  await expect(store.put("interrupted")).rejects.toThrow("crashed");
+  beforeRename = () => undefined;
+  expect((await open().get(reference)).content).toBe("original");
+  await open().put("next");
+  expect(damagedCopies(directory)).toEqual([]);
+});
+
 describe("durable storage: expiry changes interrupted by a crash", () => {
+  it("still refuses an unknown expiry after storing the content again failed", async () => {
+    const { index, directory, store, open, advance } = setup();
+    const { reference } = await store.put("secret", { ttlMs: 100 });
+    unlinkSync(index);
+    unlinkSync(join(directory, "index.backup.json"));
+    advance(1_000);
+    crashAtIndexWrite(1);
+    await expect(store.put("secret")).rejects.toThrow("crashed");
+    beforeRename = () => undefined;
+    await expect(open().get(reference)).rejects.toMatchObject({
+      name: "ContentExpiryUnknownError",
+    });
+
+    await store.put("secret");
+    unlinkSync(index);
+    expect((await open().get(reference)).content).toBe("secret");
+  });
+
   it.each([
     ["extending", 100, 10_000],
     ["removing", 100, 0],
@@ -298,6 +392,28 @@ describe("durable storage: prune() and unlisted originals", () => {
     await expect(store.get(reference)).rejects.toMatchObject({
       name: "ContentExpiryUnknownError",
     });
+  });
+
+  it("tells that alpha.1 dropped an original even before the next write", async () => {
+    const { directory, store } = setup();
+    const { reference } = await store.put("dropped by alpha.1");
+    writeAsAlpha1(directory, (raw) => {
+      raw.entries = {};
+    });
+    await expect(store.get(reference)).rejects.toMatchObject({
+      name: "ContentExpiryUnknownError",
+    });
+  });
+
+  it("keeps its backup usable after removing files from tmp/", async () => {
+    const { directory, index, store } = setup();
+    const { reference } = await store.put("original");
+    const leftover = join(directory, "tmp", `seal-${"0".repeat(16)}`);
+    writeFileSync(leftover, "");
+    await store.put("seals tmp/ with the leftover in it");
+    expect((await store.prune()).removedTemporaryFiles).toBe(1);
+    unlinkSync(index);
+    expect((await store.get(reference)).content).toBe("original");
   });
 
   it("does not mistake a new store, or a crash during its first write, for damage", async () => {
