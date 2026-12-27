@@ -1,8 +1,16 @@
 # Skimroom
 
-Skimroom is a local-first tool for the context that AI coding agents send to LLM providers. It runs
-between your agent and the provider on your own machine, shows what is being sent, and can shrink
-large tool results before they are forwarded, keeping the originals retrievable.
+Skimroom is local-first context optimization for AI coding agents. It runs on your own machine between
+Claude Code, Codex, or Gemini CLI and the model's API, and shows how much is being sent. When you switch
+optimization on, it shortens large tool output before it is forwarded and keeps the exact original of
+every log it shortens.
+
+[npm package](https://www.npmjs.com/package/skimroom) ·
+[Install](#install) ·
+[What is supported](#what-is-supported) ·
+[Architecture](ARCHITECTURE.md) ·
+[Benchmarks](docs/benchmarks.md) ·
+[Changelog](CHANGELOG.md)
 
 > **Public alpha.** Commands, options, and stored data formats may change between versions. By
 > default Skimroom only observes: it forwards every request unchanged. It reports bytes, and makes
