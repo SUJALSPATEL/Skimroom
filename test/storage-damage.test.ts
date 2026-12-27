@@ -261,7 +261,18 @@ it("durable storage: refuses what a changed index says when there is no backup",
         (raw: string) => change(raw).replace('"checksum"', '"checksuM"'),
       ] as const,
     ]);
-  for (const [name, change] of changes) {
+  for (const [name, change] of [
+    ...changes,
+    ...subtleDamages
+      .slice(0, 4)
+      .map(
+        ([name, change]) =>
+          [
+            `${name}, and no last brace`,
+            (raw: string) => change(raw).slice(0, -1),
+          ] as const,
+      ),
+  ]) {
     const { index, directory, store, advance } = setup();
     const { reference } = await store.put("secret", { ttlMs: 100 });
     unlinkSync(join(directory, "index.backup.json"));
@@ -296,6 +307,28 @@ it("durable storage: an index is intact with an added line break, mark, or field
     expect((await store.get(reference)).content).toBe("original");
     expect(damagedCopies(directory)).toEqual([]);
   }
+});
+
+it("durable storage: a cut-off checksum does not hide intact entries", async () => {
+  for (const missing of [1, 2, 3, 40, 67, 68, 78, 79]) {
+    const { index, directory, store } = setup();
+    const { reference } = await store.put("original", { ttlMs: 100 });
+    unlinkSync(join(directory, "index.backup.json"));
+    writeFileSync(index, readFileSync(index, "utf8").slice(0, -missing));
+    expect((await store.get(reference)).expiresAt, String(missing)).toBe(1_000_100);
+  }
+});
+
+it("durable storage: does not take an unknown field of an alpha.1 index for no expiry", async () => {
+  const { index, directory, store, advance } = setup();
+  const { reference } = await store.put("secret", { ttlMs: 100 });
+  unlinkSync(join(directory, "index.backup.json"));
+  writeAsAlpha1(directory, () => undefined);
+  writeFileSync(index, readFileSync(index, "utf8").replace("expiresAt", "expiresAu"));
+  advance(1_000);
+  await expect(store.get(reference)).rejects.toMatchObject({
+    name: "ContentExpiryUnknownError",
+  });
 });
 
 it("durable storage: a damaged index does not bring back what was being deleted", async () => {
@@ -459,6 +492,21 @@ describe("durable storage: prune() and unlisted originals", () => {
     await expect(store.get(reference)).rejects.toMatchObject({
       name: "ContentExpiryUnknownError",
     });
+  });
+
+  it("removes what alpha.1 dropped only because it had expired", async () => {
+    const { directory, store, advance } = setup();
+    const { reference, digest } = await store.put("expired", { ttlMs: 50 });
+    await store.put("permanent");
+    advance(1_000);
+    writeAsAlpha1(directory, ({ entries }) => {
+      Reflect.deleteProperty(entries, digest);
+    });
+    await expect(store.get(reference)).rejects.toMatchObject({ code: "not-found" });
+    await store.put("next");
+    expect(damagedCopies(directory)).toEqual([]);
+    expect((await store.prune()).removedOrphanBlobs).toBe(1);
+    expect(existsSync(blobPath(directory, reference))).toBe(false);
   });
 
   it("keeps an original that alpha.1 extended and then dropped", async () => {

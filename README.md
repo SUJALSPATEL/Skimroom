@@ -215,8 +215,11 @@ originals do not survive process exit.
 - **Upgrading from 0.1.0-alpha.1.** Existing stores work unchanged. Restart every Skimroom process
   that uses the store: one still running alpha.1 can lose writes when a process crashes. The backup
   is created by the first successful read or write with the new version. If the index is lost before
-  that, or after alpha.1 has used the store again, affected originals are refused, not deleted. An
-  index written by alpha.1 has no checksum, so until then a changed expiry in it goes unnoticed.
+  that, or after alpha.1 has used the store again, originals that the new version knew of are
+  refused, not deleted. If alpha.1 lost track of an original that only it had stored, nothing shows
+  that it existed, and `prune()` removes it. If every original had expired when alpha.1 last wrote,
+  their files may be kept as if the index had been damaged. An index written by alpha.1 has no
+  checksum, so until then a changed expiry in it goes unnoticed.
 - **Restoring from your own backup.** Restore the whole directory, never `index.json` or
   `index.backup.json` alone: an older copy of one file is valid, so expiries and originals recorded
   since then are lost, and `prune()` deletes those originals. After copying a store, write to it once,

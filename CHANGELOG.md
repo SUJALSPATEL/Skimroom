@@ -34,7 +34,7 @@
 - Writes to the durable store take a few milliseconds longer, because a second copy of the index is
   kept. Both copies have a checksum.
 - `ttlMs: Infinity` means no expiry in the durable store too, instead of storing an original that could
-  not be retrieved. A `ttlMs` that is not a number is rejected.
+  not be retrieved. A `ttlMs` that is not a number, including `null`, is rejected.
 
 ### Upgrading
 

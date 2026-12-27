@@ -1191,16 +1191,13 @@ export class DurableContentStore implements ContentStore {
     return { index, backup, ...(isNew === undefined ? {} : { isNew }) };
   }
 
-  /**
-   * Whether entries are gone from the index although their blobs are not. Expired
-   * ones count too, because alpha.1 may have extended them since.
-   */
+  /** Whether alpha.1 lost entries although their blobs are still there. */
   private async hasLostEntries(
     before: ReadonlyMap<string, IndexEntry>,
     index: ReadonlyMap<string, IndexEntry>,
   ): Promise<boolean> {
-    for (const digest of before.keys()) {
-      if (!index.has(digest) && (await this.blobIsPresent(digest)) !== "missing") {
+    for (const digest of lostDigests(before, index, this.now())) {
+      if ((await this.blobIsPresent(digest)) !== "missing") {
         return true;
       }
     }
@@ -1240,7 +1237,10 @@ export class DurableContentStore implements ContentStore {
     }
     // alpha.1 replaces a damaged index with an empty one, without a trace.
     const backup = await this.readBackup();
-    return backup?.isCurrent === false && backup.index.has(digest);
+    return (
+      backup?.isCurrent === false &&
+      lostDigests(backup.index, state.index, this.now()).includes(digest)
+    );
   }
 
   private async readIndex(): Promise<IndexState> {
@@ -1364,8 +1364,8 @@ function serializeIndex(index: ReadonlyMap<string, IndexEntry>, seal?: string): 
   return `${text.slice(0, -1)},"checksum":"${sha256Hex(text)}"}`;
 }
 
-/** The end of an index that was cut off within its checksum. */
-const CUT_OFF_CHECKSUM = /,"checksum"(?::(?:"[0-9a-f]{0,64}"?)?)?$/;
+/** The end of an index that was cut off before its checksum was complete. */
+const CUT_OFF_CHECKSUM = /,"checksum"(?::(?:"[0-9a-f]{0,63})?)?$/;
 
 /**
  * Whether the entries that can still be read of a damaged index can be believed. A
@@ -1377,13 +1377,39 @@ function canSalvage(raw: string): boolean {
     const file = (JSON.parse(raw) ?? {}) as object;
     return Object.keys(file).every((name) => name === "version" || name === "entries");
   } catch {
-    return !raw.includes('"checksum"') || CUT_OFF_CHECKSUM.test(raw);
+    return (
+      !raw.includes('"checksum"') ||
+      CUT_OFF_CHECKSUM.test(raw) ||
+      hasValidChecksum(`${raw}}`) ||
+      hasValidChecksum(`${raw}"}`)
+    );
   }
 }
 
 function hasValidChecksum(raw: string): boolean {
   const suffix = CHECKSUM_SUFFIX.exec(raw);
   return suffix !== null && sha256Hex(`${raw.slice(0, suffix.index)}}`) === suffix[1];
+}
+
+/**
+ * What a backup lists and an index that alpha.1 has written since does not, unless
+ * alpha.1 dropped it because it had expired; that leaves its blob behind. Expired
+ * entries count only if no entry survived: alpha.1 replaces a damaged index with an
+ * empty one, and may have extended them before.
+ */
+function lostDigests(
+  before: ReadonlyMap<string, IndexEntry>,
+  index: ReadonlyMap<string, IndexEntry>,
+  now: number,
+): string[] {
+  const entries = [...before.values()];
+  const wasReplaced = !entries.some(
+    ({ digest, storedAt }) => index.get(digest)?.storedAt === storedAt,
+  );
+  return entries
+    .filter((entry) => !index.has(entry.digest))
+    .filter((entry) => wasReplaced || isLiveIndexEntry(entry, now))
+    .map(({ digest }) => digest);
 }
 
 function hasSameExpiries(
