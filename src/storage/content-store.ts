@@ -283,3 +283,18 @@ export class ContentStorageError extends ContentStoreError {
     }
   }
 }
+
+/**
+ * The original is still on disk, but damage to the store's index lost the record
+ * of when it expires, so serving it could reveal expired content. Storing the
+ * same content again makes it retrievable; deleting the reference removes it.
+ */
+export class ContentExpiryUnknownError extends ContentStorageError {
+  override readonly name = "ContentExpiryUnknownError";
+
+  constructor(readonly reference: string) {
+    super(
+      `Retained content for ${reference} is on disk, but index damage lost its expiry; store it again to make it retrievable`,
+    );
+  }
+}
