@@ -355,12 +355,14 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 
 ## NEXT (recommended)
 
-1. **Prove retrieval with a live model.** Opt-in tests exist (`test/mcp-agent-live.test.ts`); they
+1. **Build a Claude Code hook** that shortens large shell output without a proxy, so that it works
+   with a Claude subscription, which the proxy cannot use. Experimental, and not part of the
+   published package. Shell results over 8,000 characters made up 22% of tool-result text in this
+   project's own sessions and 58% in twelve others. That is their size, not a measured saving: the
+   proxy saved 0.17% of the tokens in 4,712 recorded tool results from this project.
+   **The public announcement waits until the hook works with a Claude subscription.**
+2. **Prove retrieval with a live model.** Opt-in tests exist (`test/mcp-agent-live.test.ts`); they
    use the developer's own subscription, so they never run in CI.
-2. **Evaluate a Claude Code hook** that shortens large shell output without a proxy. Experimental,
-   and not part of the published package. Shell results over 8,000 characters made up 22% of
-   tool-result text in this project's own sessions and 58% in twelve others. That is their size,
-   not a measured saving.
 3. **Re-verify Code Mode on other Codex versions and platforms.** The end-to-end test has been run
    with 0.172.0 on Windows only (ADR 0013).
 4. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
