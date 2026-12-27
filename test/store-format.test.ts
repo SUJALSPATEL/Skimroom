@@ -211,6 +211,18 @@ describe("store format: upgrading a store made by 0.1.0-alpha.1", () => {
     }
   });
 
+  it("does not follow a link in the place of what an upgrade moved away", async () => {
+    const directory = makeDirectory();
+    const elsewhere = makeDirectory();
+    writeFileSync(join(elsewhere, "not-ours"), "");
+    await open(directory).put("content");
+    const link = join(directory, "staging", `alpha1-tmp-${"0".repeat(16)}`);
+    symlinkSync(elsewhere, link, "junction");
+    await open(directory).prune();
+    await open(directory).clear();
+    expect(readdirSync(elsewhere)).toEqual(["not-ours"]);
+  });
+
   it("keeps the backup when the format file and the index are both gone", async () => {
     const directory = makeDirectory();
     const { reference } = await open(directory).put("original", { ttlMs: 100 });

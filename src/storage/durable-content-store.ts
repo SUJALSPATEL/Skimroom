@@ -792,6 +792,8 @@ export class DurableContentStore implements ContentStore {
   }
 
   private async removeMovedLegacyDirectory(moved: string): Promise<number> {
+    // Never through a link: what it points to is not ours.
+    if ((await this.safeLstat(moved))?.isDirectory() !== true) return 0;
     let removed = 0;
     try {
       removed = await this.removeTemporaryFilesIn(moved);
@@ -1030,8 +1032,10 @@ export class DurableContentStore implements ContentStore {
         // Never unlink a symlink or directory planted at a managed path.
         return "unsafe";
       }
-      await lock.assertOwned();
-      await retryTransient(() => unlink(path));
+      await retryTransient(async () => {
+        await lock.assertOwned();
+        await unlink(path);
+      });
       return "removed";
     } catch (error) {
       if (error instanceof ContentStorageError) {

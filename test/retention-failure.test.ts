@@ -23,6 +23,9 @@ import {
 
 const cleanups: (() => Promise<void> | void)[] = [];
 const realRename = fsPromises.rename;
+const realUnlink = fsPromises.unlink;
+/** Throws to make deleting that file fail. */
+let beforeUnlink: (path: string) => void = () => undefined;
 /** Whether replacing that file fails now. */
 let isBlocked: (target: string) => boolean = () => false;
 let failures = 0;
@@ -37,16 +40,22 @@ beforeAll(() => {
     }
     await realRename(from, to);
   };
+  fsPromises.unlink = async (path) => {
+    beforeUnlink(String(path));
+    await realUnlink(path);
+  };
   syncBuiltinESMExports();
 });
 
 afterAll(() => {
   fsPromises.rename = realRename;
+  fsPromises.unlink = realUnlink;
   syncBuiltinESMExports();
 });
 
 afterEach(async () => {
   isBlocked = () => false;
+  beforeUnlink = () => undefined;
   failures = 0;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -149,6 +158,38 @@ describe("durable storage: while a commit is retried", () => {
     for (const reference of [first, theirs, ours]) {
       expect(await store.has(reference)).toBe(true);
     }
+  });
+
+  it("does not delete what a process stored again that took the lock in between", async () => {
+    const directory = makeDirectory();
+    let time = 1_000;
+    const store = new DurableContentStore({ directory, now: () => time });
+    const { reference } = await store.put("content", { ttlMs: 100 });
+    const names = ["index.json", "index.backup.json"].map((name) =>
+      join(directory, name),
+    );
+    time += 1_000;
+    // What the other process will have written: the same content, without an expiry.
+    const original = names.map((name) => readFileSync(name));
+    await store.put("content", { ttlMs: 0 });
+    const storedAgain = names.map((name) => readFileSync(name));
+    names.forEach((name, i) => {
+      writeFileSync(name, original[i] ?? "");
+    });
+
+    let isFirst = true;
+    beforeUnlink = (path) => {
+      if (!isBlob(path) || !isFirst) return;
+      isFirst = false;
+      rmSync(join(directory, "store.lock"));
+      names.forEach((name, i) => {
+        writeFileSync(name, storedAgain[i] ?? "");
+      });
+      throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+    };
+    await store.prune();
+    expect(isFirst).toBe(false);
+    expect((await store.get(reference)).content).toBe("content");
   });
 
   it("gives all commits of one write two seconds together", async () => {

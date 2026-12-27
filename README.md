@@ -246,7 +246,9 @@ originals do not survive process exit.
   every operation, so from then on it refuses the store with an error that ends in "it is not a
   directory". An alpha.1 session that is still running forwards its logs unshortened and cannot
   retrieve originals until you restart it with the new version. Before the upgrade, alpha.1 can still
-  use the store, and one that is still writing during the upgrade can, in rare cases, lose a write. An index written by alpha.1 has no checksum, so damage that happened to it before the
+  use the store, and one that is still writing during the upgrade can, in rare cases, lose a write.
+  If the upgrade was interrupted and alpha.1 went on writing, originals that expired since then may be
+  kept as if the index had been damaged. An index written by alpha.1 has no checksum, so damage that happened to it before the
   upgrade can go unnoticed, including a changed expiry. If it is visibly damaged, all its originals are
   refused.
 
