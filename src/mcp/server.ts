@@ -14,6 +14,7 @@ import {
   retrieveOriginal,
 } from "../storage/retrieval.js";
 import {
+  ContentExpiryUnknownError,
   parseContentReference,
   type ContentStore,
   type ContentStoreStatistics,
@@ -50,6 +51,8 @@ const INTEGRITY_MESSAGE =
   "The stored original content failed integrity verification and was not returned.";
 const STORAGE_FAILURE_MESSAGE =
   "The configured Skimroom content store could not be read for this request. Verify that the local storage directory is accessible.";
+const EXPIRY_UNKNOWN_MESSAGE =
+  "The original is still stored, but damage to the store's index lost its expiry, so it was not returned: it may have expired. Retrying will not help. It becomes retrievable once the same content is stored again.";
 const INTERNAL_ERROR_MESSAGE = "The Skimroom MCP tool failed unexpectedly.";
 const STATISTICS_UNAVAILABLE_MESSAGE =
   "The configured content store does not provide storage statistics.";
@@ -132,6 +135,9 @@ function retrievalErrorMessage(code: OriginalRetrievalError["code"]): string {
 
 function mapRetrievalError(error: unknown): CallToolResult & { isError: true } {
   if (error instanceof OriginalRetrievalError) {
+    if (error.cause instanceof ContentExpiryUnknownError) {
+      return toolError(error.code, EXPIRY_UNKNOWN_MESSAGE);
+    }
     return toolError(error.code, retrievalErrorMessage(error.code));
   }
   return toolError("internal-error", INTERNAL_ERROR_MESSAGE);

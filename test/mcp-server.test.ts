@@ -13,6 +13,7 @@ import {
   type ContentStore,
   type RetainOptions,
 } from "../src/storage/content-store.js";
+import { ContentExpiryUnknownError } from "../src/storage/content-store.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import { VERSION } from "../src/version.js";
 
@@ -357,6 +358,25 @@ describe("Skimroom MCP server: retrieve_original", () => {
       }
       expect(calls).toBeGreaterThan(10);
       expect(collected.join("")).toBe(content);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("says what to do when index damage lost the expiry of an original", async () => {
+    const store = new InMemoryContentStore();
+    const { reference } = store.put("kept");
+    store.get = () => {
+      throw new ContentExpiryUnknownError(reference);
+    };
+    const connection = await connect(store);
+    try {
+      const { result } = await retrieve(connection.client, { reference });
+      expect(result.isError).toBe(true);
+      const text = textBlocks(result).join("");
+      expect(text).toContain("storage-failure");
+      expect(text).toContain("stored again");
+      expect(text).not.toContain("directory is accessible");
     } finally {
       await connection.close();
     }
