@@ -523,6 +523,19 @@ describe("durable storage: prune() and unlisted originals", () => {
     });
   });
 
+  it("is not misled when alpha.1 stores an original again after dropping all", async () => {
+    const { directory, store, advance } = setup();
+    const { reference } = await store.put("extended by alpha.1", { ttlMs: 50 });
+    const again = await store.put("stored again");
+    writeAsAlpha1(directory, ({ entries }) => {
+      Reflect.deleteProperty(entries, reference.slice(-64));
+      Object.assign(entries[again.digest] ?? {}, { storedAt: 1_000_001 });
+    });
+    advance(1_000);
+    expect(await store.prune()).toMatchObject({ removedOrphanBlobs: 0 });
+    expect(existsSync(blobPath(directory, reference))).toBe(true);
+  });
+
   it("keeps its backup usable after removing files from tmp/", async () => {
     const { directory, index, store } = setup();
     const { reference } = await store.put("original");

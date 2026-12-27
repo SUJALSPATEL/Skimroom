@@ -206,20 +206,22 @@ originals do not survive process exit.
   keeps the lock, so a process that hangs blocks other writers until it exits.
 - **Damaged or missing index.** The index and its backup each carry a checksum, so damage is noticed
   even if the file is still valid JSON. The index is then restored from its backup, and the damaged
-  file is copied to `index.damaged-<hash>.json`; these copies are not limited in number. An original whose expiry cannot be established is refused
-  with `ContentExpiryUnknownError`, because serving it could bring expired content back. It stays on
-  disk, and storing the same content again makes it retrievable. From then on `prune()` keeps
-  unlisted files and reports them as `preservedBlobs`. **They do not count toward `maxEntries` or
-  `maxBytes` and are not removed when they expire**, so for sensitive data, delete the
-  `index.damaged-*.json` files and run `prune()`, or use `clear()`.
+  file is copied to `index.damaged-<hash>.json`; these copies are not limited in number. An original
+  whose expiry cannot be established is refused with `ContentExpiryUnknownError`, because serving it
+  could bring expired content back. It stays on disk, and storing the same content again makes it
+  retrievable. From then on `prune()` keeps unlisted files and reports them as `preservedBlobs`.
+  **They do not count toward `maxEntries` or `maxBytes` and are not removed when they expire**, so
+  for sensitive data, delete the `index.damaged-*.json` files and run `prune()`, or use `clear()`.
+  If no usable backup is left and both an expiry and the checksum are damaged, the change can go
+  unnoticed and expired content can be served.
 - **Upgrading from 0.1.0-alpha.1.** Existing stores work unchanged. Restart every Skimroom process
   that uses the store: one still running alpha.1 can lose writes when a process crashes. The backup
   is created by the first successful read or write with the new version. If the index is lost before
   that, or after alpha.1 has used the store again, originals that the new version knew of are
   refused, not deleted. If alpha.1 lost track of an original that only it had stored, nothing shows
-  that it existed, and `prune()` removes it. If every original had expired when alpha.1 last wrote,
-  their files may be kept as if the index had been damaged. An index written by alpha.1 has no
-  checksum, so until then a changed expiry in it goes unnoticed.
+  that it existed, and `prune()` removes it. If alpha.1 wrote after originals had expired, their
+  files may be kept as if the index had been damaged. An index written by alpha.1 has no checksum,
+  so until then a changed expiry in it goes unnoticed.
 - **Restoring from your own backup.** Restore the whole directory, never `index.json` or
   `index.backup.json` alone: an older copy of one file is valid, so expiries and originals recorded
   since then are lost, and `prune()` deletes those originals. After copying a store, write to it once,
