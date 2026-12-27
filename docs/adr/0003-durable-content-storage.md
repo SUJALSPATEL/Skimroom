@@ -188,17 +188,25 @@ This replaces the lock takeover and corrupt-index behaviour described above.
 - **Release that cannot delete the lock.** `heartbeatAt: 0`, written in place after checking the
   token, marks a lock that was released but could not be deleted, so any process may take it over.
 - **Index damage.** `index.backup.json` is written before the index and never records a later expiry
-  than was committed. After damage it supplies the missing entries, unless 0.1.0-alpha.1 has written
-  since, which the modification time of `tmp/` shows. A missing index with blobs present counts as
-  damage. The damaged file is copied to `index.damaged-<hash>.json`, and unlisted originals are not
-  pruned.
+  than was committed. It replaces a damaged index. A missing index with blobs present counts as damage.
+  The damaged file is copied to `index.damaged-<hash>.json`, and unlisted originals are not pruned.
 - **Checksums.** The index and its backup end with a SHA-256 of their other bytes. Without it, damage
   that is still valid JSON, such as a changed digit in an expiry, was trusted and could bring expired
-  content back. An index without a checksum is accepted only if no backup is current, because then
-  0.1.0-alpha.1 may have written it. Checksums detect damage, not deliberate edits, and an older copy
-  of a single file is still valid.
+  content back. Nothing is taken from a file whose checksum does not match or is missing, not even
+  entries that look intact, because a mismatch does not tell where the damage is. Checksums detect
+  damage, not deliberate edits, and an older copy of a single file is still valid.
 - **Expiry is a guarantee.** An original whose expiry cannot be established is refused with
-  `ContentExpiryUnknownError` and kept on disk. This costs access to some data written by
-  0.1.0-alpha.1 when its index is lost before the new version has created a backup.
-- **Compatibility.** The index only gains the `checksum` field, which 0.1.0-alpha.1 ignores. A process still running 0.1.0-alpha.1 does not
-  follow the protocol and can still lose writes during crash recovery.
+  `ContentExpiryUnknownError` and kept on disk. When both index files are unusable, that means every
+  original, including those without an expiry: which ones had none is unknown too.
+- **One version per store.** 0.1.0-alpha.1 follows none of this: it could lose acknowledged writes, and
+  replaces an index it cannot read with an empty one, so a higher index version would not have stopped
+  it. It does check before every operation, and again under the lock, that `tmp` is a directory. The
+  first locked operation of this version therefore writes the checksum and the backup, moves `tmp/`
+  away, and puts a file there that states the store format (`src/storage/store-format.ts`). In that
+  order, an index without a checksum always means damage once the file exists. A format or index
+  version above the known one is refused without changing anything, so later versions can lock out this
+  one in the same way.
+- **Bounded retries.** Windows refuses to replace a file that another process has open. All commits of
+  one operation share 2 seconds of retries. An operation that used them up fails, and later ones get
+  0.1 seconds until a commit works again, so a store that stays blocked does not delay every request.
+  A failed `put` keeps a log from being shortened; it never leads to a reference without an original.
