@@ -32,7 +32,9 @@
   is refused instead of served.
 - `put()` reports `deduplicated: false` when it replaced a missing or corrupt copy.
 - Writes to the durable store take a few milliseconds longer, because a second copy of the index is
-  kept.
+  kept. Both copies have a checksum.
+- `ttlMs: Infinity` means no expiry in the durable store too, instead of storing an original that could
+  not be retrieved. `ttlMs: NaN` is rejected.
 
 ### Upgrading
 

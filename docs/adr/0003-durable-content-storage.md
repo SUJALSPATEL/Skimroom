@@ -192,8 +192,13 @@ This replaces the lock takeover and corrupt-index behaviour described above.
   since, which the modification time of `tmp/` shows. A missing index with blobs present counts as
   damage. The damaged file is copied to `index.damaged-<hash>.json`, and unlisted originals are not
   pruned.
+- **Checksums.** The index and its backup end with a SHA-256 of their other bytes. Without it, damage
+  that is still valid JSON, such as a changed digit in an expiry, was trusted and could bring expired
+  content back. An index without a checksum is accepted only if no backup is current, because then
+  0.1.0-alpha.1 may have written it. Checksums detect damage, not deliberate edits, and an older copy
+  of a single file is still valid.
 - **Expiry is a guarantee.** An original whose expiry cannot be established is refused with
   `ContentExpiryUnknownError` and kept on disk. This costs access to some data written by
   0.1.0-alpha.1 when its index is lost before the new version has created a backup.
-- **Compatibility.** The index format is unchanged. A process still running 0.1.0-alpha.1 does not
+- **Compatibility.** The index only gains the `checksum` field, which 0.1.0-alpha.1 ignores. A process still running 0.1.0-alpha.1 does not
   follow the protocol and can still lose writes during crash recovery.

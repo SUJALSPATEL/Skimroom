@@ -204,8 +204,9 @@ originals do not survive process exit.
   and update recency best-effort. Two instances, or two processes, can share one directory. If a
   writer on the same machine dies, the next one takes over at once. A writer that is only slow
   keeps the lock, so a process that hangs blocks other writers until it exits.
-- **Damaged or missing index.** The index is completed from its backup, and the damaged file is
-  copied to `index.damaged-<hash>.json`. An original whose expiry cannot be established is refused
+- **Damaged or missing index.** The index and its backup each carry a checksum, so damage is noticed
+  even if the file is still valid JSON. The index is then restored from its backup, and the damaged
+  file is copied to `index.damaged-<hash>.json`; these copies are not limited in number. An original whose expiry cannot be established is refused
   with `ContentExpiryUnknownError`, because serving it could bring expired content back. It stays on
   disk, and storing the same content again makes it retrievable. From then on `prune()` keeps
   unlisted files and reports them as `preservedBlobs`. **They do not count toward `maxEntries` or
@@ -214,7 +215,12 @@ originals do not survive process exit.
 - **Upgrading from 0.1.0-alpha.1.** Existing stores work unchanged. Restart every Skimroom process
   that uses the store: one still running alpha.1 can lose writes when a process crashes. The backup
   is created by the first successful read or write with the new version. If the index is lost before
-  that, or after alpha.1 has used the store again, affected originals are refused, not deleted.
+  that, or after alpha.1 has used the store again, affected originals are refused, not deleted. An
+  index written by alpha.1 has no checksum, so until then a changed expiry in it goes unnoticed.
+- **Restoring from your own backup.** Restore the whole directory, never `index.json` or
+  `index.backup.json` alone: an older copy of one file is valid, so expiries and originals recorded
+  since then are lost, and `prune()` deletes those originals. After copying a store, write to it once,
+  because its index backup is not trusted before that.
 - **Retention and deletion.** Configure `maxEntries`, `maxBytes`, `maxEntryBytes`, and
   `defaultTtlMs`; LRU eviction and TTL expiry are persisted. Expired or orphaned data is
   removed lazily on access and explicitly via `store.prune()`; `store.clear()` deletes
