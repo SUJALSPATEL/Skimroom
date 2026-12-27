@@ -799,9 +799,10 @@ export async function runWrapSession(
   if (store !== undefined) {
     try {
       await store.initialize();
-    } catch {
+    } catch (error) {
+      const reason = error instanceof Error ? `${error.message}. ` : "";
       io.writeError(
-        `skimroom: durable storage at ${storageDirectory ?? ""} could not be initialized. ` +
+        `skimroom: durable storage at ${storageDirectory ?? ""} could not be initialized. ${reason}` +
           `Check that the directory is accessible and writable, then try again. ${displayName} was not launched.\n`,
       );
       return 1;

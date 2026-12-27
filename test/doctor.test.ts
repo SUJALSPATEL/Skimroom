@@ -5,6 +5,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -484,6 +485,32 @@ describe("skimroom doctor", () => {
     expect(check(report, "CLI entrypoint")?.status).toBe("FAIL");
     expect(check(report, "MCP server entrypoint")?.status).toBe("FAIL");
     expect(reportText(report)).not.toContain("undefined");
+  });
+
+  it("tells which versions of Skimroom can use the store, without changing it", async () => {
+    const sandbox = makeSandbox();
+    const inspect = async (store: string) => {
+      const env = sandbox.env({ ANTHROPIC_AUTH_TOKEN: "x", SKIMROOM_STORAGE_DIR: store });
+      const report = await buildDoctorReport(doctorRuntime(sandbox, env));
+      return check(report, "Store compatibility");
+    };
+    expect(await inspect(tempDir())).toBeUndefined();
+
+    const legacy = tempDir();
+    mkdirSync(join(legacy, "tmp"));
+    writeFileSync(join(legacy, "index.json"), '{"version":1,"entries":{}}');
+    const warning = await inspect(legacy);
+    expect(warning?.status).toBe("WARNING");
+    expect(warning?.hints?.join(" ")).toMatch(/Close every .*0\.1\.0-alpha\.1/);
+    expect(statSync(join(legacy, "tmp")).isDirectory()).toBe(true);
+
+    await new DurableContentStore({ directory: legacy }).put("upgrades the store");
+    expect((await inspect(legacy))?.status).toBe("PASS");
+
+    writeFileSync(join(legacy, "tmp"), '{"storeFormat":3}');
+    const newer = await inspect(legacy);
+    expect(newer?.status).toBe("FAIL");
+    expect(newer?.hints?.join(" ")).toContain("Update Skimroom");
   });
 
   it("warns that MCP durable storage is unavailable when no storage is configured", async () => {
