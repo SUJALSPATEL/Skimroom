@@ -48,7 +48,7 @@ export interface RetainOptions {
   /**
    * Time-to-live in milliseconds for this entry. Overrides the store default.
    * `0`, a negative value, or `Infinity` means the entry does not expire on its
-   * own. `NaN` is rejected.
+   * own. Anything that is not a number is rejected.
    */
   readonly ttlMs?: number;
   /** Free-form label for diagnostics; stores may ignore it. */

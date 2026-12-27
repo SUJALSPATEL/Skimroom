@@ -1,5 +1,6 @@
 import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -250,7 +251,17 @@ describe.each(subtleDamages)("durable storage: an index with %s", (_name, change
 });
 
 it("durable storage: refuses what a changed index says when there is no backup", async () => {
-  for (const [name, change] of subtleDamages.slice(0, 4)) {
+  const changes = subtleDamages
+    .slice(0, 4)
+    .flatMap(([name, change]) => [
+      [name, change] as const,
+      [`${name}, and text after it`, (raw: string) => `${change(raw)}\n\0`] as const,
+      [
+        `${name}, and a damaged checksum key`,
+        (raw: string) => change(raw).replace('"checksum"', '"checksuM"'),
+      ] as const,
+    ]);
+  for (const [name, change] of changes) {
     const { index, directory, store, advance } = setup();
     const { reference } = await store.put("secret", { ttlMs: 100 });
     unlinkSync(join(directory, "index.backup.json"));
@@ -261,6 +272,51 @@ it("durable storage: refuses what a changed index says when there is no backup",
     });
     expect(existsSync(blobPath(directory, reference))).toBe(true);
   }
+});
+
+it("durable storage: an index is intact with an added line break, mark, or field", async () => {
+  const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
+  const changes: ((raw: string) => string)[] = [
+    (raw) => `${raw}\r\n`,
+    (raw) => `\uFEFF${raw}`,
+    (raw) => {
+      const text = raw
+        .replace(/,"checksum":"\w+"/, "")
+        .replace('"bytes"', '"addedLater":1,"bytes"');
+      return `${text.slice(0, -1)},"checksum":"${digestOf(text)}"}`;
+    },
+  ];
+  for (const change of changes) {
+    const { index, directory, store } = setup();
+    const { reference } = await store.put("original", { ttlMs: 100 });
+    unlinkSync(join(directory, "index.backup.json"));
+    writeFileSync(index, change(readFileSync(index, "utf8")));
+    expect((await store.get(reference)).expiresAt).toBe(1_000_100);
+    await store.put("next");
+    expect((await store.get(reference)).content).toBe("original");
+    expect(damagedCopies(directory)).toEqual([]);
+  }
+});
+
+it("durable storage: a damaged index does not bring back what was being deleted", async () => {
+  const { index, store } = setup();
+  const { reference } = await store.put("deleted");
+  crashAtIndexWrite(1);
+  await expect(store.delete(reference)).rejects.toThrow("crashed");
+  beforeRename = () => undefined;
+  writeFileSync(index, readFileSync(index, "utf8").replace('"bytes":7', '"bytes":8'));
+  expect((await store.listReferences()).entries).toEqual([]);
+});
+
+it("durable storage: content whose first write was interrupted is not found", async () => {
+  const { store } = setup();
+  await store.put("other");
+  crashAtIndexWrite(1);
+  await expect(store.put("interrupted")).rejects.toThrow("crashed");
+  beforeRename = () => undefined;
+  const digest = createHash("sha256").update("interrupted").digest("hex");
+  const reference = `skimroom://v1/${digest}` as ContentReference;
+  await expect(store.get(reference)).rejects.toMatchObject({ code: "not-found" });
 });
 
 it("durable storage: an interrupted first write after alpha.1 is not damage", async () => {
@@ -400,6 +456,20 @@ describe("durable storage: prune() and unlisted originals", () => {
     writeAsAlpha1(directory, (raw) => {
       raw.entries = {};
     });
+    await expect(store.get(reference)).rejects.toMatchObject({
+      name: "ContentExpiryUnknownError",
+    });
+  });
+
+  it("keeps an original that alpha.1 extended and then dropped", async () => {
+    const { directory, store, advance } = setup();
+    const { reference } = await store.put("extended by alpha.1", { ttlMs: 50 });
+    writeAsAlpha1(directory, (raw) => {
+      raw.entries = {};
+    });
+    advance(1_000);
+    expect(await store.prune()).toMatchObject({ removedOrphanBlobs: 0 });
+    expect(existsSync(blobPath(directory, reference))).toBe(true);
     await expect(store.get(reference)).rejects.toMatchObject({
       name: "ContentExpiryUnknownError",
     });

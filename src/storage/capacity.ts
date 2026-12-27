@@ -55,8 +55,8 @@ export function effectiveEntryLimit(maxBytes: number, maxEntryBytes: number): nu
 }
 
 /** Rejects a TTL that is not a number: it must not silently mean "never expires". */
-export function validateTtl(ttlMs: number | undefined): void {
-  if (Number.isNaN(ttlMs)) {
+export function validateTtl(ttlMs: unknown): void {
+  if (ttlMs !== undefined && (typeof ttlMs !== "number" || Number.isNaN(ttlMs))) {
     throw new ContentStoreConfigurationError("ttlMs must be a number");
   }
 }

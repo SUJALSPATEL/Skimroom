@@ -392,9 +392,11 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
       const original = await store.get(reference);
       expect(original.content).toBe("kept");
       expect(original.expiresAt).toBeUndefined();
-      await expect(async () => store.put("x", { ttlMs: NaN })).rejects.toThrow(
-        "ttlMs must be a number",
-      );
+      for (const ttlMs of [NaN, "1000", null, new Date(1_000)] as number[]) {
+        await expect(async () => store.put("x", { ttlMs })).rejects.toThrow(
+          "ttlMs must be a number",
+        );
+      }
       expect((await store.statistics()).entries).toBe(1);
     }
     expect((await openStore(directory).prune()).preservedBlobs).toBeUndefined();

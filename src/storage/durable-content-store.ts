@@ -1191,18 +1191,16 @@ export class DurableContentStore implements ContentStore {
     return { index, backup, ...(isNew === undefined ? {} : { isNew }) };
   }
 
-  /** Whether live entries are gone from the index although their blobs are not. */
+  /**
+   * Whether entries are gone from the index although their blobs are not. Expired
+   * ones count too, because alpha.1 may have extended them since.
+   */
   private async hasLostEntries(
     before: ReadonlyMap<string, IndexEntry>,
     index: ReadonlyMap<string, IndexEntry>,
   ): Promise<boolean> {
-    const now = this.now();
-    for (const [digest, entry] of before) {
-      if (
-        !index.has(digest) &&
-        isLiveIndexEntry(entry, now) &&
-        (await this.blobIsPresent(digest)) !== "missing"
-      ) {
+    for (const digest of before.keys()) {
+      if (!index.has(digest) && (await this.blobIsPresent(digest)) !== "missing") {
         return true;
       }
     }
@@ -1291,10 +1289,8 @@ export class DurableContentStore implements ContentStore {
   ): Promise<IndexState> {
     const backup = await this.readBackup();
     if (backup?.isCurrent !== true) {
-      // A complete checksum that does not match tells of damage anywhere. Without one
-      // the file was cut off, or is alpha.1's, and entries that are intact count.
-      const isSuspect = CHECKSUM_SUFFIX.test(damaged.toString("utf8"));
-      return { index: isSuspect ? new Map<string, IndexEntry>() : salvaged, damaged };
+      const isUsable = canSalvage(damaged.toString("utf8"));
+      return { index: isUsable ? salvaged : new Map<string, IndexEntry>(), damaged };
     }
     const index = new Map(backup.index);
     for (const [digest, { lastAccessedAt }] of salvaged) {
@@ -1368,6 +1364,23 @@ function serializeIndex(index: ReadonlyMap<string, IndexEntry>, seal?: string): 
   return `${text.slice(0, -1)},"checksum":"${sha256Hex(text)}"}`;
 }
 
+/** The end of an index that was cut off within its checksum. */
+const CUT_OFF_CHECKSUM = /,"checksum"(?::(?:"[0-9a-f]{0,64}"?)?)?$/;
+
+/**
+ * Whether the entries that can still be read of a damaged index can be believed. A
+ * checksum that does not match tells of damage, but not where. Without one the file
+ * was cut off, or is alpha.1's, and then entries that look intact count.
+ */
+function canSalvage(raw: string): boolean {
+  try {
+    const file = (JSON.parse(raw) ?? {}) as object;
+    return Object.keys(file).every((name) => name === "version" || name === "entries");
+  } catch {
+    return !raw.includes('"checksum"') || CUT_OFF_CHECKSUM.test(raw);
+  }
+}
+
 function hasValidChecksum(raw: string): boolean {
   const suffix = CHECKSUM_SUFFIX.exec(raw);
   return suffix !== null && sha256Hex(`${raw.slice(0, suffix.index)}}`) === suffix[1];
@@ -1392,12 +1405,14 @@ function hasSameExpiries(
  * - `legacy`: valid, and exactly what alpha.1 writes, which has no checksum;
  * - `damaged`: anything else.
  */
-function parseIndex(raw: string): {
+function parseIndex(content: string): {
   readonly index: Map<string, IndexEntry>;
   readonly state: "verified" | "legacy" | "damaged";
   /** Only in a backup. */
   readonly seal?: string;
 } {
+  // An editor may add a line break or a byte order mark, which changes nothing.
+  const raw = content.trim();
   const index = new Map<string, IndexEntry>();
   let parsed: unknown;
   try {
@@ -1406,7 +1421,7 @@ function parseIndex(raw: string): {
     // Truncated or overwritten in places: entries that are intact still count.
     for (const [, digest = "", text = ""] of raw.matchAll(SERIALIZED_ENTRY)) {
       try {
-        const entry = parseIndexEntry(digest, JSON.parse(text));
+        const entry = parseUnverifiedEntry(digest, JSON.parse(text));
         if (entry !== undefined) index.set(digest, entry);
       } catch {
         // This entry is part of the damage.
@@ -1424,17 +1439,29 @@ function parseIndex(raw: string): {
   ) {
     return { index, state: "damaged" };
   }
+  // A later version may add fields, which the checksum tells from damage.
+  const isVerified = hasValidChecksum(raw);
+  const parseEntry = isVerified ? parseIndexEntry : parseUnverifiedEntry;
   let isComplete = true;
   for (const [digest, value] of Object.entries(entries)) {
-    const entry = isSha256Hex(digest) ? parseIndexEntry(digest, value) : undefined;
+    const entry = isSha256Hex(digest) ? parseEntry(digest, value) : undefined;
     if (entry === undefined) isComplete = false;
     else index.set(digest, entry);
   }
-  if (isComplete && hasValidChecksum(raw)) {
+  if (isComplete && isVerified) {
     return { index, state: "verified", ...(typeof seal === "string" ? { seal } : {}) };
   }
   const isLegacy = isComplete && Object.keys(file).length === 2;
   return { index, state: isLegacy ? "legacy" : "damaged" };
+}
+
+/** Refuses a field we do not know, which could be a damaged `expiresAt`. */
+function parseUnverifiedEntry(digest: string, value: unknown): IndexEntry | undefined {
+  const entry = parseIndexEntry(digest, value);
+  return entry !== undefined &&
+    Object.keys(value as object).every((name) => ENTRY_FIELDS.has(name))
+    ? entry
+    : undefined;
 }
 
 function parseIndexEntry(digest: string, value: unknown): IndexEntry | undefined {
@@ -1443,8 +1470,6 @@ function parseIndexEntry(digest: string, value: unknown): IndexEntry | undefined
   }
   const raw = value as Record<string, unknown>;
   if (
-    // A field we do not know could be a damaged `expiresAt`.
-    !Object.keys(raw).every((name) => ENTRY_FIELDS.has(name)) ||
     raw.digest !== digest ||
     typeof raw.bytes !== "number" ||
     !Number.isSafeInteger(raw.bytes) ||
