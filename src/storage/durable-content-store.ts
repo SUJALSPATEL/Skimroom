@@ -1027,11 +1027,9 @@ export class DurableContentStore implements ContentStore {
   ): Promise<"removed" | "missing" | "unsafe"> {
     const path = this.blobPath(digest);
     try {
-      const info = await lstat(path);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        // Never unlink a symlink or directory planted at a managed path.
-        return "unsafe";
-      }
+      // Never unlink a link or directory planted at a managed path, or through a link.
+      const found = await this.blobIsPresent(digest);
+      if (found !== "file") return found;
       await retryTransient(async () => {
         await lock.assertOwned();
         await unlink(path);

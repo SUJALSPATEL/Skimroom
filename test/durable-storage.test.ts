@@ -184,6 +184,23 @@ describe("DurableContentStore: configuration and initialization", () => {
     expect(await readFile(outside, "utf8")).toBe(content);
   });
 
+  it("does not delete through a link in the place of a blob directory", async () => {
+    const directory = makeDirectory();
+    let time = 1_000;
+    const store = openStore(directory, { now: () => time });
+    const { digest, reference } = await store.put("original", { ttlMs: 100 });
+    const outside = makeDirectory();
+    writeFileSync(join(outside, digest), "original");
+    const shard = join(directory, "blobs", digest.slice(0, 2));
+    await rm(shard, { recursive: true });
+    symlinkSync(outside, shard, "junction");
+    time += 1_000;
+    await expect(store.get(reference)).rejects.toThrow(ContentExpiredError);
+    await store.delete(reference);
+    await store.prune();
+    expect(readdirSync(outside)).toEqual([digest]);
+  });
+
   it("refuses to write a blob over a directory planted at its path", async () => {
     const directory = makeDirectory();
     const store = openStore(directory);
