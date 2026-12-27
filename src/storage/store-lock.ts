@@ -30,7 +30,7 @@ import { ContentStorageError } from "./content-store.js";
  *
  * Taking over an abandoned lock with token T
  * ------------------------------------------
- * 1. Create the guard `tmp/reclaim-<T>-0` exclusively. Only the guard's owner may
+ * 1. Create the guard `staging/reclaim-<T>-0` exclusively. Only the guard's owner may
  *    replace a lock that holds T.
  * 2. Read the lock again. If it no longer holds T, somebody finished the job.
  * 3. Rename a complete lock record of our own over it. The lock is never absent,
@@ -128,7 +128,10 @@ export type InspectOwner = (pid: number, heartbeatAt: number) => Promise<OwnerSt
 
 export interface StoreLockOptions {
   readonly root: string;
-  readonly tmpDirectory: string;
+  /** For files of this version: drafts, guards, and everything owners stage. */
+  readonly stagingDirectory: string;
+  /** Where alpha.1 owners stage; changed only to clear up after one that died. */
+  readonly legacyDirectory: string;
   readonly timeoutMs: number;
   readonly staleMs: number;
   /** Overrides how a PID in use is inspected. For tests. */
@@ -254,7 +257,7 @@ export class HeldLock {
 
   constructor(
     private readonly path: string,
-    private readonly tmpDirectory: string,
+    private readonly stagingDirectory: string,
     private readonly token: string,
     private readonly scope: string,
     /** Files of interrupted writes removed when the lock was acquired. */
@@ -271,7 +274,7 @@ export class HeldLock {
   /** Path for a file that will be renamed into place under this lock. */
   stagingPath(): string {
     const suffix = randomBytes(8).toString("hex");
-    return join(this.tmpDirectory, `${String(process.pid)}-${this.token}-${suffix}`);
+    return join(this.stagingDirectory, `${String(process.pid)}-${this.token}-${suffix}`);
   }
 
   /** Must directly precede every destructive step; see the protocol above. */
@@ -468,7 +471,7 @@ export class StoreLock {
     );
     const lock = new HeldLock(
       this.path,
-      this.options.tmpDirectory,
+      this.options.stagingDirectory,
       token,
       scope,
       swept,
@@ -477,7 +480,7 @@ export class StoreLock {
     if (failure !== undefined) {
       await lock.release();
       throw new ContentStorageError(
-        `Cannot clear interrupted writes in ${this.options.tmpDirectory}: ${errorMessage(failure)}`,
+        `Cannot clear interrupted writes in ${this.options.stagingDirectory}: ${errorMessage(failure)}`,
         failure,
       );
     }
@@ -487,18 +490,23 @@ export class StoreLock {
   /** Must complete before the new owner reads any state; see the protocol above. */
   private async sweepFormerOwners(token: string, deadline: number): Promise<number> {
     let swept = 0;
-    for (const name of await readdir(this.options.tmpDirectory)) {
-      const path = join(this.options.tmpDirectory, name);
-      const stagedBy = STAGED_FILE.exec(name)?.[1];
-      if (stagedBy !== undefined && stagedBy !== token) {
-        const info = await lstat(path).catch(() => undefined);
-        if (info?.isFile() === true && (await unlinkIfPresent(path, deadline))) {
-          swept += 1;
+    for (const directory of [
+      this.options.stagingDirectory,
+      this.options.legacyDirectory,
+    ]) {
+      for (const name of await readdir(directory)) {
+        const path = join(directory, name);
+        const stagedBy = STAGED_FILE.exec(name)?.[1];
+        if (stagedBy !== undefined && stagedBy !== token) {
+          const info = await lstat(path).catch(() => undefined);
+          if (info?.isFile() === true && (await unlinkIfPresent(path, deadline))) {
+            swept += 1;
+          }
         }
-      }
-      const guardFor = GUARD_FILE.exec(name)?.[1];
-      if (guardFor !== undefined && guardFor !== tokenKey(token)) {
-        await unlinkIfPresent(path, deadline).catch(() => undefined);
+        const guardFor = GUARD_FILE.exec(name)?.[1];
+        if (guardFor !== undefined && guardFor !== tokenKey(token)) {
+          await unlinkIfPresent(path, deadline).catch(() => undefined);
+        }
       }
     }
     return swept;
@@ -513,7 +521,7 @@ export class StoreLock {
   ): Promise<boolean> {
     const guard = await this.claimGuard(seen.key, scope, deadline);
     if (guard === undefined) return false;
-    const replacement = join(this.options.tmpDirectory, `lock-${token}`);
+    const replacement = join(this.options.stagingDirectory, `lock-${token}`);
     try {
       await writeFile(replacement, lockRecord(token, scope), { flag: "wx", mode: 0o600 });
       return await retryTransient(async () => {
@@ -537,7 +545,7 @@ export class StoreLock {
   ): Promise<{ readonly path: string; readonly token: string } | undefined> {
     for (let generation = 0; ; generation += 1) {
       const path = join(
-        this.options.tmpDirectory,
+        this.options.stagingDirectory,
         `reclaim-${key}-${String(generation)}`,
       );
       const token = randomBytes(16).toString("hex");
@@ -558,7 +566,7 @@ export class StoreLock {
    */
   private async createExclusively(path: string, content: string): Promise<boolean> {
     const draft = join(
-      this.options.tmpDirectory,
+      this.options.stagingDirectory,
       `lock-${randomBytes(16).toString("hex")}`,
     );
     try {

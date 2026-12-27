@@ -348,12 +348,12 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
     expect(await store.size()).toBe(0);
   });
 
-  it("keeps every other entry when one index entry is damaged", async () => {
+  it("keeps every entry when some index entries are damaged", async () => {
     const directory = makeDirectory();
     const store = openStore(directory);
-    const intact = await store.put("intact", { ttlMs: 60_000 });
-    const damaged = await store.put("damaged");
-    const before = await store.listReferences();
+    await store.put("intact", { ttlMs: 60_000 });
+    const damaged = await store.put("damaged", { ttlMs: 90_000 });
+    const before = (await store.listReferences()).entries;
     const index = JSON.parse(await readFile(indexPath(directory), "utf8")) as {
       entries: Record<string, { bytes: unknown }>;
     };
@@ -362,21 +362,13 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
     await writeFile(indexPath(directory), JSON.stringify(index));
 
     await store.put("written afterwards");
-    const listed = (await store.listReferences()).entries;
-    expect(listed).toHaveLength(2);
-    expect(listed).toContainEqual(
-      before.entries.find((entry) => entry.reference === intact.reference),
-    );
-
-    // The entry is gone but the original is not: its reference still works, and
-    // using it lists the original again.
-    expect((await store.prune()).preservedBlobs).toBe(1);
-    expect(await store.has(damaged.reference)).toBe(true);
+    const after = (await store.listReferences()).entries;
+    expect(after).toHaveLength(3);
+    expect(after).toEqual(expect.arrayContaining([...before]));
     expect((await store.get(damaged.reference)).content).toBe("damaged");
-    expect(await store.size()).toBe(3);
   });
 
-  it("recovers intact entries from a truncated index with their metadata", async () => {
+  it("keeps intact entries of a truncated index even without a backup", async () => {
     const directory = makeDirectory();
     const store = openStore(directory);
     await store.put("one", { ttlMs: 60_000 });
@@ -385,48 +377,48 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
     await store.put("three");
     const raw = await readFile(indexPath(directory), "utf8");
     await writeFile(indexPath(directory), raw.slice(0, -40));
+    await rm(join(directory, "index.backup.json"), { force: true });
 
     const recovered = (await store.listReferences()).entries;
     expect(recovered).toHaveLength(2);
     expect(recovered).toEqual(expect.arrayContaining([...before]));
   });
 
-  it("does not destroy originals after an unreadable index", async () => {
+  it("does not take a damaged expiry for no expiry", async () => {
     const directory = makeDirectory();
     const store = openStore(directory);
-    const first = await store.put("kept for later");
-    await writeFile(indexPath(directory), "{ not json", "utf8");
-
-    const second = await store.put("fresh after damage");
-    expect(await store.prune()).toEqual({
-      removedEntries: 0,
-      removedOrphanBlobs: 0,
-      removedTemporaryFiles: 0,
-      preservedBlobs: 1,
+    const { reference } = await store.put("secret", { ttlMs: 60_000 });
+    const raw = await readFile(indexPath(directory), "utf8");
+    await writeFile(indexPath(directory), raw.replace("expiresAt", "expiresBt") + "x");
+    await rm(join(directory, "index.backup.json"), { force: true });
+    await expect(store.get(reference)).rejects.toMatchObject({
+      name: "ContentExpiryUnknownError",
     });
-    const reopened = openStore(directory);
-    expect((await reopened.get(second.reference)).content).toBe("fresh after damage");
-    expect((await reopened.get(first.reference)).content).toBe("kept for later");
-
-    // The damaged index itself is preserved until the store is cleared.
-    const copies = readdirSync(directory).filter((name) => name.startsWith("index.d"));
-    expect(copies).toHaveLength(1);
-    expect(await readFile(join(directory, copies[0] ?? ""), "utf8")).toBe("{ not json");
-    await store.clear();
-    expect(readdirSync(directory).sort()).toEqual(["blobs", "index.json", "tmp"]);
-    expect(await store.has(first.reference)).toBe(false);
   });
 
-  it("preserves an index with an unknown schema version", async () => {
+  it.each([
+    ["unreadable", "{ not json"],
+    ["written by a newer version", JSON.stringify({ version: 2, entries: {} })],
+  ])("preserves an index that is %s until the store is cleared", async (_name, raw) => {
     const directory = makeDirectory();
     const store = openStore(directory);
-    const retained = await store.put("versioned");
-    const newer = JSON.stringify({ version: 2, entries: {} });
-    await writeFile(indexPath(directory), newer);
-    expect(await store.size()).toBe(0);
-    expect((await store.get(retained.reference)).content).toBe("versioned");
-    const copy = readdirSync(directory).find((name) => name.startsWith("index.d"));
-    expect(await readFile(join(directory, copy ?? ""), "utf8")).toBe(newer);
+    const { reference } = await store.put("kept");
+    await writeFile(indexPath(directory), raw);
+    await store.put("written afterwards");
+    expect((await store.get(reference)).content).toBe("kept");
+
+    const copies = readdirSync(directory).filter((name) => name.startsWith("index.d"));
+    expect(copies).toHaveLength(1);
+    expect(await readFile(join(directory, copies[0] ?? ""), "utf8")).toBe(raw);
+    await store.clear();
+    expect(readdirSync(directory).sort()).toEqual([
+      "blobs",
+      "index.backup.json",
+      "index.json",
+      "staging",
+      "tmp",
+    ]);
+    expect(await store.has(reference)).toBe(false);
   });
 
   it("reads a store written by 0.1.0-alpha.1 and keeps its index format", async () => {

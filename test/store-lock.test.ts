@@ -45,12 +45,15 @@ const unexpectedInspections: number[] = [];
 function setup(options: Partial<StoreLockOptions> = {}, realInspection = false) {
   const root = options.root ?? mkdtempSync(join(tmpdir(), "skimroom-lock-"));
   roots.push(root);
-  const tmpDirectory = join(root, "tmp");
-  mkdirSync(tmpDirectory, { recursive: true });
+  const stagingDirectory = join(root, "staging");
+  mkdirSync(stagingDirectory, { recursive: true });
+  const legacyDirectory = join(root, "tmp");
+  mkdirSync(legacyDirectory, { recursive: true });
   const path = join(root, "store.lock");
   const lock = new StoreLock({
     root,
-    tmpDirectory,
+    stagingDirectory,
+    legacyDirectory,
     timeoutMs: 20_000,
     staleMs: MINUTE,
     ...(realInspection
@@ -63,7 +66,7 @@ function setup(options: Partial<StoreLockOptions> = {}, realInspection = false) 
         }),
     ...options,
   });
-  return { path, tmpDirectory, lock };
+  return { path, stagingDirectory, legacyDirectory, lock };
 }
 
 /** A record as 0.1.0-alpha.1 writes it; `scope` was added later. */
@@ -82,17 +85,21 @@ function deadPid(): number {
   return spawnSync(process.execPath, ["-e", "0"]).pid;
 }
 
-function guardPath(tmpDirectory: string, token: string, generation: number): string {
+function guardPath(stagingDirectory: string, token: string, generation: number): string {
   const key = createHash("sha256").update(`token:${token}`).digest("hex").slice(0, 32);
-  return join(tmpDirectory, `reclaim-${key}-${String(generation)}`);
+  return join(stagingDirectory, `reclaim-${key}-${String(generation)}`);
 }
 
-async function expectTakenOver({ path, tmpDirectory, lock }: ReturnType<typeof setup>) {
+async function expectTakenOver({
+  path,
+  stagingDirectory,
+  lock,
+}: ReturnType<typeof setup>) {
   const held = await lock.acquire();
   expect(await readFile(path, "utf8")).not.toContain("previous-owner");
   await held.release();
   await expect(stat(path)).rejects.toThrow();
-  expect(await readdir(tmpDirectory)).toEqual([]);
+  expect(await readdir(stagingDirectory)).toEqual([]);
 }
 
 async function expectKept({ path, lock }: ReturnType<typeof setup>) {
@@ -192,7 +199,7 @@ describe("store lock: takeover and ownership", CONCURRENT, () => {
     await writeFile(context.path, record({ pid: dead }));
     for (const generation of [0, 1]) {
       await writeFile(
-        guardPath(context.tmpDirectory, "previous-owner", generation),
+        guardPath(context.stagingDirectory, "previous-owner", generation),
         record({ pid: dead, token: `guard-${String(generation)}` }),
       );
     }
@@ -203,7 +210,7 @@ describe("store lock: takeover and ownership", CONCURRENT, () => {
     const context = setup();
     await writeFile(context.path, record({ pid: deadPid() }));
     await writeFile(
-      guardPath(context.tmpDirectory, "previous-owner", 0),
+      guardPath(context.stagingDirectory, "previous-owner", 0),
       record({ token: "guard" }),
     );
     await expectKept(context);
@@ -234,14 +241,14 @@ describe("store lock: takeover and ownership", CONCURRENT, () => {
   });
 
   it("removes files staged by former owners before the new owner continues", async () => {
-    const { tmpDirectory, lock } = setup();
-    const staged = [`12-${"a".repeat(32)}`, `12-${"b".repeat(32)}-${"c".repeat(16)}`];
-    for (const name of [...staged, "unrelated"]) {
-      await writeFile(join(tmpDirectory, name), "");
-    }
+    const { stagingDirectory, legacyDirectory, lock } = setup();
+    await writeFile(join(legacyDirectory, `12-${"a".repeat(32)}`), "");
+    await writeFile(join(stagingDirectory, `12-${"b".repeat(32)}-${"c".repeat(16)}`), "");
+    await writeFile(join(stagingDirectory, "unrelated"), "");
     const held = await lock.acquire();
     expect(held.sweptFiles).toBe(2);
-    expect(await readdir(tmpDirectory)).toEqual(["unrelated"]);
+    expect(await readdir(legacyDirectory)).toEqual([]);
+    expect(await readdir(stagingDirectory)).toEqual(["unrelated"]);
     await held.release();
   });
 
