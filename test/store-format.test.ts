@@ -12,12 +12,13 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -187,6 +188,56 @@ describe("store format: upgrading a store made by 0.1.0-alpha.1", () => {
     expect(readdirSync(join(directory, "staging"))).toEqual([]);
   });
 
+  it("removes what alpha.1 had staged even if the upgrade was interrupted", async () => {
+    for (const cleanUp of ["prune", "clear"] as const) {
+      const { directory } = alpha1Store();
+      onRename = (from, to) => {
+        if (from === join(directory, "tmp")) {
+          writeFileSync(join(from, "staged-by-alpha1"), "an original");
+        }
+        // Dies right after the move: put back what the clean-up removes.
+        if (basename(to) === "tmp") {
+          const moved = join(directory, "staging", `alpha1-tmp-${"0".repeat(16)}`);
+          mkdirSync(moved, { recursive: true });
+          writeFileSync(join(moved, "staged-by-alpha1"), "an original");
+          throw new Error("crashed");
+        }
+      };
+      await expect(open(directory).put("new")).rejects.toThrow("crashed");
+      onRename = () => undefined;
+      const result = await open(directory)[cleanUp]();
+      if (cleanUp === "prune") expect(result).toMatchObject({ removedTemporaryFiles: 1 });
+      expect(readdirSync(join(directory, "staging"))).toEqual([]);
+    }
+  });
+
+  it("keeps the backup when the format file and the index are both gone", async () => {
+    const directory = makeDirectory();
+    const { reference } = await open(directory).put("original", { ttlMs: 100 });
+    const backup = readFileSync(join(directory, "index.backup.json"), "utf8");
+    unlinkSync(join(directory, "tmp"));
+    unlinkSync(join(directory, "index.json"));
+    await open(directory).put("new");
+    await expect(open(directory).get(reference)).rejects.toMatchObject({
+      name: "ContentExpiryUnknownError",
+    });
+    const copies = damagedCopies(directory).map((name) =>
+      readFileSync(join(directory, name), "utf8"),
+    );
+    expect(copies).toContain(backup);
+  });
+
+  it("refuses a tmp entry that is a link", async () => {
+    const { directory, stays } = alpha1Store();
+    const elsewhere = makeDirectory();
+    rmSync(join(directory, "tmp"), { recursive: true });
+    symlinkSync(elsewhere, join(directory, "tmp"), "junction");
+    await expect(open(directory).get(stays)).rejects.toThrow(/not a regular file/);
+    await expect(open(directory).put("new")).rejects.toThrow(/not a regular file/);
+    expect(inspectStoreFormat(directory)).toBe("unreadable");
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
   it("is not blocked by a directory that somebody put into tmp/", async () => {
     const { directory, stays } = alpha1Store();
     mkdirSync(join(directory, "tmp", "not-ours"));
@@ -260,5 +311,29 @@ describe("store format: a store of a later version", () => {
     expect(await store.has(reference)).toBe(false);
     expect(snapshot(directory)).toEqual(before);
     expect(existsSync(join(directory, "store.lock"))).toBe(false);
+  });
+
+  it("is noticed even by an operation that was already waiting for the lock", async () => {
+    const directory = makeDirectory();
+    await open(directory).put("original");
+    const lock = join(directory, "store.lock");
+    const record = { pid: process.pid, host: hostname(), token: "newer version" };
+    writeFileSync(lock, JSON.stringify({ ...record, heartbeatAt: Date.now() }));
+    const waiting = open(directory).clear();
+    const outcome = expect(waiting).rejects.toThrow(/newer version of Skimroom/);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    writeFileSync(join(directory, "tmp"), JSON.stringify({ storeFormat: 3 }));
+    const before = snapshot(join(directory, "blobs"));
+    unlinkSync(lock);
+    await outcome;
+    expect(snapshot(join(directory, "blobs"))).toEqual(before);
+    expect(Object.keys(before)).toHaveLength(1);
+  });
+
+  it("does not get directories that it lacks", async () => {
+    const directory = makeDirectory();
+    writeFileSync(join(directory, "tmp"), JSON.stringify({ storeFormat: 3 }));
+    await expect(open(directory).put("x")).rejects.toThrow(/newer version of Skimroom/);
+    expect(readdirSync(directory)).toEqual(["tmp"]);
   });
 });

@@ -93,8 +93,11 @@ import { ContentStorageError } from "./content-store.js";
  *   record of the other machine with a fresh heartbeat, whose PID does not exist
  *   on this one, is taken over at once. alpha.1 does the same.
  * - Skimroom 0.1.0-alpha.1 follows none of this: it can delete a lock that was just
- *   taken over, and it commits without checking. It can only do so until the store
- *   is upgraded; see `store-format.ts`.
+ *   taken over, and it commits without checking. We notice before every attempt to
+ *   commit that the lock is gone and start over, but the moment between that check
+ *   and the rename stays open, because alpha.1 does not delete our staged files: a
+ *   write that it acknowledged in that moment is lost. It can only do so until the
+ *   store is upgraded; see `store-format.ts`.
  */
 
 /** On-disk lock record. Readers ignore fields they do not know. */

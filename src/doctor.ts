@@ -850,7 +850,7 @@ function checkStoreFormat(directory: string): DoctorCheck[] {
           status: "WARNING",
           label,
           detail:
-            "the store was made by Skimroom 0.1.0-alpha.1 and is not upgraded yet, so a process that still runs that version can write to it",
+            "the store is not upgraded (Skimroom 0.1.0-alpha.1 made it, or its tmp file was deleted), so a process that still runs 0.1.0-alpha.1 can write to it",
           hints: [
             "Close every agent session, MCP server, proxy, and dashboard that was started with 0.1.0-alpha.1.",
             "Then use the store with this version. The first original it stores or returns upgrades the store and locks 0.1.0-alpha.1 out.",

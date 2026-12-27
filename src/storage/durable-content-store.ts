@@ -182,8 +182,10 @@ const BACKUP_FILE = "index.backup.json";
  * all the time can take many attempts.
  */
 const COMMIT_RETRY_MS = 2_000;
-/** The same after an operation used all of it, until a commit works again. */
-const BLOCKED_COMMIT_RETRY_MS = 100;
+/** The same after an operation used all of it, until one succeeds again, and for reads. */
+const SHORT_COMMIT_RETRY_MS = 30;
+/** Where the upgrade moves `tmp/`, inside `staging/`. */
+const MOVED_LEGACY_DIRECTORY = /^alpha1-tmp-[0-9a-f]{16}$/;
 /** How often a running alpha.1 process may recreate `tmp/` while we replace it. */
 const MAX_UPGRADE_ATTEMPTS = 10;
 const DAMAGED_INDEX_FILE = /^index\.damaged-[0-9a-f]{16}\.json$/;
@@ -244,8 +246,9 @@ export class DurableContentStore implements ContentStore {
   private readonly lockTimeoutMs: number;
   private readonly lock: StoreLock;
   private rootValidated = false;
-  /** What is left of `COMMIT_RETRY_MS` for the operation that holds the lock. */
-  private commitRetryMs = COMMIT_RETRY_MS;
+  /** The time that the operation holding the lock has for retries, and what is left. */
+  private commitRetryMs = { granted: COMMIT_RETRY_MS, left: COMMIT_RETRY_MS };
+  /** An operation used up its time, and none has succeeded since. */
   private commitsAreBlocked = false;
   /** In-process mutex tail: each locked operation chains onto the previous. */
   private queue: Promise<void> = Promise.resolve();
@@ -684,10 +687,12 @@ export class DurableContentStore implements ContentStore {
       await this.validateRoot();
     }
     try {
+      // First, to leave the store of a later version alone.
+      const isUpgraded = await this.isUpgraded();
       await mkdir(this.root, { recursive: true });
       await this.ensureManagedDirectory(this.blobsDirectory);
       await this.ensureManagedDirectory(this.stagingDirectory);
-      return await this.isUpgraded();
+      return isUpgraded;
     } catch (error) {
       if (error instanceof ContentStorageError) {
         throw error;
@@ -713,7 +718,11 @@ export class DurableContentStore implements ContentStore {
       raw = await retryTransient(() => readFile(this.formatPath, "utf8"));
     } catch (error) {
       if (errorCode(error) === "ENOENT") return false;
-      throw error;
+      if (error instanceof ContentStorageError) throw error;
+      throw new ContentStorageError(
+        `Cannot read the store format in ${this.formatPath}: ${errorMessage(error)}`,
+        error,
+      );
     }
     if (parseStoreFormat(raw) > STORE_FORMAT) throw newerStoreError(this.root);
     return true;
@@ -728,7 +737,7 @@ export class DurableContentStore implements ContentStore {
     if (damaged !== undefined) {
       await this.preserveDamagedIndex(damaged, lock);
     }
-    if (isLegacy === true) {
+    if (damaged !== undefined || isLegacy === true) {
       await this.preserveReplacedBackup(index, lock);
     }
     await this.commitIndexFile(lock, this.indexPath, index);
@@ -779,18 +788,25 @@ export class DurableContentStore implements ContentStore {
       `alpha1-tmp-${randomBytes(8).toString("hex")}`,
     );
     await this.publish(this.formatPath, moved, lock);
+    await this.removeMovedLegacyDirectory(moved);
+  }
+
+  private async removeMovedLegacyDirectory(moved: string): Promise<number> {
+    let removed = 0;
     try {
-      await this.removeTemporaryFilesIn(moved);
+      removed = await this.removeTemporaryFilesIn(moved);
       await rmdir(moved);
     } catch {
       // It holds something that is not ours, which must not block the store.
     }
+    return removed;
   }
 
   /**
-   * A backup next to an index without a checksum: somebody deleted the format file
-   * and used alpha.1 again. That version replaces a damaged index with an empty one,
-   * without a trace, so originals that only the backup lists may have been lost.
+   * A backup next to an index that is damaged or has no checksum: somebody deleted the
+   * format file, and may have used alpha.1 again. That version replaces a damaged
+   * index with an empty one, without a trace, so originals that only the backup lists
+   * may have been lost.
    */
   private async preserveReplacedBackup(
     index: ReadonlyMap<string, IndexEntry>,
@@ -1031,8 +1047,17 @@ export class DurableContentStore implements ContentStore {
     }
   }
 
-  private removeTemporaryFiles(): Promise<number> {
-    return this.removeTemporaryFilesIn(this.stagingDirectory);
+  private async removeTemporaryFiles(): Promise<number> {
+    let removed = await this.removeTemporaryFilesIn(this.stagingDirectory);
+    // An upgrade that was interrupted may have left what alpha.1 had staged.
+    for (const name of await readdir(this.stagingDirectory)) {
+      if (MOVED_LEGACY_DIRECTORY.test(name)) {
+        removed += await this.removeMovedLegacyDirectory(
+          join(this.stagingDirectory, name),
+        );
+      }
+    }
+    return removed;
   }
 
   private async removeTemporaryFilesIn(directory: string): Promise<number> {
@@ -1234,22 +1259,25 @@ export class DurableContentStore implements ContentStore {
    * it: nobody may take its content for stored.
    */
   private async publish(staged: string, target: string, lock: HeldLock): Promise<void> {
-    await lock.assertOwned();
     const startedAt = performance.now();
     try {
       await retryTransient(
-        () => rename(staged, target),
-        startedAt + this.commitRetryMs,
+        async () => {
+          await lock.assertOwned();
+          await rename(staged, target);
+        },
+        startedAt + this.commitRetryMs.left,
         Number.POSITIVE_INFINITY,
       );
-      this.commitsAreBlocked = false;
     } catch (error) {
-      if (isTransient(error)) this.commitsAreBlocked = true;
+      if (isTransient(error) && this.commitRetryMs.granted === COMMIT_RETRY_MS) {
+        this.commitsAreBlocked = true;
+      }
       // A new holder deletes our staged files: report that as a lost lock.
       await lock.assertOwned();
       throw error;
     } finally {
-      this.commitRetryMs -= performance.now() - startedAt;
+      this.commitRetryMs.left -= performance.now() - startedAt;
     }
   }
 
@@ -1338,7 +1366,8 @@ export class DurableContentStore implements ContentStore {
   /**
    * Runs an operation under the in-process queue and the on-disk lock. It starts
    * over when the lock is taken over, so it must derive everything it writes from
-   * state it reads itself.
+   * state it reads itself. One that is not essential passes a `timeoutMs`; it then
+   * does not retry for long either.
    */
   private async withLock<T>(
     operation: (lock: HeldLock) => Promise<T>,
@@ -1347,18 +1376,20 @@ export class DurableContentStore implements ContentStore {
     const requestedAt = performance.now();
     const run = async (): Promise<T> => {
       for (let losses = 1; ; losses += 1) {
-        const wasUpgraded = await this.ensureLayout();
+        await this.ensureLayout();
         const lock = await this.lock.acquire({
           requestedAt,
           ...(timeoutMs === undefined ? {} : { timeoutMs }),
         });
-        this.commitRetryMs = this.commitsAreBlocked
-          ? BLOCKED_COMMIT_RETRY_MS
-          : COMMIT_RETRY_MS;
+        const isShort = this.commitsAreBlocked || timeoutMs !== undefined;
+        const retryMs = isShort ? SHORT_COMMIT_RETRY_MS : COMMIT_RETRY_MS;
+        this.commitRetryMs = { granted: retryMs, left: retryMs };
         try {
-          // Another process may have done it while this one waited.
-          if (!wasUpgraded && !(await this.isUpgraded())) await this.upgrade(lock);
-          return await operation(lock);
+          // Another process may have upgraded it while this one waited.
+          if (!(await this.isUpgraded())) await this.upgrade(lock);
+          const result = await operation(lock);
+          this.commitsAreBlocked = false;
+          return result;
         } catch (error) {
           if (!(error instanceof StoreLockLostError) || losses >= MAX_LOCK_LOSSES) {
             throw error;

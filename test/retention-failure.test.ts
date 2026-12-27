@@ -4,7 +4,7 @@
  * makes a write take effect.
  */
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -116,6 +116,72 @@ describe("durable storage: a file that cannot be replaced", () => {
     isBlocked = (target) => isFile("index.json")(target) && failures < 15;
     await store.put("patient again");
   }, 30_000);
+});
+
+describe("durable storage: while a commit is retried", () => {
+  it("does not overwrite what a process wrote that took the lock in between", async () => {
+    // Like 0.1.0-alpha.1, which can delete our lock and leaves our staged files alone.
+    const directory = makeDirectory();
+    const store = new DurableContentStore({ directory });
+    const names = ["index.json", "index.backup.json"].map((name) =>
+      join(directory, name),
+    );
+    const read = () => names.map((name) => readFileSync(name));
+    const write = (contents: Buffer[]) => {
+      names.forEach((name, i) => {
+        writeFileSync(name, contents[i] ?? "");
+      });
+    };
+    const { reference: first } = await store.put("first");
+    const before = read();
+    const { reference: theirs } = await store.put("written in between");
+    const after = read();
+    write(before);
+
+    isBlocked = (target) => {
+      if (!isFile("index.json")(target) || failures > 0) return false;
+      rmSync(join(directory, "store.lock"));
+      write(after);
+      return true;
+    };
+    const { reference: ours } = await store.put("ours");
+    expect(failures).toBe(1);
+    for (const reference of [first, theirs, ours]) {
+      expect(await store.has(reference)).toBe(true);
+    }
+  });
+
+  it("gives all commits of one write two seconds together", async () => {
+    const store = new DurableContentStore({ directory: makeDirectory() });
+    await store.put("before");
+    // 1.3 seconds each for the backup and the index: more than two, but not one alone.
+    const since = new Map<string, number>();
+    isBlocked = (target) => {
+      const name = basename(target);
+      if (!name.startsWith("index")) return false;
+      if (!since.has(name)) since.set(name, performance.now());
+      return performance.now() - (since.get(name) ?? 0) < 1_300;
+    };
+    await expect(store.put("content")).rejects.toMatchObject({ code: "storage-failure" });
+    expect([...since.keys()]).toEqual(["index.backup.json", "index.json"]);
+  }, 20_000);
+
+  it("does not hold up a read, or later writes because of it", async () => {
+    let time = 1_000;
+    const store = new DurableContentStore({
+      directory: makeDirectory(),
+      now: () => (time += 1),
+    });
+    const { reference } = await store.put("content");
+    isBlocked = isFile("index.json");
+    expect((await store.get(reference)).content).toBe("content");
+    expect(failures).toBeGreaterThan(0);
+    expect(failures).toBeLessThan(5);
+    // Recording the read failed, but a write still gets the full time.
+    failures = 0;
+    isBlocked = (target) => isFile("index.json")(target) && failures < 15;
+    await store.put("more");
+  }, 20_000);
 });
 
 describe("proxy: an original that cannot be retained", () => {
