@@ -279,11 +279,9 @@ export class DurableContentStore implements ContentStore {
       const now = this.now();
 
       if (existing !== undefined && isLiveIndexEntry(existing, now)) {
-        const present = await this.blobIsPresent(digest);
-        if (present === "unsafe") {
-          throw new ContentStorageError(`Blob path for ${digest} is not a regular file`);
-        }
-        if (present === "file") {
+        // The blob may be missing or corrupt, and answering "already stored" would
+        // then lose the good copy in our hands.
+        if (await this.holdsOriginal(digest)) {
           const expiresAt =
             options.ttlMs === undefined
               ? existing.expiresAt
@@ -298,14 +296,21 @@ export class DurableContentStore implements ContentStore {
           await this.writeIndex(lock, index);
           return { reference, bytes: existing.bytes, digest, deduplicated: true };
         }
-        // The index claims the entry but the blob is gone: re-store it below.
+        // The index claims the entry but its blob is unusable: replace it below.
       }
 
-      // Publish the blob before the index can reference it.
+      // Publish the blob before the index can reference it. `digest` was computed
+      // from this very content, so it also replaces a corrupt blob correctly.
       await this.writeBlob(digest, content, lock);
 
       const storedAt = now;
-      const expiresAt = this.expiryFor(storedAt, options.ttlMs);
+      // Replacing an unusable blob must not drop the expiry that applies.
+      const expiresAt =
+        existing !== undefined &&
+        isLiveIndexEntry(existing, now) &&
+        options.ttlMs === undefined
+          ? existing.expiresAt
+          : this.expiryFor(storedAt, options.ttlMs);
       index.set(digest, {
         digest,
         bytes,
@@ -759,6 +764,16 @@ export class DurableContentStore implements ContentStore {
         error,
       );
     }
+  }
+
+  /** Whether the blob exists and still has the content its digest promises. */
+  private async holdsOriginal(digest: string): Promise<boolean> {
+    // A blob that cannot be read throws: that says nothing about its content.
+    const blob = await this.readBlob(this.blobPath(digest));
+    if (blob === "unsafe") {
+      throw new ContentStorageError(`Blob path for ${digest} is not a regular file`);
+    }
+    return blob !== "missing" && sha256Hex(blob) === digest;
   }
 
   /** Reads a blob, refusing symlinks and non-regular files inside the store. */

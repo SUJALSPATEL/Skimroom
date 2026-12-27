@@ -74,7 +74,10 @@ export interface RetainedContent {
   /** UTF-8 byte length of the retained content. */
   readonly bytes: number;
   readonly digest: string;
-  /** True when an entry with identical content already existed. */
+  /**
+   * True when identical content was already stored and retrievable, so nothing
+   * was written. False also when a missing or corrupt copy was replaced.
+   */
   readonly deduplicated: boolean;
 }
 
