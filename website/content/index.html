@@ -1,0 +1,109 @@
+<!--
+title: Skimroom: local-first context optimization for AI agents
+description: See what Claude Code, Codex, and Gemini CLI send to the model. Skimroom runs on your machine, can shorten long tool output, and keeps the original log.
+-->
+<section class="hero">
+<div class="wrap">
+<h1>See what your coding agent sends. Shorten long logs and keep every line.</h1>
+<div class="intro">
+<p>Skimroom runs on your machine, between Claude Code, Codex, or Gemini CLI and the model’s API. It starts by only watching. When you switch optimization on, it shortens large tool output before it is sent and keeps the full log on your disk, where the agent can ask for it.</p>
+<div class="start">
+<pre data-copy><code>npm install -g skimroom@alpha
+skimroom doctor
+skimroom wrap claude</code></pre>
+<p><a class="button" href="/installation">Install and run a first session</a> <span>Public alpha. Needs Node.js 22 or later and a provider API key.</span></p>
+</div>
+</div>
+{{#unreleased}}<p class="notice"><strong>{{version}} is not on npm yet.</strong> This site describes it. The command above installs {{previous}} for now. Observing works there, but <a href="/changelog#v0-1-0-alpha-1-known-issues">leave optimization off in that version</a>.</p>{{/unreleased}}
+<figure class="ticket">
+<div class="half sent" role="group" aria-labelledby="sent-title">
+<header><h2 id="sent-title">Sent to the provider</h2><p>750 bytes</p></header>
+<pre class="log" tabindex="0" role="region" aria-label="The shortened log">{{sampleSent}}</pre>
+<p class="number" aria-hidden="true">3c3a2dca</p>
+</div>
+<div class="half kept" role="group" aria-labelledby="kept-title">
+<header><h2 id="kept-title">Kept on your disk</h2><p>2,311 bytes</p></header>
+<pre class="log" tabindex="0" role="region" aria-label="The original log">{{sampleOriginal}}</pre>
+<p class="number" aria-hidden="true">3c3a2dca</p>
+</div>
+<figcaption>Real Skimroom output for a sample test log. Both halves carry the same code, which comes from the original’s SHA-256 hash. The agent hands it in to get the exact original back. How much a log shrinks depends on how repetitive it is; many are sent unchanged.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="wrap band two">
+<h2>One noisy command stays in the conversation</h2>
+<div>
+<p>A coding agent runs tests, reads logs, and lists JSON. Each result becomes part of the conversation. The Anthropic Messages API keeps no history of its own, so the conversation is sent again with each request, including the 38 lines that say the database is not ready yet.</p>
+<p>You usually don’t see any of this. Skimroom shows you how large each request is, and gives you a careful way to make the repetitive parts smaller.</p>
+</div>
+</section>
+
+<section class="wrap band">
+<h2>Where Skimroom sits</h2>
+<ul class="route">
+<li><strong>Your agent</strong><span>Claude Code, Codex CLI, or Gemini CLI, started with <code>skimroom wrap</code>.</span></li>
+<li class="here"><strong>Skimroom</strong><span>A proxy on <code>127.0.0.1</code> that lives as long as the session. It forwards the request, with large tool output shortened if you asked for that.</span></li>
+<li class="store"><strong>Your storage directory</strong><span>Skimroom saves the full log here before it sends the short one. The agent can fetch it back through Skimroom’s MCP server.</span></li>
+<li><strong>The provider</strong><span>Anthropic, OpenAI, or Google, with your own key and your usual bill. Replies stream back unchanged.</span></li>
+</ul>
+<p><a href="/architecture">How the parts work together</a></p>
+</section>
+
+<section class="wrap band">
+<h2>Watching is the default. Shortening is your choice.</h2>
+<div class="table"><table>
+<thead><tr><td></td><th scope="col">Observe only (default)</th><th scope="col">With <code>--optimize-tool-results</code></th></tr></thead>
+<tbody>
+<tr><th scope="row">Requests</th><td>Forwarded byte for byte</td><td>Only large tool output changes. The rest is forwarded byte for byte.</td></tr>
+<tr><th scope="row">JSON output</th><td>Unchanged</td><td>Loses the whitespace between tokens and nothing else. The original formatting is not kept.</td></tr>
+<tr><th scope="row">Repetitive logs</th><td>Unchanged</td><td>Runs of matching lines become the first line, a count, and the last line. The original is kept.</td></tr>
+<tr><th scope="row">Errors and warnings</th><td>Unchanged</td><td>Lines that look like errors, warnings, or stack traces are never collapsed.</td></tr>
+<tr><th scope="row">If the original can’t be saved</th><td>Nothing to save</td><td>The log is forwarded unchanged.</td></tr>
+</tbody>
+</table></div>
+<p>Skimroom reports savings in bytes. Bytes are not tokens, and it makes no claim about tokens or cost. <a href="/benchmarks">See what was measured</a>.</p>
+</section>
+
+<section class="wrap band">
+<h2>What it works with</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">Agent</th><th scope="col">Provider API</th><th scope="col">Sign-in that works</th><th scope="col">Sign-in that doesn’t</th></tr></thead>
+<tbody>
+<tr><th scope="row">Claude Code</th><td>Anthropic Messages</td><td>API key, bearer token, or <code>apiKeyHelper</code></td><td>Claude subscription login</td></tr>
+<tr><th scope="row">Codex CLI</th><td>OpenAI Responses</td><td>OpenAI API key</td><td>ChatGPT sign-in</td></tr>
+<tr><th scope="row">Gemini CLI</th><td>Gemini</td><td><code>GEMINI_API_KEY</code></td><td>Google sign-in, Vertex AI, Code Assist</td></tr>
+</tbody>
+</table></div>
+<p>Desktop apps, editor extensions, and agents you start without <code>skimroom wrap</code> are not affected. <a href="/integrations">Details for each agent</a></p>
+</section>
+
+<section class="wrap band two">
+<h2>How far getting an original back has been tested</h2>
+<dl class="tested">
+<div><dt>The store returns the exact original</dt><dd class="yes">Tested on every change</dd></div>
+<div><dt>A separate MCP client receives the exact original</dt><dd class="yes">Tested on every change</dd></div>
+<div><dt>Claude Code and Codex pass the original on to their model</dt><dd class="some">Seen once each, against a stand-in for the model</dd></div>
+<div><dt>A live model asks for an original and uses it</dt><dd class="no">Not tested yet</dd></div>
+</dl>
+</section>
+
+<section class="wrap band dash">
+<h2>The dashboard shows sizes, not conversations</h2>
+<p>Sessions with a storage directory appear in a dashboard that runs on your machine. It records sizes, outcomes, and times. It never records prompts, replies, tool output, or credentials.</p>
+<figure><img src="/dashboard-activity.png" width="1180" height="589" loading="lazy" decoding="async" alt="Skimroom’s dashboard, Activity page. A table lists requests with their time, provider, agent, outcome, strategy, and size. Some were optimized, others were skipped because shortening would not help."><figcaption>Sample tool output, sent to a stand-in API.</figcaption></figure>
+<p><a href="/privacy">What is stored, and where</a></p>
+</section>
+
+<section class="close">
+<div class="wrap">
+<h2>Try it on one session</h2>
+<p>Nothing is changed in your agent’s configuration, and the proxy stops when the agent exits.</p>
+<ul class="actions">
+<li><a class="button" href="/installation">Installation</a></li>
+<li><a href="/docs">Documentation</a></li>
+<li><a href="{{github}}">Source on GitHub</a></li>
+<li><a href="{{npm}}">Package on npm</a></li>
+</ul>
+</div>
+</section>

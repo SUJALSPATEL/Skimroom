@@ -1,0 +1,55 @@
+<!--
+title: How Skimroom works: proxy, engine, and local storage
+description: The path of a request through Skimroom’s local proxy, how reversible context compression keeps the original log, and what happens when a step fails.
+h1: Architecture
+lead: One engine, used by the proxy, the SDK, and the MCP server. Its first rule: never drop something that isn’t saved.
+-->
+<h2 id="request">The path of a request</h2>
+<ol>
+<li><strong>The agent sends a request</strong> to Skimroom’s proxy on <code>127.0.0.1</code>.</li>
+<li><strong>Skimroom matches it</strong> to a known provider route. Unknown routes get a local error and go nowhere.</li>
+<li><strong>In observe-only mode,</strong> it forwards the body byte for byte and notes sizes and timing.</li>
+<li><strong>With optimization on,</strong> it looks for large tool output, decides per result whether shortening helps, and saves the original of each log that it shortens.</li>
+<li><strong>It replaces only those strings.</strong> All other bytes of the request stay as the agent wrote them, including number spellings and whitespace.</li>
+<li><strong>The reply streams back unchanged.</strong> Skimroom does not parse or buffer it, and never repeats a request on its own.</li>
+</ol>
+<h2 id="reversible">Why it is called reversible</h2>
+<p>Log compaction drops lines, so it only runs when it can keep the original. The order is fixed: save the original, and only if that succeeds, send the short version with a reference to it. The reference is made from the SHA-256 hash of the original, so it always names one exact text.</p>
+<p>JSON compaction is different. It removes whitespace that has no meaning in JSON and keeps no original, so the data is intact but the old formatting is gone.</p>
+<h2 id="parts">The parts</h2>
+<dl class="parts">
+<div><dt>Engine</dt><dd>Runs the two strategies and measures bytes. It never guesses a content type and never rewrites invalid input.</dd></div>
+<div><dt>Proxy</dt><dd>Forwards requests for one provider. It listens on the local machine only and has a fixed destination.</dd></div>
+<div><dt>Store</dt><dd>Keeps originals as files named by their hash. Several processes can share one directory.</dd></div>
+<div><dt>MCP server</dt><dd>Hands originals back in pages, as untrusted data. It can only read.</dd></div>
+<div><dt>Wrappers</dt><dd>Start the proxy and the agent together, for one session, without touching the agent’s settings.</dd></div>
+<div><dt>Dashboard</dt><dd>Shows sizes and outcomes on your machine. It can only read.</dd></div>
+</dl>
+<h2 id="failures">When something goes wrong</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">Situation</th><th scope="col">What Skimroom does</th></tr></thead>
+<tbody>
+<tr><th scope="row">The original can’t be saved</th><td>Forwards the log unchanged</td></tr>
+<tr><th scope="row">Shortening would save too little</th><td>Forwards the result unchanged</td></tr>
+<tr><th scope="row">The JSON is invalid</th><td>Leaves it unchanged</td></tr>
+<tr><th scope="row">The optimizer itself fails</th><td>Forwards the original request</td></tr>
+<tr><th scope="row">Another program holds a store file open on Windows</th><td>Retries for up to about 2 seconds, then forwards the log unchanged</td></tr>
+<tr><th scope="row">Another process holds the store’s lock</th><td>Waits up to 5 seconds per original, then forwards the log unchanged</td></tr>
+<tr><th scope="row">A stored original is damaged</th><td>Refuses to return it</td></tr>
+<tr><th scope="row">An original’s expiry can’t be established</th><td>Refuses to return it and keeps the file</td></tr>
+</tbody>
+</table></div>
+<h2 id="limits">Limits of the design</h2>
+<ul>
+<li>The local port has no password. Any program on your machine that can reach it can use the proxy while it runs.</li>
+<li>A reference is an identifier, not a secret. Anyone who can read the storage directory can read the originals.</li>
+<li>The store is meant for a local disk and one machine. Network drives and sudden power loss have not been tested.</li>
+<li>Requests are held in memory while they are checked, up to 32 MiB by default.</li>
+</ul>
+<h2 id="more">Go deeper</h2>
+<ul>
+<li><a href="{{docs}}/ARCHITECTURE.md">Full architecture document</a></li>
+<li><a href="{{docs}}/docs/adr/0002-reversible-optimization.md">Decision record: reversible optimization</a></li>
+<li><a href="{{docs}}/docs/adr/0003-durable-content-storage.md">Decision record: durable storage</a></li>
+<li><a href="{{docs}}/docs/adr/0007-live-tool-result-optimization.md">Decision record: optimizing live requests</a></li>
+</ul>

@@ -1,0 +1,16 @@
+[Skimroom Context Notice]
+This tool output was optimized to reduce context size. The original output is preserved.
+Use the Skimroom MCP tool `retrieve_original` with the reference embedded below if details are required.
+
+$ npm run test:integration
+
+10:42:00 INFO  starting api on port 4010
+10:42:01 INFO  waiting for database at localhost:5432
+[skimroom: 36 of 38 identical lines omitted]
+10:42:38 INFO  waiting for database at localhost:5432
+10:42:39 WARN  database accepted connection after 38 retries
+10:42:40 INFO  running 3 migrations
+10:42:41 ERROR orders.test.ts: expected 201, received 500
+10:42:41 INFO  1 failed, 46 passed
+
+[skimroom: full original retained at skimroom://v1/3c3a2dca30a80b13aba3238973d5997c5e57ed4f612bd106a254db0faae03199]

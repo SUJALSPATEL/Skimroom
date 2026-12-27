@@ -1,0 +1,100 @@
+<!--
+title: Skimroom documentation: commands, options, SDK, MCP
+description: Reference for Skimroom’s commands, tool-output optimization rules and defaults, original-content retrieval over MCP, durable storage, and TypeScript SDK.
+h1: Documentation
+lead: The commands, options, and rules you need day to day. The README holds the complete reference.
+-->
+<h2 id="commands">Commands</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>skimroom doctor</code></th><td>Checks Node.js, your agents, their sign-in, and your storage directory. Changes nothing and calls no provider.</td></tr>
+<tr><th scope="row"><code>skimroom wrap claude</code></th><td>Runs one Claude Code session behind a local proxy. <code>wrap codex</code> and <code>wrap gemini</code> do the same for those agents.</td></tr>
+<tr><th scope="row"><code>skimroom dashboard start</code></th><td>Opens the local activity view on <code>127.0.0.1:7878</code>. <code>status</code> and <code>stop</code> manage it.</td></tr>
+<tr><th scope="row"><code>skimroom mcp serve</code></th><td>Serves stored originals to an MCP client over STDIO. Read-only.</td></tr>
+<tr><th scope="row"><code>skimroom proxy start</code></th><td>Runs the proxy on its own, for the Anthropic API. It does not feed the dashboard yet.</td></tr>
+</tbody>
+</table></div>
+<p>Every command accepts <code>--help</code>.</p>
+<h2 id="optimization">Tool-output optimization</h2>
+<p>Optimization is off unless you pass <code>--optimize-tool-results</code>. Then two strategies may run on large tool output:</p>
+<h3>JSON compaction</h3>
+<p>Removes spaces, tabs, and line breaks that are outside strings. It edits the text and does not rewrite values, so <code>1.50</code> stays <code>1.50</code>, large integers keep their digits, and duplicate keys and key order stay. The original formatting is not kept and cannot be restored.</p>
+<h3>Log compaction</h3>
+<p>Looks for three or more consecutive lines that match once timestamps, durations, and request or trace IDs are ignored. It keeps the first and the last and puts a count between them. Status codes, exit codes, severity levels, and other values must be identical. Lines that look like errors, warnings, or stack traces are never collapsed.</p>
+<p>The exact original is saved first. If that fails, or no storage directory is set, the log is forwarded unchanged.</p>
+<h3>What can be shortened</h3>
+<div class="table"><table>
+<thead><tr><th scope="col">API</th><th scope="col">Content</th></tr></thead>
+<tbody>
+<tr><th scope="row">Anthropic Messages</th><td><code>tool_result</code> content that is a plain string and not marked as an error</td></tr>
+<tr><th scope="row">OpenAI Responses</th><td><code>function_call_output</code> strings and <code>custom_tool_call_output</code> text blocks</td></tr>
+<tr><th scope="row">Gemini</th><td><code>functionResponse.response.output</code> strings</td></tr>
+</tbody>
+</table></div>
+<p>System prompts, your messages, the model’s messages, tool definitions, images, and files are left alone.</p>
+<h2 id="options">Options and defaults</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>--storage-dir</code></th><td>None</td><td>Where originals are kept. Or set <code>SKIMROOM_STORAGE_DIR</code> to an absolute path. In observe-only mode, <code>wrap claude</code> and <code>wrap gemini</code> only accept the variable.</td></tr>
+<tr><th scope="row"><code>--tool-result-strategies</code></th><td>Both</td><td><code>json-compaction</code>, <code>log-compaction</code>, or both, separated by a comma.</td></tr>
+<tr><th scope="row"><code>--tool-result-min-bytes</code></th><td>1,024</td><td>Smaller tool output is not touched.</td></tr>
+<tr><th scope="row"><code>--tool-result-min-savings-bytes</code></th><td>128</td><td>The least a change must save, with Skimroom’s own notice counted in.</td></tr>
+<tr><th scope="row"><code>--tool-result-min-savings-ratio</code></th><td>0.05</td><td>The least it must save as a share of the original.</td></tr>
+<tr><th scope="row"><code>--port</code></th><td>Free port</td><td>The port for a wrapped session. <code>proxy start</code> uses 8787.</td></tr>
+</tbody>
+</table></div>
+<h2 id="prompt-caching">Effect on prompt caching</h2>
+<p>The first request that shortens a result changes the bytes at that point, so a cached prefix that extends past it no longer matches. The same original always produces the same short version, which keeps later requests stable. Skimroom makes no claim about cache savings.</p>
+<h2 id="retrieval">Getting an original back</h2>
+<p>A shortened log carries a reference such as <code>skimroom://v1/3c3a2dca…</code>. In a wrapped session with a storage directory, the agent can use these MCP tools:</p>
+<div class="table"><table>
+<thead><tr><th scope="col">Tool</th><th scope="col">Returns</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>retrieve_original</code></th><td>The original text, 16 KiB at a time by default and 64 KiB at most.</td></tr>
+<tr><th scope="row"><code>inspect_reference</code></th><td>Whether an original is available.</td></tr>
+<tr><th scope="row"><code>storage_statistics</code></th><td>How many originals are stored and their total size.</td></tr>
+</tbody>
+</table></div>
+<p>To connect the server to Claude Code permanently, use the same directory as the proxy:</p>
+<pre data-copy><code>claude mcp add --transport stdio skimroom -- skimroom mcp serve --storage-dir /absolute/path/to/store</code></pre>
+<p>Whether a live model asks for originals when it should has <a href="/faq#live-model">not been tested yet</a>.</p>
+<h2 id="storage">How originals are stored</h2>
+<ul>
+<li>Originals are plain, unencrypted files in your storage directory. Each is checked against its SHA-256 hash when it is read.</li>
+<li>By default the store holds up to 1,000 originals and 64 MiB. Beyond that, the ones used least recently are removed. They have no expiry unless you set one through the SDK.</li>
+<li>An expired original is not returned, but its file stays on disk until something removes it. Expiry is not secure deletion.</li>
+<li>If both copies of the index are damaged, Skimroom cannot know which originals have expired, so it refuses all of them. The files stay on disk.</li>
+</ul>
+<h2 id="sdk">TypeScript SDK</h2>
+<p>The same engine is available as a typed ES module. JSON compaction needs no storage:</p>
+<pre><code>import { optimize } from "skimroom";
+
+const result = await optimize({
+  content: '{\n  "id": 1,\n  "tags": ["a", "b"]\n}',
+  contentType: "json",
+});
+
+result.optimizedContent; // {"id":1,"tags":["a","b"]}
+result.statistics.bytesSaved;</code></pre>
+<p>Log compaction needs somewhere to keep the original:</p>
+<pre><code>import { createSkimroom } from "skimroom";
+
+const skim = createSkimroom({
+  storage: { durable: { directory: "./.skimroom" } },
+});
+const result = await skim.optimize({ content: bigLog, contentType: "log" });
+
+if (result.originalReference) {
+  const { content } = await skim.retrieveOriginal(result.originalReference);
+  // content === bigLog
+}</code></pre>
+<p>There are two more entry points: <code>skimroom/mcp</code> for the MCP server, and <code>skimroom/tokenizers/openai</code> for offline token counts with OpenAI encodings, which needs the optional package <code>gpt-tokenizer</code>.</p>
+<h2 id="more">Complete reference</h2>
+<ul>
+<li><a href="{{docs}}/README.md">README: every option, error, and rule</a></li>
+<li><a href="{{docs}}/docs/dogfooding.md">Observe-only smoke tests, step by step</a></li>
+<li><a href="{{github}}/tree/main/docs/adr">Design decision records</a></li>
+<li><a href="{{issues}}">Issue tracker</a></li>
+</ul>

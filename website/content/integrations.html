@@ -1,0 +1,48 @@
+<!--
+title: Claude Code, Codex, and Gemini CLI with Skimroom
+description: How Skimroom works with Claude Code, Codex CLI, Gemini CLI, and MCP clients: which sign-in methods work, which don’t, and what has been tested so far.
+h1: Integrations
+lead: Three command-line agents, three provider APIs, and any MCP client that speaks STDIO. API keys work. Subscription sign-ins don’t.
+-->
+<h2 id="overview">At a glance</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">Agent</th><th scope="col">Works with</th><th scope="col">Does not work with</th><th scope="col">Tested against</th></tr></thead>
+<tbody>
+<tr><th scope="row">Claude Code</th><td><code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, <code>apiKeyHelper</code></td><td>Claude subscription login. Bedrock, Vertex AI, and Foundry setups.</td><td>The real CLI, with a stand-in for the API</td></tr>
+<tr><th scope="row">Codex CLI</th><td><code>OPENAI_API_KEY</code>, <code>CODEX_API_KEY</code>, an API key stored in Codex</td><td>ChatGPT sign-in, <code>CODEX_ACCESS_TOKEN</code> alone, versions before 0.20.0</td><td>The real CLI, version 0.172.0, with a stand-in for the API</td></tr>
+<tr><th scope="row">Gemini CLI</th><td><code>GEMINI_API_KEY</code></td><td>Google sign-in, Vertex AI, Gemini Code Assist</td><td>A stand-in for the CLI, not the real one</td></tr>
+</tbody>
+</table></div>
+<p>Each wrapper handles one session. It starts a proxy, starts the agent, and cleans up when the agent exits. Your agent’s own settings files are not changed.</p>
+<h2 id="claude-code">Claude Code</h2>
+<pre data-copy><code>skimroom wrap claude</code></pre>
+<p>Skimroom gives Claude Code a different base URL for this session only. Claude Code does not send a subscription login to a custom address, so a Pro or Max login cannot work here. <code>skimroom wrap claude</code> notices this and stops before Claude Code starts. Set an Anthropic API key instead; it is billed separately from your subscription.</p>
+<p>To confirm the route, run <code>/status</code> inside the session. The base URL should be a <code>127.0.0.1</code> address. If you already use your own gateway address, Skimroom refuses to replace it unless you pass <code>--override-base-url</code>.</p>
+<h2 id="codex">Codex CLI</h2>
+<pre data-copy><code>skimroom wrap codex</code></pre>
+<p>Skimroom passes a session-only provider to Codex on the command line and leaves <code>config.toml</code> alone.</p>
+<p><strong>A ChatGPT sign-in does not work yet.</strong> Skimroom passes it through unchanged, but the OpenAI API rejected it in a live test: error 401, missing scope <code>api.responses.write</code>. The session starts with a warning and its requests fail. Use an OpenAI API key, which is billed separately from a ChatGPT plan. A stored sign-in wins over <code>OPENAI_API_KEY</code>, so also point <code>CODEX_HOME</code> at a separate directory.</p>
+<p>Code Mode output is supported too. The whole path was tested with Codex 0.172.0 on Windows. In that test, the original was read back by a separate MCP client and not by Codex.</p>
+<h2 id="gemini-cli">Gemini CLI</h2>
+<pre data-copy><code>skimroom wrap gemini</code></pre>
+<p>This needs <code>GEMINI_API_KEY</code>. The session gets a temporary home directory, so your real Gemini settings are neither read nor changed. It has not been tried with a real, installed Gemini CLI. If you try it, <a href="{{issues}}">please report what happens</a> and include your version.</p>
+<h2 id="mcp">Other MCP clients</h2>
+<p>Any client that can start a STDIO server can read originals from your storage directory:</p>
+<pre data-copy><code>skimroom mcp serve --storage-dir /absolute/path/to/store</code></pre>
+<p>The server only reads. It has no tools for writing, deleting, or searching, and it takes references, never file paths. <a href="/docs#retrieval">The three tools</a></p>
+<h2 id="providers">Provider APIs</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">Provider</th><th scope="col">Requests that are forwarded</th></tr></thead>
+<tbody>
+<tr><th scope="row">Anthropic</th><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td></tr>
+<tr><th scope="row">OpenAI</th><td><code>POST /v1/responses</code>. Not Chat Completions, and not WebSockets.</td></tr>
+<tr><th scope="row">Google Gemini</th><td><code>generateContent</code> and <code>streamGenerateContent</code></td></tr>
+</tbody>
+</table></div>
+<h2 id="not-covered">What is not covered</h2>
+<ul>
+<li>Claude, Codex, and ChatGPT desktop apps</li>
+<li>Editor extensions, such as those for VS Code</li>
+<li>Agent sessions you start without <code>skimroom wrap</code></li>
+</ul>
+<p>These keep talking to their provider directly.</p>

@@ -1,0 +1,182 @@
+[
+  {
+    "id": "log/highly-repetitive",
+    "name": "3,000-line polling loop",
+    "original": 326735,
+    "sent": 2089
+  },
+  {
+    "id": "log/volatile-fields",
+    "name": "Repeats with changing IDs and times",
+    "original": 67269,
+    "sent": 2471
+  },
+  {
+    "id": "log/crlf",
+    "name": "Polling loop, Windows line endings",
+    "original": 16798,
+    "sent": 1794
+  },
+  {
+    "id": "log/diagnostic-fields",
+    "name": "Repeats broken up by errors",
+    "original": 28500,
+    "sent": 3662
+  },
+  {
+    "id": "json/nested-deep",
+    "name": "Deeply nested JSON",
+    "original": 3003,
+    "sent": 920
+  },
+  {
+    "id": "tool/log-repeat-14-lines",
+    "name": "Log with 14 repeated lines",
+    "original": 1049,
+    "sent": 532
+  },
+  {
+    "id": "tool/json-services-just-above-min",
+    "name": "Short service list, JSON",
+    "original": 1048,
+    "sent": 650
+  },
+  {
+    "id": "json/repeated-records",
+    "name": "Records of the same shape",
+    "original": 18015,
+    "sent": 11662
+  },
+  {
+    "id": "json/pretty-nested",
+    "name": "Formatted request body",
+    "original": 2826,
+    "sent": 1917
+  },
+  {
+    "id": "json/repeated-keys",
+    "name": "Array of objects with the same keys",
+    "original": 14504,
+    "sent": 10003
+  },
+  {
+    "id": "json/large-array",
+    "name": "Array of 240 user records",
+    "original": 48263,
+    "sent": 34331
+  },
+  {
+    "id": "log/large-tool-output",
+    "name": "Test-runner output, 60 files",
+    "original": 139616,
+    "sent": 103294
+  },
+  {
+    "id": "log/structured-json",
+    "name": "400 JSON log records",
+    "original": 131359,
+    "sent": 131359
+  },
+  {
+    "id": "log/low-repetition",
+    "name": "450 varied HTTP lines",
+    "original": 76129,
+    "sent": 76129
+  },
+  {
+    "id": "log/stack-traces",
+    "name": "HTTP log with stack traces",
+    "original": 40083,
+    "sent": 40083
+  },
+  {
+    "id": "log/multiline-stack-trace",
+    "name": "Billing log with a Python traceback",
+    "original": 19387,
+    "sent": 19387
+  },
+  {
+    "id": "log/numeric-differences",
+    "name": "Counters that change on each line",
+    "original": 7744,
+    "sent": 7744
+  },
+  {
+    "id": "tool/git-diff",
+    "name": "Git diff",
+    "original": 3181,
+    "sent": 3181
+  },
+  {
+    "id": "tool/csv-rows",
+    "name": "CSV export",
+    "original": 3152,
+    "sent": 3152
+  },
+  {
+    "id": "log/json-mixed-statuses",
+    "name": "JSON access log, mixed statuses",
+    "original": 1663,
+    "sent": 1663
+  },
+  {
+    "id": "json/compact",
+    "name": "Already compact JSON",
+    "original": 544,
+    "sent": 544
+  },
+  {
+    "id": "json/unicode",
+    "name": "Multilingual JSON",
+    "original": 531,
+    "sent": 531
+  },
+  {
+    "id": "tool/json-services-below-min",
+    "name": "Shorter service list, JSON",
+    "original": 416,
+    "sent": 416
+  },
+  {
+    "id": "tool/prose-explanation",
+    "name": "Plain text",
+    "original": 400,
+    "sent": 400
+  },
+  {
+    "id": "tool/log-repeat-4-lines",
+    "name": "Log with 4 repeated lines",
+    "original": 299,
+    "sent": 299
+  },
+  {
+    "id": "json/unicode-escaped",
+    "name": "JSON with \\u escapes",
+    "original": 201,
+    "sent": 201
+  },
+  {
+    "id": "json/escapes",
+    "name": "JSON full of escapes",
+    "original": 184,
+    "sent": 184
+  },
+  {
+    "id": "log/short",
+    "name": "Three-line startup log",
+    "original": 121,
+    "sent": 121
+  },
+  {
+    "id": "json/no-benefit",
+    "name": "Small compact JSON",
+    "original": 91,
+    "sent": 91
+  },
+  {
+    "id": "json/tiny-array",
+    "name": "Three-element array",
+    "original": 17,
+    "sent": 17
+  }
+]
