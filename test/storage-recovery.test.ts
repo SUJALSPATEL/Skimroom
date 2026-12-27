@@ -223,7 +223,6 @@ describe("durable storage: recovery from a killed lock holder", () => {
         ]),
       ]);
       // Neither the lock, nor a guard, nor the crashed write stays behind.
-      expect(await readdir(join(directory, "tmp"))).toEqual([]);
       expect(await readdir(join(directory, "staging"))).toEqual([]);
       expect(await readdir(directory)).not.toContain("store.lock");
     },

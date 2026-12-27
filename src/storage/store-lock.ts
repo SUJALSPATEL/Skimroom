@@ -80,7 +80,7 @@ import { ContentStorageError } from "./content-store.js";
  *   between its ownership check and the `unlink` can still delete one blob that
  *   was stored again in the meantime. An owner can lose its lock because it was
  *   wrongly presumed dead (never one on this host whose PID can be inspected),
- *   because of the gap in the next point, or to alpha.1.
+ *   because of the gap in the next point, or to alpha.1 during the upgrade.
  * - `release()` checks its token and then deletes the lock file, with a gap in
  *   between. A former owner that was wrongly presumed dead and is suspended in
  *   that gap deletes the live lock of the new owner when it continues. A third
@@ -92,10 +92,9 @@ import { ContentStorageError } from "./content-store.js";
  * - Two machines with the same host name that share a store count as one host. A
  *   record of the other machine with a fresh heartbeat, whose PID does not exist
  *   on this one, is taken over at once. alpha.1 does the same.
- * - Skimroom 0.1.0-alpha.1 follows none of this. It can still delete a lock that
- *   was just taken over, and it commits without checking. This version notices
- *   that it lost the lock and starts over, but the moment between the check and
- *   the rename stays open while an alpha.1 process uses the same store.
+ * - Skimroom 0.1.0-alpha.1 follows none of this: it can delete a lock that was just
+ *   taken over, and it commits without checking. It can only do so until the store
+ *   is upgraded; see `store-format.ts`.
  */
 
 /** On-disk lock record. Readers ignore fields they do not know. */
@@ -130,7 +129,10 @@ export interface StoreLockOptions {
   readonly root: string;
   /** For files of this version: drafts, guards, and everything owners stage. */
   readonly stagingDirectory: string;
-  /** Where alpha.1 owners stage; changed only to clear up after one that died. */
+  /**
+   * Where alpha.1 owners stage, in a store that is not upgraded yet; no directory
+   * otherwise. Changed only to clear up after one that died.
+   */
   readonly legacyDirectory: string;
   readonly timeoutMs: number;
   readonly staleMs: number;
@@ -176,6 +178,7 @@ const CREATION_TOLERANCE_MS = 1_000;
 const OWNER_CACHE_MS = 30_000;
 const OWNER_QUERY_TIMEOUT_MS = 10_000;
 const TRANSIENT_ATTEMPTS = 8;
+const MAX_RETRY_DELAY_MS = 70;
 /** Temporary files that only a lock owner creates, in this version and alpha.1. */
 const STAGED_FILE = /^\d+-([0-9a-f]{32})(?:-[0-9a-f]{16})?$/;
 const GUARD_FILE = /^reclaim-([0-9a-f]{32})-\d+$/;
@@ -196,7 +199,7 @@ export function errorMessage(error: unknown): string {
 }
 
 /** Keeps the event loop alive: somebody is awaiting the operation behind it. */
-function pause(ms: number): Promise<void> {
+export function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -204,24 +207,28 @@ function pause(ms: number): Promise<void> {
  * Windows reports these for a moment while another process, or a virus scanner,
  * has the file open, or while a deleted file still has open handles.
  */
-function isTransient(error: unknown): boolean {
+export function isTransient(error: unknown): boolean {
   const code = errorCode(error);
   return code === "EPERM" || code === "EACCES" || code === "EBUSY";
 }
 
-/** Runs a filesystem call again, until `deadline`, when it fails transiently. */
+/**
+ * Runs a filesystem call again when it fails transiently, up to `maxAttempts` times
+ * and until `deadline`. At least one of them must be finite.
+ */
 export async function retryTransient<T>(
   operation: () => Promise<T>,
   deadline = Number.POSITIVE_INFINITY,
+  maxAttempts = TRANSIENT_ATTEMPTS,
 ): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await operation();
     } catch (error) {
-      const delay = 10 * attempt;
+      const delay = Math.min(10 * attempt, MAX_RETRY_DELAY_MS);
       if (
         !isTransient(error) ||
-        attempt >= TRANSIENT_ATTEMPTS ||
+        attempt >= maxAttempts ||
         performance.now() + delay > deadline
       ) {
         throw error;
@@ -237,6 +244,17 @@ async function unlinkIfPresent(path: string, deadline?: number): Promise<boolean
     return true;
   } catch (error) {
     if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/** Empty if the path does not exist or is no directory. */
+async function listDirectory(path: string): Promise<string[]> {
+  try {
+    return await readdir(path);
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return [];
     throw error;
   }
 }
@@ -494,7 +512,7 @@ export class StoreLock {
       this.options.stagingDirectory,
       this.options.legacyDirectory,
     ]) {
-      for (const name of await readdir(directory)) {
+      for (const name of await listDirectory(directory)) {
         const path = join(directory, name);
         const stagedBy = STAGED_FILE.exec(name)?.[1];
         if (stagedBy !== undefined && stagedBy !== token) {

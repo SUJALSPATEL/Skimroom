@@ -1,5 +1,14 @@
-import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -70,12 +79,17 @@ interface RawIndex {
   entries: Record<string, { expiresAt?: number }>;
 }
 
-/** Changes the index the way 0.1.0-alpha.1 does: staged in `tmp/`, no backup. */
+/**
+ * Changes the index the way 0.1.0-alpha.1 does: staged in `tmp/`, no backup. It can
+ * only do that after somebody deleted the format file, which keeps it out.
+ */
 function writeAsAlpha1(directory: string, change: (index: RawIndex) => void): void {
   const path = join(directory, "index.json");
   const { version, entries } = JSON.parse(readFileSync(path, "utf8")) as RawIndex;
   const index = { version, entries };
   change(index);
+  rmSync(join(directory, "tmp"), { recursive: true });
+  mkdirSync(join(directory, "tmp"));
   const staged = join(directory, "tmp", `1-${"a".repeat(32)}`);
   writeFileSync(staged, JSON.stringify(index));
   renameSync(staged, path);
@@ -309,13 +323,50 @@ it("durable storage: an index is intact with an added line break, mark, or field
   }
 });
 
-it("durable storage: a cut-off checksum does not hide intact entries", async () => {
-  for (const missing of [1, 2, 3, 40, 67, 68, 78, 79]) {
-    const { index, directory, store } = setup();
+it("durable storage: takes nothing from a cut-off index without a backup", async () => {
+  // At 79 the checksum is gone and only the end of the entries is left; at 80 they
+  // are cut off too. No entry can prove that its expiry is what was written.
+  for (const missing of [1, 2, 3, 40, 67, 68, 78, 79, 80, 120]) {
+    const { index, directory, store, advance } = setup();
     const { reference } = await store.put("original", { ttlMs: 100 });
     unlinkSync(join(directory, "index.backup.json"));
     writeFileSync(index, readFileSync(index, "utf8").slice(0, -missing));
-    expect((await store.get(reference)).expiresAt, String(missing)).toBe(1_000_100);
+    for (const time of ["before", "after"]) {
+      await expect(
+        store.get(reference),
+        `${String(missing)}, ${time}`,
+      ).rejects.toMatchObject({ name: "ContentExpiryUnknownError" });
+      advance(1_000);
+    }
+    expect(existsSync(blobPath(directory, reference))).toBe(true);
+  }
+});
+
+it("durable storage: an upgraded store does not accept an index without a checksum", async () => {
+  // Damage to an expiry and the checksum together, in every way that leaves an index
+  // that alpha.1 could have written, and with the backup missing or damaged as well.
+  const withoutChecksum = (raw: string) => raw.replace(/,"checksum":"\w+"/, "");
+  for (const change of [
+    withoutChecksum,
+    (raw: string) => withoutChecksum(raw).replace(":1000100", ":9000100"),
+    (raw: string) => withoutChecksum(raw).replace(',"expiresAt":1000100', ""),
+  ]) {
+    for (const damageBackup of [
+      unlinkSync,
+      (path: string) => {
+        writeFileSync(path, change(readFileSync(path, "utf8")));
+      },
+    ]) {
+      const { index, directory, store, open, advance } = setup();
+      const { reference } = await store.put("secret", { ttlMs: 100 });
+      damageBackup(join(directory, "index.backup.json"));
+      writeFileSync(index, change(readFileSync(index, "utf8")));
+      advance(1_000);
+      const refused = { name: "ContentExpiryUnknownError" };
+      await expect(open().get(reference)).rejects.toMatchObject(refused);
+      await open().put("a write must not make the damage look intact");
+      await expect(open().get(reference)).rejects.toMatchObject(refused);
+    }
   }
 });
 
@@ -483,32 +534,6 @@ describe("durable storage: prune() and unlisted originals", () => {
     });
   });
 
-  it("tells that alpha.1 dropped an original even before the next write", async () => {
-    const { directory, store } = setup();
-    const { reference } = await store.put("dropped by alpha.1");
-    writeAsAlpha1(directory, (raw) => {
-      raw.entries = {};
-    });
-    await expect(store.get(reference)).rejects.toMatchObject({
-      name: "ContentExpiryUnknownError",
-    });
-  });
-
-  it("removes what alpha.1 dropped only because it had expired", async () => {
-    const { directory, store, advance } = setup();
-    const { reference, digest } = await store.put("expired", { ttlMs: 50 });
-    await store.put("permanent");
-    advance(1_000);
-    writeAsAlpha1(directory, ({ entries }) => {
-      Reflect.deleteProperty(entries, digest);
-    });
-    await expect(store.get(reference)).rejects.toMatchObject({ code: "not-found" });
-    await store.put("next");
-    expect(damagedCopies(directory)).toEqual([]);
-    expect((await store.prune()).removedOrphanBlobs).toBe(1);
-    expect(existsSync(blobPath(directory, reference))).toBe(false);
-  });
-
   it("keeps an original that alpha.1 extended and then dropped", async () => {
     const { directory, store, advance } = setup();
     const { reference } = await store.put("extended by alpha.1", { ttlMs: 50 });
@@ -534,17 +559,6 @@ describe("durable storage: prune() and unlisted originals", () => {
     advance(1_000);
     expect(await store.prune()).toMatchObject({ removedOrphanBlobs: 0 });
     expect(existsSync(blobPath(directory, reference))).toBe(true);
-  });
-
-  it("keeps its backup usable after removing files from tmp/", async () => {
-    const { directory, index, store } = setup();
-    const { reference } = await store.put("original");
-    const leftover = join(directory, "tmp", `seal-${"0".repeat(16)}`);
-    writeFileSync(leftover, "");
-    await store.put("seals tmp/ with the leftover in it");
-    expect((await store.prune()).removedTemporaryFiles).toBe(1);
-    unlinkSync(index);
-    expect((await store.get(reference)).content).toBe("original");
   });
 
   it("does not mistake a new store, or a crash during its first write, for damage", async () => {
