@@ -651,8 +651,8 @@ All public types live in `src/types.ts` and are exported from the package root.
   non-mutating `has()`.
 - `DurableContentStore`: the same retention semantics persisted under an explicit directory —
   `blobs/<aa>/<sha256>` files written via synced temp file + atomic rename, a versioned
-  `index.json` holding bytes/timestamps/expiry/recency, a `store.lock` with heartbeat and
-  stale-lock recovery for cross-process serialization, and a `tmp/` directory for in-flight
+  `index.json` holding bytes/timestamps/expiry/recency, a `store.lock` for cross-process serialization
+  that is taken over safely from a crashed holder (protocol in `src/storage/store-lock.ts`), and a `tmp/` directory for in-flight
   writes. Extra operations: `initialize()`, `prune()`, `size()`, `bytes()`, and a `directory`
   getter. Construction performs no I/O; the directory is created on first use.
 - Capacity limits for both stores share one validation module: `maxEntries` (positive),

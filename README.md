@@ -199,9 +199,15 @@ originals do not survive process exit.
 - **Durability.** Blobs and the index are written to a temporary file, flushed with `fsync`,
   and atomically renamed into place, so a crash leaves either the old or the new state. Reads
   verify the SHA-256 digest of the bytes against the reference.
-- **Concurrency.** Writers serialize through a lock file with a heartbeat and stale-lock
-  recovery; readers are lock-free and update recency best-effort. Two instances, or two
-  processes, can share one directory.
+- **Concurrency.** Writers serialize through a lock file with a heartbeat; readers are lock-free
+  and update recency best-effort. Two instances, or two processes, can share one directory. If a
+  writer on the same machine dies, the next one takes over at once. A writer that is only slow
+  keeps the lock, so a process that hangs blocks other writers until it exits.
+- **Damaged index.** Valid entries are kept, and the damaged file is copied to
+  `index.damaged-<hash>.json`. Originals it no longer lists can still be retrieved by reference, and
+  `prune()` keeps them until you delete those copies.
+- **Upgrading from 0.1.0-alpha.1.** Existing stores work unchanged. Restart every Skimroom process
+  that uses the store: one still running alpha.1 can lose writes when a process crashes.
 - **Retention and deletion.** Configure `maxEntries`, `maxBytes`, `maxEntryBytes`, and
   `defaultTtlMs`; LRU eviction and TTL expiry are persisted. Expired or orphaned data is
   removed lazily on access and explicitly via `store.prune()`; `store.clear()` deletes

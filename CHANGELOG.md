@@ -10,8 +10,25 @@
 - **JSON compaction** now removes only insignificant whitespace. In alpha.1, when optimization was
   switched on, it could drop duplicate keys, change how numbers were written, and reorder keys that
   look like integers.
+- **The rest of an optimized request** is now forwarded byte-for-byte. In alpha.1, optimizing one tool
+  result rewrote the whole request, which could change other JSON in it in the same ways.
 - **Durable storage:** recovering after a process crashed while holding the store's lock no longer
-  loses writes that had already been acknowledged.
+  loses writes that had already been acknowledged. A damaged index entry no longer discards the
+  other entries, and originals a damaged index no longer lists can still be retrieved.
+
+### Changed
+
+- `retrieve_original` no longer returns `structuredContent`. It returns two text blocks: the metadata
+  as JSON, then exactly the original text. Clients that read `structuredContent` must parse the first
+  block instead.
+- One very large integer in a request no longer turns off optimization for the whole request.
+- Compact JSON with `\uXXXX` escapes is no longer shortened, because that meant rewriting its text.
+- `prune()` can report `preservedBlobs`: originals it kept because the index was damaged.
+
+### Upgrading
+
+- Restart every Skimroom process that shares a storage directory. One still running alpha.1 can lose
+  writes when a process crashes.
 
 ## 0.1.0-alpha.1
 

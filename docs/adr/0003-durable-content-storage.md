@@ -174,3 +174,19 @@ the write path), and the index stays ~214 bytes per entry with linear growth.
 not justified by these measurements at the supported default scale; it remains an internal
 option behind the unchanged `ContentStore` interface if a concrete use case ever requires
 durable stores with tens of thousands of live entries and low write/read latency.
+
+## Amendment (0.1.0-alpha.2): crash recovery and index damage
+
+This replaces the lock takeover and corrupt-index behaviour described above.
+
+- **Takeover.** Deleting a stale lock could delete the lock another process had just taken, so two
+  writers ran at once and overwrote each other's index. An abandoned lock is now replaced only under
+  an exclusive guard, and every commit fails if its writer has lost the lock, so it starts over. The
+  protocol and its remaining window are documented in `src/storage/store-lock.ts`.
+- **Who counts as abandoned.** A holder on this host must be proven dead: its PID is gone, or was
+  given to a newer process. Only holders that cannot be checked are judged by their heartbeat.
+- **Index damage.** Valid entries are kept, the damaged file is copied to
+  `index.damaged-<hash>.json`, and unlisted originals stay retrievable and are not pruned. References
+  issued before the damage are no longer lost.
+- **Compatibility.** The index format is unchanged. A process still running 0.1.0-alpha.1 does not
+  follow the protocol and can still lose writes during crash recovery.
