@@ -2,7 +2,7 @@
 export const release = {
   version: "0.1.0-alpha.2",
   /** Set to true once this version is on npm. Until then, the pages say so. */
-  onNpm: false,
+  onNpm: true,
   /** What `npm install skimroom@alpha` installs while `onNpm` is false. */
   previous: "0.1.0-alpha.1",
 };

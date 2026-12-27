@@ -44,7 +44,7 @@ lead: Five minutes, ending with one observe-only session. Requests are forwarded
 <h2 id="upgrade">Upgrade from 0.1.0-alpha.1</h2>
 <ol>
 <li>Close every agent session, MCP server, proxy, and dashboard that runs the old version.</li>
-<li>Install the new version, also in projects that have their own copy.</li>
+<li>Install the new version with <code>npm install -g skimroom@alpha</code>, and update projects that have their own copy. <code>skimroom --version</code> should then print <code>{{version}}</code>.</li>
 <li>Run <code>skimroom doctor</code>. It warns while your storage directory is not upgraded.</li>
 <li>Carry on as usual. The first log that is stored or fetched upgrades the directory, and existing originals are kept.</li>
 </ol>
