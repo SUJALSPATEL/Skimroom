@@ -1,37 +1,52 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
+import fsPromises, { readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   StoreLock,
   StoreLockLostError,
+  type OwnerState,
   type StoreLockOptions,
 } from "../src/storage/store-lock.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const roots: string[] = [];
+/** Runs instead of deleting the given path. */
+const onUnlink = new Map<string, () => Promise<void>>();
+const realUnlink = fsPromises.unlink;
+
+beforeAll(() => {
+  fsPromises.unlink = (path) => onUnlink.get(String(path))?.() ?? realUnlink(path);
+  syncBuiltinESMExports();
+});
 
 // Tests run concurrently: most of them wait for a silent owner to be confirmed.
 const CONCURRENT = { concurrent: true, timeout: 40_000 };
 
 afterAll(() => {
+  fsPromises.unlink = realUnlink;
+  syncBuiltinESMExports();
+  expect(unexpectedInspections).toEqual([]);
   for (const root of roots.splice(0)) {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
+const unexpectedInspections: number[] = [];
+
 /** Pass `realInspection` to use the store's own way of inspecting a PID. */
 function setup(options: Partial<StoreLockOptions> = {}, realInspection = false) {
-  const root = mkdtempSync(join(tmpdir(), "skimroom-lock-"));
+  const root = options.root ?? mkdtempSync(join(tmpdir(), "skimroom-lock-"));
   roots.push(root);
   const tmpDirectory = join(root, "tmp");
-  mkdirSync(tmpDirectory);
+  mkdirSync(tmpDirectory, { recursive: true });
   const path = join(root, "store.lock");
   const lock = new StoreLock({
     root,
@@ -40,7 +55,12 @@ function setup(options: Partial<StoreLockOptions> = {}, realInspection = false) 
     staleMs: MINUTE,
     ...(realInspection
       ? {}
-      : { inspectOwner: () => Promise.reject(new Error("unexpected inspection")) }),
+      : {
+          inspectOwner: (pid: number) => {
+            unexpectedInspections.push(pid);
+            return Promise.resolve("unknown" as const);
+          },
+        }),
     ...options,
   });
   return { path, tmpDirectory, lock };
@@ -235,5 +255,101 @@ describe("store lock: takeover and ownership", CONCURRENT, () => {
       heartbeatAt: expect.any(Number) as number,
     });
     await held.release();
+  });
+});
+
+describe("store lock: releasing a lock that cannot be deleted", CONCURRENT, () => {
+  function undeletable(path: string): void {
+    onUnlink.set(path, () =>
+      Promise.reject(Object.assign(new Error("EBUSY: injected"), { code: "EBUSY" })),
+    );
+  }
+
+  it("marks it so that every version reads it as abandoned", async () => {
+    const context = setup();
+    const held = await context.lock.acquire();
+    const before = await readFile(context.path, "utf8");
+    undeletable(context.path);
+    await held.release();
+
+    const marked = await readFile(context.path, "utf8");
+    expect(marked).toHaveLength(before.length);
+    // alpha.1 parses the same fields and compares the heartbeat with the clock.
+    expect(JSON.parse(marked)).toEqual({
+      ...(JSON.parse(before) as object),
+      heartbeatAt: 0,
+    });
+    await expect(held.assertOwned()).rejects.toThrow(StoreLockLostError);
+
+    onUnlink.delete(context.path);
+    const other = setup({ root: join(context.path, "..") });
+    await (await other.lock.acquire({ timeoutMs: 0 })).release();
+  });
+
+  it("never marks the lock of a process that took over in the meantime", async () => {
+    const { path, lock } = setup();
+    const held = await lock.acquire();
+    const successor = record({ token: "successor" });
+    // Between the ownership check and the failing delete, the lock changes hands.
+    onUnlink.set(path, async () => {
+      await writeFile(path, successor);
+      throw Object.assign(new Error("EBUSY: injected"), { code: "EBUSY" });
+    });
+    await held.release();
+    expect(await readFile(path, "utf8")).toBe(successor);
+  });
+
+  it("waits until a record torn while marking it is old", async () => {
+    const context = setup();
+    const torn = record().replace(/"heartbeatAt":\d{4}/, '"heartbeatAt":0   ');
+    expect(() => JSON.parse(torn) as unknown).toThrow();
+    await writeFile(context.path, torn);
+    await expectKept(context);
+    const old = new Date(Date.now() - 2 * MINUTE);
+    await utimes(context.path, old, old);
+    await expectTakenOver(context);
+  });
+});
+
+describe("store lock: one deadline for everything", CONCURRENT, () => {
+  it("does not wait for a slow inspection, but uses its answer later", async () => {
+    let answer: (state: OwnerState) => void = () => undefined;
+    // Not a mock: those are shared state, and these tests run concurrently.
+    let inspections = 0;
+    const inspectOwner = () => {
+      inspections += 1;
+      return new Promise<OwnerState>((resolve) => (answer = resolve));
+    };
+    const context = setup({ inspectOwner });
+    await writeFile(context.path, record({ heartbeatAt: Date.now() - 2 * MINUTE }));
+
+    // Together these waits confirm that the owner is silent, but each one is too
+    // short for the inspection. That is no reason to take the lock.
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const startedAt = performance.now();
+      const waiting = context.lock.acquire({ timeoutMs: 400 });
+      await expect(waiting).rejects.toThrow(/Timed out after 400 ms/);
+      expect(performance.now() - startedAt).toBeLessThan(5_000);
+    }
+    expect(inspections).toBe(1);
+
+    answer("gone");
+    const held = await context.lock.acquire({ timeoutMs: 400 });
+    await held.release();
+    expect(inspections).toBe(1);
+  });
+
+  it("does not remember an inspection that ran out of time", async () => {
+    let inspections = 0;
+    const inspectOwner = () => {
+      inspections += 1;
+      return inspections === 1
+        ? Promise.reject<OwnerState>(new Error("out of time"))
+        : Promise.resolve<OwnerState>("gone");
+    };
+    const context = setup({ inspectOwner });
+    await writeFile(context.path, record({ heartbeatAt: Date.now() - 2 * MINUTE }));
+    await expectTakenOver(context);
+    expect(inspections).toBe(2);
   });
 });

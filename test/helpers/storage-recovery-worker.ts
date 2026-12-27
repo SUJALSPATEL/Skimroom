@@ -29,6 +29,12 @@ export interface RecoveryWorkerConfig {
    * - `index-commit`: just before the new index replaces the old one.
    */
   readonly pauseAt?: "lock-read" | "index-commit";
+  /** Every attempt to delete the lock fails, as if another program had it open. */
+  readonly lockUndeletable?: boolean;
+  /** So many attempts to write into the existing lock file fail as well. */
+  readonly failedLockWrites?: number;
+  /** Stay alive and idle after the last write until the test ends. */
+  readonly stayAlive?: boolean;
   readonly lockTimeoutMs?: number;
   readonly staleLockMs?: number;
 }
@@ -86,6 +92,25 @@ patched.rename = async (from, to) => {
   }
   return realRename(from, to);
 };
+const realUnlink = patched.unlink as AsyncFunction;
+const realOpen = patched.open as AsyncFunction;
+let failingWrites = config.failedLockWrites ?? 0;
+function busy(): Error {
+  return Object.assign(new Error("EBUSY: injected"), { code: "EBUSY" });
+}
+patched.unlink = async (path) => {
+  if (config.lockUndeletable === true && basename(String(path)) === "store.lock") {
+    throw busy();
+  }
+  return realUnlink(path);
+};
+patched.open = async (path, flags, ...rest) => {
+  if (failingWrites > 0 && flags === "r+" && basename(String(path)) === "store.lock") {
+    failingWrites -= 1;
+    throw busy();
+  }
+  return realOpen(path, flags, ...rest);
+};
 syncBuiltinESMExports();
 
 const { DurableContentStore: Store } = (await import(
@@ -108,4 +133,8 @@ for (const content of config.contents) {
     send({ type: "failed", content, message: String(error) });
   }
 }
-process.disconnect();
+if (config.stayAlive === true) {
+  process.channel?.ref();
+} else {
+  process.disconnect();
+}

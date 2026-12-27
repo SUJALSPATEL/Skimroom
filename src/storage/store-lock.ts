@@ -11,9 +11,9 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import type { Socket } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
 import { ContentStorageError } from "./content-store.js";
 
@@ -47,12 +47,20 @@ import { ContentStorageError } from "./content-store.js";
  * Tokens are never reused, so a process that wakes up late and wins an obsolete
  * guard fails step 2.
  *
+ * Releasing
+ * ---------
+ * The owner deletes the lock. If that keeps failing, because another program has
+ * the file open, the owner marks it as released through a handle on which it has
+ * checked its token, and anybody may take the lock over at once. If marking fails
+ * too, the owner tries again in the background until it works or it exits. Until
+ * then the lock stays held, and others time out: that is the only safe answer.
+ *
  * What counts as abandoned
  * ------------------------
- * On this host the owner must be proven dead: its PID is gone, is a zombie, or
- * belongs to a process created after the last heartbeat (PID reuse). A process
- * that is alive keeps its lock however slow it is. Only when nothing can be
- * proven (another host or container, an unreadable record, a PID that cannot be
+ * A lock marked as released is. Otherwise an owner on this host must be proven
+ * dead: its PID is gone, is a zombie, or belongs to a process created after the
+ * last heartbeat (PID reuse). A process that is alive keeps its lock however slow
+ * it is. Only when nothing can be proven (another host or container, an unreadable record, a PID that cannot be
  * inspected) does a missing heartbeat decide, and that can be wrong: the owner
  * may be suspended and come back.
  *
@@ -68,10 +76,22 @@ import { ContentStorageError } from "./content-store.js";
  *
  * What is left
  * ------------
- * - Deleting a blob cannot be staged. A former owner that was wrongly presumed
- *   dead (never one on this host whose PID can be inspected) and that was
- *   suspended exactly between its ownership check and the `unlink` can still
- *   delete one blob that was stored again in the meantime.
+ * - Deleting a blob cannot be staged. A process that loses its lock exactly
+ *   between its ownership check and the `unlink` can still delete one blob that
+ *   was stored again in the meantime. An owner can lose its lock because it was
+ *   wrongly presumed dead (never one on this host whose PID can be inspected),
+ *   because of the gap in the next point, or to alpha.1.
+ * - `release()` checks its token and then deletes the lock file, with a gap in
+ *   between. A former owner that was wrongly presumed dead and is suspended in
+ *   that gap deletes the live lock of the new owner when it continues. A third
+ *   process can then acquire the lock while the second still works. The index
+ *   stays protected by staging, as described above. That the second owner, which
+ *   was never presumed dead itself, can now hit the blob window of the previous
+ *   point follows from reasoning; no test covers it. Marking a lock as released
+ *   does not have this gap.
+ * - Two machines with the same host name that share a store count as one host. A
+ *   record of the other machine with a fresh heartbeat, whose PID does not exist
+ *   on this one, is taken over at once. alpha.1 does the same.
  * - Skimroom 0.1.0-alpha.1 follows none of this. It can still delete a lock that
  *   was just taken over, and it commits without checking. This version notices
  *   that it lost the lock and starts over, but the moment between the check and
@@ -103,13 +123,16 @@ interface Observation {
 /** Whether the process now using a PID is the one that wrote a lock record. */
 export type OwnerState = "running" | "gone" | "unknown";
 
+/** Resolves with an answer worth remembering; rejects if there was no time for one. */
+export type InspectOwner = (pid: number, heartbeatAt: number) => Promise<OwnerState>;
+
 export interface StoreLockOptions {
   readonly root: string;
   readonly tmpDirectory: string;
   readonly timeoutMs: number;
   readonly staleMs: number;
   /** Overrides how a PID in use is inspected. For tests. */
-  readonly inspectOwner?: (pid: number, heartbeatAt: number) => Promise<OwnerState>;
+  readonly inspectOwner?: InspectOwner;
 }
 
 export interface AcquireOptions {
@@ -129,6 +152,12 @@ export class StoreLockLostError extends ContentStorageError {
 }
 
 const LOCK_FILE = "store.lock";
+/**
+ * Heartbeat of a lock whose owner is done but could not delete the file. Every
+ * version reads it as abandoned; alpha.1 sees a heartbeat that is decades old.
+ */
+const RELEASED_HEARTBEAT = 0;
+const MAX_RELEASE_RETRY_MS = 5_000;
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const INITIAL_POLL_MS = 5;
 const MAX_POLL_MS = 50;
@@ -148,7 +177,7 @@ const TRANSIENT_ATTEMPTS = 8;
 const STAGED_FILE = /^\d+-([0-9a-f]{32})(?:-[0-9a-f]{16})?$/;
 const GUARD_FILE = /^reclaim-([0-9a-f]{32})-\d+$/;
 
-/** Tokens this process failed to release: abandoned although we are alive. */
+/** Tokens this process gave up but could not mark as released yet. */
 const unreleasedTokens = new Set<string>();
 
 export function errorCode(error: unknown): string | undefined {
@@ -177,21 +206,31 @@ function isTransient(error: unknown): boolean {
   return code === "EPERM" || code === "EACCES" || code === "EBUSY";
 }
 
-/** Runs a filesystem call again when it fails for a transient reason. */
-export async function retryTransient<T>(operation: () => Promise<T>): Promise<T> {
+/** Runs a filesystem call again, until `deadline`, when it fails transiently. */
+export async function retryTransient<T>(
+  operation: () => Promise<T>,
+  deadline = Number.POSITIVE_INFINITY,
+): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await operation();
     } catch (error) {
-      if (!isTransient(error) || attempt >= TRANSIENT_ATTEMPTS) throw error;
-      await pause(10 * attempt);
+      const delay = 10 * attempt;
+      if (
+        !isTransient(error) ||
+        attempt >= TRANSIENT_ATTEMPTS ||
+        performance.now() + delay > deadline
+      ) {
+        throw error;
+      }
+      await pause(delay);
     }
   }
 }
 
-async function unlinkIfPresent(path: string): Promise<boolean> {
+async function unlinkIfPresent(path: string, deadline?: number): Promise<boolean> {
   try {
-    await retryTransient(() => unlink(path));
+    await retryTransient(() => unlink(path), deadline);
     return true;
   } catch (error) {
     if (errorCode(error) === "ENOENT") return false;
@@ -237,62 +276,104 @@ export class HeldLock {
 
   /** Must directly precede every destructive step; see the protocol above. */
   async assertOwned(): Promise<void> {
-    let raw: string;
+    let owned: boolean;
     try {
-      raw = await retryTransient(() => readFile(this.path, "utf8"));
+      owned = await retryTransient(() => this.isOwned());
     } catch (error) {
-      if (errorCode(error) === "ENOENT") throw new StoreLockLostError();
       throw new ContentStorageError(
         `Cannot verify the storage lock: ${errorMessage(error)}`,
         error,
       );
     }
-    if (parseLockRecord(raw)?.token !== this.token) throw new StoreLockLostError();
+    if (!owned) throw new StoreLockLostError();
   }
 
   async release(): Promise<void> {
     clearInterval(this.heartbeat);
     await this.beating;
     try {
-      await this.assertOwned();
-      await unlinkIfPresent(this.path);
+      // Checked again before every attempt, to keep the gap between them short.
+      await retryTransient(async () => {
+        if (await this.isOwned()) await unlink(this.path);
+      });
+    } catch {
+      await relinquish(this.path, this.token, this.scope);
+    }
+  }
+
+  private async isOwned(): Promise<boolean> {
+    try {
+      const record = parseLockRecord(await readFile(this.path, "utf8"));
+      return record?.token === this.token && record.heartbeatAt !== RELEASED_HEARTBEAT;
     } catch (error) {
-      // Our next attempt to lock this store clears it; other processes can do so
-      // once this one has exited.
-      if (!(error instanceof StoreLockLostError)) unreleasedTokens.add(this.token);
+      if (errorCode(error) === "ENOENT") return false;
+      throw error;
     }
   }
 
   private async beat(): Promise<void> {
     try {
-      const handle = await open(this.path, "r+");
-      try {
-        // The handle stays bound to the file whose token was checked. Replacing
-        // the path instead could overwrite the lock of a process that took over.
-        const current = await handle.readFile("utf8");
-        const next = lockRecord(this.token, this.scope);
-        if (
-          parseLockRecord(current)?.token === this.token &&
-          current.length === next.length
-        ) {
-          await handle.write(next, 0, "utf8");
-        }
-      } finally {
-        await handle.close();
-      }
+      await rewriteOwnRecord(this.path, this.token, lockRecord(this.token, this.scope));
     } catch {
       // The next beat tries again.
     }
   }
 }
 
+/**
+ * Replaces the content of a lock or guard file if it still holds `token`. The
+ * handle stays bound to the file whose token was checked, so this never touches
+ * the record of a process that has taken over: that one is a different file.
+ */
+async function rewriteOwnRecord(
+  path: string,
+  token: string,
+  next: string,
+): Promise<void> {
+  const handle = await open(path, "r+");
+  try {
+    const current = await handle.readFile("utf8");
+    if (parseLockRecord(current)?.token === token && current.length === next.length) {
+      await handle.write(next, 0, "utf8");
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Gives up a file that could not be deleted, by marking it as released. Until
+ * that works it is tried again in the background, for as long as this process
+ * runs but without keeping it running; after its exit the PID is dead instead.
+ * It never deletes the path: by then the file there may belong to somebody else.
+ */
+async function relinquish(
+  path: string,
+  token: string,
+  scope: string,
+  retryMs = 100,
+): Promise<void> {
+  try {
+    await rewriteOwnRecord(path, token, lockRecord(token, scope, RELEASED_HEARTBEAT));
+    unreleasedTokens.delete(token);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") {
+      unreleasedTokens.delete(token);
+      return;
+    }
+    // This process may already take the file over; others have to wait.
+    unreleasedTokens.add(token);
+    const nextRetryMs = Math.min(retryMs * 2, MAX_RELEASE_RETRY_MS);
+    setTimeout(() => {
+      void relinquish(path, token, scope, nextRetryMs);
+    }, retryMs).unref();
+  }
+}
+
 /** Acquires, and when necessary takes over, the lock of one store directory. */
 export class StoreLock {
   private readonly path: string;
-  private readonly inspectOwner: (
-    pid: number,
-    heartbeatAt: number,
-  ) => Promise<OwnerState>;
+  private readonly inspector: OwnerInspector;
   private readonly unchangedSince = new Map<
     string,
     { readonly fingerprint: string; readonly since: number }
@@ -302,12 +383,21 @@ export class StoreLock {
 
   constructor(private readonly options: StoreLockOptions) {
     this.path = join(options.root, LOCK_FILE);
-    this.inspectOwner = options.inspectOwner ?? inspectOwner;
+    this.inspector =
+      options.inspectOwner === undefined
+        ? sharedInspector
+        : new OwnerInspector(options.inspectOwner);
   }
 
+  /**
+   * Waits at most the timeout for everything together: polling, inspecting an
+   * owner and taking over. Single filesystem calls cannot be interrupted, and the
+   * attempt under way at the deadline still cleans up after itself.
+   */
   async acquire(options: AcquireOptions = {}): Promise<HeldLock> {
     const timeoutMs = options.timeoutMs ?? this.options.timeoutMs;
     const startedAt = this.waitingSince(options.requestedAt);
+    const deadline = startedAt + timeoutMs;
     const token = randomBytes(16).toString("hex");
     const scope = await processScope();
     let delay = INITIAL_POLL_MS;
@@ -318,9 +408,9 @@ export class StoreLock {
         const acquired =
           seen === undefined
             ? await this.createExclusively(this.path, lockRecord(token, scope))
-            : (await this.isAbandoned(seen, scope)) &&
-              (await this.takeOver(seen, token, scope));
-        if (acquired) return await this.enter(token, scope);
+            : (await this.isAbandoned(seen, scope, deadline)) &&
+              (await this.takeOver(seen, token, scope, deadline));
+        if (acquired) return await this.enter(token, scope, deadline);
       } catch (error) {
         if (!isTransient(error)) {
           if (error instanceof ContentStorageError) throw error;
@@ -332,7 +422,7 @@ export class StoreLock {
         blockedBy = error;
       }
       const now = performance.now();
-      if (now - startedAt >= timeoutMs) {
+      if (now >= deadline) {
         if (options.timeoutMs === undefined) {
           this.timedOut = { from: startedAt, to: now };
         }
@@ -342,7 +432,7 @@ export class StoreLock {
           blockedBy,
         );
       }
-      await pause(delay);
+      await pause(Math.min(delay, deadline - now));
       delay = Math.min(delay * 2, MAX_POLL_MS);
     }
   }
@@ -363,12 +453,12 @@ export class StoreLock {
   }
 
   /** Finishes an acquisition by cutting off every former owner. */
-  private async enter(token: string, scope: string): Promise<HeldLock> {
+  private async enter(token: string, scope: string, deadline: number): Promise<HeldLock> {
     this.unchangedSince.clear();
     let swept = 0;
     let failure: unknown;
     try {
-      swept = await this.sweepFormerOwners(token);
+      swept = await this.sweepFormerOwners(token, deadline);
     } catch (error) {
       failure = error;
     }
@@ -395,18 +485,20 @@ export class StoreLock {
   }
 
   /** Must complete before the new owner reads any state; see the protocol above. */
-  private async sweepFormerOwners(token: string): Promise<number> {
+  private async sweepFormerOwners(token: string, deadline: number): Promise<number> {
     let swept = 0;
     for (const name of await readdir(this.options.tmpDirectory)) {
       const path = join(this.options.tmpDirectory, name);
       const stagedBy = STAGED_FILE.exec(name)?.[1];
       if (stagedBy !== undefined && stagedBy !== token) {
         const info = await lstat(path).catch(() => undefined);
-        if (info?.isFile() === true && (await unlinkIfPresent(path))) swept += 1;
+        if (info?.isFile() === true && (await unlinkIfPresent(path, deadline))) {
+          swept += 1;
+        }
       }
       const guardFor = GUARD_FILE.exec(name)?.[1];
       if (guardFor !== undefined && guardFor !== tokenKey(token)) {
-        await unlinkIfPresent(path).catch(() => undefined);
+        await unlinkIfPresent(path, deadline).catch(() => undefined);
       }
     }
     return swept;
@@ -417,8 +509,9 @@ export class StoreLock {
     seen: Observation,
     token: string,
     scope: string,
+    deadline: number,
   ): Promise<boolean> {
-    const guard = await this.claimGuard(seen.key, scope);
+    const guard = await this.claimGuard(seen.key, scope, deadline);
     if (guard === undefined) return false;
     const replacement = join(this.options.tmpDirectory, `lock-${token}`);
     try {
@@ -427,25 +520,33 @@ export class StoreLock {
         if ((await this.observe(this.path))?.key !== seen.key) return false;
         await rename(replacement, this.path);
         return true;
-      });
+      }, deadline);
     } finally {
       await unlinkIfPresent(replacement).catch(() => undefined);
-      await unlinkIfPresent(guard).catch(() => undefined);
+      await unlinkIfPresent(guard.path).catch(() =>
+        relinquish(guard.path, guard.token, scope),
+      );
     }
   }
 
   /** The sole right to replace the lock identified by `key`, or undefined. */
-  private async claimGuard(key: string, scope: string): Promise<string | undefined> {
+  private async claimGuard(
+    key: string,
+    scope: string,
+    deadline: number,
+  ): Promise<{ readonly path: string; readonly token: string } | undefined> {
     for (let generation = 0; ; generation += 1) {
       const path = join(
         this.options.tmpDirectory,
         `reclaim-${key}-${String(generation)}`,
       );
-      const record = lockRecord(randomBytes(16).toString("hex"), scope);
-      if (await this.createExclusively(path, record)) return path;
+      const token = randomBytes(16).toString("hex");
+      if (await this.createExclusively(path, lockRecord(token, scope))) {
+        return { path, token };
+      }
       const holder = await this.observe(path);
       // Never step over a guard whose owner may still act.
-      if (holder === undefined || !(await this.isAbandoned(holder, scope))) {
+      if (holder === undefined || !(await this.isAbandoned(holder, scope, deadline))) {
         return undefined;
       }
     }
@@ -512,7 +613,11 @@ export class StoreLock {
     }
   }
 
-  private async isAbandoned(seen: Observation, scope: string): Promise<boolean> {
+  private async isAbandoned(
+    seen: Observation,
+    scope: string,
+    deadline: number,
+  ): Promise<boolean> {
     const { record } = seen;
     const silentFor = this.unchangedFor(seen);
     const age = Date.now() - (record?.heartbeatAt ?? seen.modifiedAt);
@@ -522,12 +627,13 @@ export class StoreLock {
       (age > limit && silentFor >= Math.min(CONFIRM_STALE_MS, this.options.staleMs));
 
     if (record !== undefined) {
+      if (record.heartbeatAt === RELEASED_HEARTBEAT) return true;
       if (unreleasedTokens.has(record.token)) return true;
       // Records without a scope come from alpha.1, which compared only the host.
       if (record.host === hostname() && (record.scope ?? scope) === scope) {
         if (!isProcessAlive(record.pid)) return true;
         if (!isSilent(this.options.staleMs)) return false;
-        const owner = await this.inspectOwner(record.pid, record.heartbeatAt);
+        const owner = await this.inspector.ask(record.pid, record.heartbeatAt, deadline);
         if (owner !== "unknown") return owner === "gone";
         return isSilent(this.options.staleMs * UNKNOWN_OWNER_FACTOR);
       }
@@ -545,15 +651,21 @@ export class StoreLock {
   }
 }
 
-function lockRecord(token: string, scope: string): string {
+function lockRecord(token: string, scope: string, heartbeatAt = Date.now()): string {
   const record: LockRecord = {
     pid: process.pid,
     host: hostname(),
     token,
-    heartbeatAt: Date.now(),
+    heartbeatAt,
     scope,
   };
-  return JSON.stringify(record);
+  // Padded with JSON whitespace, so rewriting a record never changes its length. A
+  // record torn by a crash halfway is unreadable and handled like any other.
+  const digits = String(heartbeatAt);
+  return JSON.stringify(record).replace(
+    `"heartbeatAt":${digits}`,
+    `"heartbeatAt":${digits.padEnd(13)}`,
+  );
 }
 
 function parseLockRecord(raw: string): LockRecord | undefined {
@@ -612,7 +724,56 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-const ownerCache = new Map<string, { readonly state: OwnerState; readonly at: number }>();
+/**
+ * Asks about owners without making anybody wait past their deadline. An
+ * inspection continues in the background after a caller gave up on it, so even
+ * repeated short waits get an answer in the end.
+ */
+class OwnerInspector {
+  private readonly pending = new Map<string, Promise<OwnerState>>();
+  private answer:
+    { readonly key: string; readonly state: OwnerState; readonly at: number } | undefined;
+
+  constructor(private readonly inspect: InspectOwner) {}
+
+  async ask(pid: number, heartbeatAt: number, deadline: number): Promise<OwnerState> {
+    const key = `${String(pid)}:${String(heartbeatAt)}`;
+    if (this.answer?.key === key && performance.now() - this.answer.at < OWNER_CACHE_MS) {
+      return this.answer.state;
+    }
+    let inspection = this.pending.get(key);
+    if (inspection === undefined) {
+      inspection = this.start(key, pid, heartbeatAt);
+      this.pending.set(key, inspection);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const cutShort = new Promise<OwnerState>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, deadline - performance.now()), "unknown");
+    });
+    try {
+      return await Promise.race([inspection, cutShort]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async start(
+    key: string,
+    pid: number,
+    heartbeatAt: number,
+  ): Promise<OwnerState> {
+    try {
+      const state = await this.inspect(pid, heartbeatAt);
+      this.answer = { key, state, at: performance.now() };
+      return state;
+    } catch {
+      // It ran out of time, which says nothing about the owner: ask again later.
+      return "unknown";
+    } finally {
+      this.pending.delete(key);
+    }
+  }
+}
 
 /**
  * Tells a silent owner from an unrelated process that was given its PID. The
@@ -620,28 +781,48 @@ const ownerCache = new Map<string, { readonly state: OwnerState; readonly at: nu
  * reused after that, so comparing with the creation time decides it.
  */
 async function inspectOwner(pid: number, heartbeatAt: number): Promise<OwnerState> {
-  const key = `${String(pid)}:${String(heartbeatAt)}`;
-  const known = ownerCache.get(key);
-  if (known !== undefined && performance.now() - known.at < OWNER_CACHE_MS) {
-    return known.state;
-  }
-  let state: OwnerState = "unknown";
+  let createdAt: number | "exited";
   try {
-    const createdAt = await processCreatedAt(pid);
-    if (createdAt === "exited" || createdAt > heartbeatAt + CREATION_TOLERANCE_MS) {
-      state = "gone";
-    } else if (createdAt <= heartbeatAt) {
-      state = "running";
-    }
-  } catch {
+    createdAt = await processCreatedAt(pid);
+  } catch (error) {
+    if (error instanceof QueryTimeoutError) throw error;
     // Inspection is not possible here.
+    return "unknown";
   }
-  ownerCache.clear();
-  ownerCache.set(key, { state, at: performance.now() });
-  return state;
+  if (createdAt === "exited" || createdAt > heartbeatAt + CREATION_TOLERANCE_MS) {
+    return "gone";
+  }
+  return createdAt <= heartbeatAt ? "running" : "unknown";
 }
 
-const execFileAsync = promisify(execFile);
+const sharedInspector = new OwnerInspector(inspectOwner);
+
+class QueryTimeoutError extends Error {}
+
+/** Output of a system command that never keeps this process from exiting. */
+function query(
+  command: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(command, args, { env, windowsHide: true }, (error, stdout) => {
+      clearTimeout(timer);
+      if (error === null) resolve(stdout);
+      else reject(new Error(`${command} failed`, { cause: error }));
+    });
+    // Not the `timeout` option of execFile: its timer would delay our exit.
+    const timer = setTimeout(() => {
+      reject(new QueryTimeoutError());
+      child.kill();
+    }, OWNER_QUERY_TIMEOUT_MS);
+    timer.unref();
+    child.unref();
+    for (const stream of [child.stdin, child.stdout, child.stderr]) {
+      (stream as Partial<Socket> | null)?.unref?.();
+    }
+  });
+}
 
 /** State and creation time, in clock ticks since boot, from `/proc`. */
 async function linuxProcessStat(id: string): Promise<[string | undefined, number]> {
@@ -680,16 +861,18 @@ async function processCreatedAt(pid: number): Promise<number | "exited"> {
       `$t = (Get-Process -Id ${id} -ErrorAction Stop).StartTime; ` +
       `if (-not $t) { $t = (Get-CimInstance Win32_Process -Filter 'ProcessId=${id}').CreationDate }; ` +
       "([DateTimeOffset]$t).ToUnixTimeMilliseconds()";
-    const { stdout } = await execFileAsync(
-      powershell,
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { timeout: OWNER_QUERY_TIMEOUT_MS, windowsHide: true },
-    );
+    const stdout = await query(powershell, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      script,
+    ]);
     return stdout.trim() === "" ? Number.NaN : Number(stdout);
   }
-  const { stdout } = await execFileAsync("ps", ["-o", "stat=,lstart=", "-p", id], {
-    timeout: OWNER_QUERY_TIMEOUT_MS,
-    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+  const stdout = await query("ps", ["-o", "stat=,lstart=", "-p", id], {
+    ...process.env,
+    LC_ALL: "C",
+    TZ: "UTC",
   });
   const [, state = "", createdAt = ""] = /^\s*(\S+)\s+(.+?)\s*$/.exec(stdout) ?? [];
   if (state.startsWith("Z")) return "exited";
