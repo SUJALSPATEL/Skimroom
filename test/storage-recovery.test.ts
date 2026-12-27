@@ -78,6 +78,10 @@ class Worker {
     await this.exited;
   }
 
+  get isRunning(): boolean {
+    return !this.ended;
+  }
+
   count(type: WorkerMessage["type"]): number {
     return this.messages.filter((message) => message.type === type).length;
   }
@@ -271,6 +275,53 @@ describe("durable storage: recovery from a killed lock holder", () => {
 
       expect(waiting.count("stored")).toBe(1);
       await expectStored(directory, ["patient"]);
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it.each([
+    ["marks the lock as released", 0],
+    ["keeps trying to mark it in the background", 2],
+  ])(
+    "lets others continue when an idle process cannot delete its lock: %s",
+    async (_name, failedLockWrites) => {
+      const directory = makeDirectory();
+      const idle = await start({
+        directory,
+        contents: ["from the idle process"],
+        lockUndeletable: true,
+        failedLockWrites,
+        stayAlive: true,
+      });
+      idle.send("go");
+      await idle.until(() => idle.count("stored") === 1);
+
+      const other = await start({ directory, contents: ["from another process"] });
+      other.send("go");
+      await other.exited;
+      expect(other.messages.filter((message) => message.type === "failed")).toEqual([]);
+      expect(other.count("stored")).toBe(1);
+      expect(idle.isRunning).toBe(true);
+      await expectStored(directory, ["from the idle process", "from another process"]);
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "exits although it can neither delete nor mark its lock",
+    async () => {
+      const directory = makeDirectory();
+      const worker = await start({
+        directory,
+        contents: ["stored"],
+        lockUndeletable: true,
+        failedLockWrites: Number.MAX_SAFE_INTEGER,
+      });
+      worker.send("go");
+      await worker.exited;
+      expect(await readdir(directory)).toContain("store.lock");
+      await new DurableContentStore({ directory }).put("next");
+      await expectStored(directory, ["stored", "next"]);
     },
     PROCESS_TEST_TIMEOUT_MS,
   );
