@@ -193,8 +193,9 @@ originals do not survive process exit.
 **Durable store behaviour and caveats:**
 
 - **Layout.** Inside the configured directory: `blobs/<aa>/<sha256>` for content,
-  `index.json` for metadata (size, timestamps, expiry, LRU recency), `tmp/` for in-flight
-  writes, and `store.lock` while a writer holds the cross-process lock. The directory is
+  `index.json` for metadata (size, timestamps, expiry, LRU recency), `index.backup.json` as a
+  second copy used if the first is damaged or lost, `staging/` for in-flight writes (`tmp/` is used
+  by 0.1.0-alpha.1), and `store.lock` while a writer holds the cross-process lock. The directory is
   created on first use; construction performs no I/O.
 - **Durability.** Blobs and the index are written to a temporary file, flushed with `fsync`,
   and atomically renamed into place, so a crash leaves either the old or the new state. Reads
@@ -203,11 +204,17 @@ originals do not survive process exit.
   and update recency best-effort. Two instances, or two processes, can share one directory. If a
   writer on the same machine dies, the next one takes over at once. A writer that is only slow
   keeps the lock, so a process that hangs blocks other writers until it exits.
-- **Damaged index.** Valid entries are kept, and the damaged file is copied to
-  `index.damaged-<hash>.json`. Originals it no longer lists can still be retrieved by reference, and
-  `prune()` keeps them until you delete those copies.
+- **Damaged or missing index.** The index is completed from its backup, and the damaged file is
+  copied to `index.damaged-<hash>.json`. An original whose expiry cannot be established is refused
+  with `ContentExpiryUnknownError`, because serving it could bring expired content back. It stays on
+  disk, and storing the same content again makes it retrievable. From then on `prune()` keeps
+  unlisted files and reports them as `preservedBlobs`. **They do not count toward `maxEntries` or
+  `maxBytes` and are not removed when they expire**, so for sensitive data, delete the
+  `index.damaged-*.json` files and run `prune()`, or use `clear()`.
 - **Upgrading from 0.1.0-alpha.1.** Existing stores work unchanged. Restart every Skimroom process
-  that uses the store: one still running alpha.1 can lose writes when a process crashes.
+  that uses the store: one still running alpha.1 can lose writes when a process crashes. The backup
+  is created by the first successful read or write with the new version. If the index is lost before
+  that, or after alpha.1 has used the store again, affected originals are refused, not deleted.
 - **Retention and deletion.** Configure `maxEntries`, `maxBytes`, `maxEntryBytes`, and
   `defaultTtlMs`; LRU eviction and TTL expiry are persisted. Expired or orphaned data is
   removed lazily on access and explicitly via `store.prune()`; `store.clear()` deletes

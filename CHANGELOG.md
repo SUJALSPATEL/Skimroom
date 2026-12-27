@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.2 (unreleased)
+## 0.1.0-alpha.2
 
 ### Fixed
 
@@ -13,8 +13,12 @@
 - **The rest of an optimized request** is now forwarded byte-for-byte. In alpha.1, optimizing one tool
   result rewrote the whole request, which could change other JSON in it in the same ways.
 - **Durable storage:** recovering after a process crashed while holding the store's lock no longer
-  loses writes that had already been acknowledged. A damaged index entry no longer discards the
-  other entries, and originals a damaged index no longer lists can still be retrieved.
+  loses writes that had already been acknowledged. A damaged or missing index no
+  longer loses the other originals, and `prune()` no longer deletes originals after such damage.
+- **Corrupt copies:** storing content again now repairs a corrupt stored copy instead of reporting it
+  as already stored.
+- **Empty originals:** `retrieve_original` says that an original is empty instead of returning an
+  empty text block.
 
 ### Changed
 
@@ -24,6 +28,11 @@
 - One very large integer in a request no longer turns off optimization for the whole request.
 - Compact JSON with `\uXXXX` escapes is no longer shortened, because that meant rewriting its text.
 - `prune()` can report `preservedBlobs`: originals it kept because the index was damaged.
+- New `ContentExpiryUnknownError`: after index damage, an original whose expiry cannot be established
+  is refused instead of served.
+- `put()` reports `deduplicated: false` when it replaced a missing or corrupt copy.
+- Writes to the durable store take a few milliseconds longer, because a second copy of the index is
+  kept.
 
 ### Upgrading
 
