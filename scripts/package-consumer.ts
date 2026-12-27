@@ -354,6 +354,8 @@ const found = await request(3, "tools/call", {
   name: "retrieve_original",
   arguments: { reference },
 });
+// Agents show the model structuredContent instead of content when both exist.
+assert.equal(found.structuredContent, undefined);
 assert.match(found.content[1].text, /worker idle é/);
 child.stdin.end();
 const code = await new Promise((done) => child.once("close", done));
