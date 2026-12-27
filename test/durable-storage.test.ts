@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
@@ -341,44 +348,106 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
     expect(await store.size()).toBe(0);
   });
 
-  it("recovers from a corrupt index by rebuilding it on the next write", async () => {
+  it("keeps every other entry when one index entry is damaged", async () => {
+    const directory = makeDirectory();
+    const store = openStore(directory);
+    const intact = await store.put("intact", { ttlMs: 60_000 });
+    const damaged = await store.put("damaged");
+    const before = await store.listReferences();
+    const index = JSON.parse(await readFile(indexPath(directory), "utf8")) as {
+      entries: Record<string, { bytes: unknown }>;
+    };
+    Object.assign(index.entries[damaged.digest] ?? {}, { bytes: "not-a-number" });
+    Object.assign(index.entries, { "not-a-digest": {} });
+    await writeFile(indexPath(directory), JSON.stringify(index));
+
+    await store.put("written afterwards");
+    const listed = (await store.listReferences()).entries;
+    expect(listed).toHaveLength(2);
+    expect(listed).toContainEqual(
+      before.entries.find((entry) => entry.reference === intact.reference),
+    );
+
+    // The entry is gone but the original is not: its reference still works, and
+    // using it lists the original again.
+    expect((await store.prune()).preservedBlobs).toBe(1);
+    expect(await store.has(damaged.reference)).toBe(true);
+    expect((await store.get(damaged.reference)).content).toBe("damaged");
+    expect(await store.size()).toBe(3);
+  });
+
+  it("recovers intact entries from a truncated index with their metadata", async () => {
+    const directory = makeDirectory();
+    const store = openStore(directory);
+    await store.put("one", { ttlMs: 60_000 });
+    await store.put("two");
+    const before = (await store.listReferences()).entries;
+    await store.put("three");
+    const raw = await readFile(indexPath(directory), "utf8");
+    await writeFile(indexPath(directory), raw.slice(0, -40));
+
+    const recovered = (await store.listReferences()).entries;
+    expect(recovered).toHaveLength(2);
+    expect(recovered).toEqual(expect.arrayContaining([...before]));
+  });
+
+  it("does not destroy originals after an unreadable index", async () => {
     const directory = makeDirectory();
     const store = openStore(directory);
     const first = await store.put("kept for later");
     await writeFile(indexPath(directory), "{ not json", "utf8");
 
-    // Reads report nothing rather than serving unverifiable state.
-    expect(await store.has(first.reference)).toBe(false);
-    await expect(store.get(first.reference)).rejects.toThrow(ContentNotFoundError);
+    const second = await store.put("fresh after damage");
+    expect(await store.prune()).toEqual({
+      removedEntries: 0,
+      removedOrphanBlobs: 0,
+      removedTemporaryFiles: 0,
+      preservedBlobs: 1,
+    });
+    const reopened = openStore(directory);
+    expect((await reopened.get(second.reference)).content).toBe("fresh after damage");
+    expect((await reopened.get(first.reference)).content).toBe("kept for later");
 
-    // A new write rebuilds a valid index; the old blob is now an orphan.
-    const second = await store.put("fresh after corruption");
-    expect((await store.get(second.reference)).content).toBe("fresh after corruption");
-    const report = await store.prune();
-    expect(report.removedOrphanBlobs).toBe(1);
+    // The damaged index itself is preserved until the store is cleared.
+    const copies = readdirSync(directory).filter((name) => name.startsWith("index.d"));
+    expect(copies).toHaveLength(1);
+    expect(await readFile(join(directory, copies[0] ?? ""), "utf8")).toBe("{ not json");
+    await store.clear();
+    expect(readdirSync(directory).sort()).toEqual(["blobs", "index.json", "tmp"]);
+    expect(await store.has(first.reference)).toBe(false);
   });
 
-  it("ignores an index with an unknown schema version", async () => {
+  it("preserves an index with an unknown schema version", async () => {
     const directory = makeDirectory();
     const store = openStore(directory);
     const retained = await store.put("versioned");
-    await writeFile(indexPath(directory), JSON.stringify({ version: 2, entries: {} }));
-    expect(await store.has(retained.reference)).toBe(false);
+    const newer = JSON.stringify({ version: 2, entries: {} });
+    await writeFile(indexPath(directory), newer);
+    expect(await store.size()).toBe(0);
+    expect((await store.get(retained.reference)).content).toBe("versioned");
+    const copy = readdirSync(directory).find((name) => name.startsWith("index.d"));
+    expect(await readFile(join(directory, copy ?? ""), "utf8")).toBe(newer);
   });
 
-  it("ignores index entries with malformed metadata", async () => {
+  it("reads a store written by 0.1.0-alpha.1 and keeps its index format", async () => {
     const directory = makeDirectory();
-    const store = openStore(directory);
-    const retained = await store.put("bad metadata");
-    const digest = digestOf("bad metadata");
-    await writeFile(
+    const content = "written by alpha.1";
+    const digest = digestOf(content);
+    const entry = { digest, bytes: 18, storedAt: 1_000, lastAccessedAt: 1_000 };
+    mkdirSync(join(directory, "blobs", digest.slice(0, 2)), { recursive: true });
+    writeFileSync(blobPath(directory, content), content);
+    writeFileSync(
       indexPath(directory),
-      JSON.stringify({
-        version: 1,
-        entries: { [digest]: { digest, bytes: "not-a-number" } },
-      }),
+      JSON.stringify({ version: 1, entries: { [digest]: entry } }),
     );
-    expect(await store.has(retained.reference)).toBe(false);
+
+    const store = openStore(directory, { now: () => 2_000 });
+    const reference = `skimroom://v1/${digest}` as ContentReference;
+    expect((await store.get(reference)).content).toBe(content);
+    expect(JSON.parse(await readFile(indexPath(directory), "utf8"))).toEqual({
+      version: 1,
+      entries: { [digest]: { ...entry, lastAccessedAt: 2_000 } },
+    });
   });
 });
 
@@ -445,6 +514,29 @@ describe("DurableContentStore: TTL persistence and expired references", () => {
     clock.advance(11);
     expect(await store.size()).toBe(0);
     expect(await store.bytes()).toBe(0);
+  });
+
+  it("does not delete an original that was stored again while get() saw it expired", async () => {
+    const directory = makeDirectory();
+    const clock = fixedClock();
+    const store = openStore(directory, { now: clock.now });
+    const { reference } = await store.put("renewed", { ttlMs: 10 });
+    clock.advance(20);
+    // The write is queued first; the read decides from the index before it.
+    const renewal = store.put("renewed", { ttlMs: 1_000 });
+    await store.get(reference).catch(() => undefined);
+    await renewal;
+    expect((await store.get(reference)).content).toBe("renewed");
+  });
+
+  it("removes the blobs of expired entries when the next write drops them", async () => {
+    const directory = makeDirectory();
+    const clock = fixedClock();
+    const store = openStore(directory, { now: clock.now });
+    await store.put("short-lived", { ttlMs: 10 });
+    clock.advance(20);
+    await store.put("next");
+    await expect(readFile(blobPath(directory, "short-lived"))).rejects.toThrow();
   });
 
   it("prune removes expired entries and their blobs", async () => {
@@ -771,9 +863,28 @@ describe("DurableContentStore: concurrency and interrupted writes", () => {
     await rm(join(directory, "store.lock"));
   });
 
+  it("fails a queued batch after one lock timeout, not one per item", async () => {
+    const directory = makeDirectory();
+    const lockTimeoutMs = 1_000;
+    const store = openStore(directory, { lockTimeoutMs });
+    await store.initialize();
+    const lock = { pid: process.pid, host: hostname(), token: "busy" };
+    writeFileSync(
+      join(directory, "store.lock"),
+      JSON.stringify({ ...lock, heartbeatAt: Date.now() }),
+    );
+    const startedAt = performance.now();
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, i) => store.put(`batch ${String(i)}`)),
+    );
+    expect(results.every((result) => result.status === "rejected")).toBe(true);
+    // Waiting separately would take at least 8 times the timeout.
+    expect(performance.now() - startedAt).toBeLessThan(lockTimeoutMs * 5);
+  });
+
   it("reclaims a stale lock left behind by a crashed process", async () => {
     const directory = makeDirectory();
-    const store = openStore(directory, { lockTimeoutMs: 500, staleLockMs: 100 });
+    const store = openStore(directory, { lockTimeoutMs: 5_000, staleLockMs: 100 });
     await store.initialize();
     writeFileSync(
       join(directory, "store.lock"),
@@ -790,7 +901,7 @@ describe("DurableContentStore: concurrency and interrupted writes", () => {
 
   it("reclaims an unparseable lock once its file is old enough", async () => {
     const directory = makeDirectory();
-    const store = openStore(directory, { lockTimeoutMs: 500, staleLockMs: 50 });
+    const store = openStore(directory, { lockTimeoutMs: 5_000, staleLockMs: 50 });
     await store.initialize();
     writeFileSync(join(directory, "store.lock"), "garbage");
     // Fresh garbage is not reclaimed immediately; the wait loop then times
@@ -802,7 +913,7 @@ describe("DurableContentStore: concurrency and interrupted writes", () => {
 
   it("recovers when a lock is left behind and the next operation proceeds", async () => {
     const directory = makeDirectory();
-    const store = openStore(directory, { lockTimeoutMs: 500, staleLockMs: 50 });
+    const store = openStore(directory, { lockTimeoutMs: 5_000, staleLockMs: 50 });
     await store.initialize();
     writeFileSync(
       join(directory, "store.lock"),

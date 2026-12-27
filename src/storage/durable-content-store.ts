@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import {
   lstat,
@@ -10,7 +9,6 @@ import {
   stat,
   unlink,
 } from "node:fs/promises";
-import { hostname } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
 import { effectiveEntryLimit, validateCapacityOptions } from "./capacity.js";
@@ -39,6 +37,14 @@ import {
   sha256Hex,
   utf8ByteLength,
 } from "./encoding.js";
+import {
+  StoreLock,
+  StoreLockLostError,
+  errorCode,
+  errorMessage,
+  retryTransient,
+  type HeldLock,
+} from "./store-lock.js";
 
 /** Configuration for {@link DurableContentStore}. */
 export interface DurableContentStoreOptions {
@@ -79,8 +85,10 @@ export interface DurableContentStoreOptions {
    */
   readonly lockTimeoutMs?: number;
   /**
-   * How long a lock file may go without a heartbeat before it is considered
-   * abandoned by a crashed process and may be reclaimed. Defaults to 30,000 ms.
+   * How long a lock may go without a heartbeat before its holder is suspected to
+   * have crashed. A holder that is provably alive on this host keeps the lock
+   * anyway, and one that is provably dead loses it immediately. Defaults to
+   * 30,000 ms.
    */
   readonly staleLockMs?: number;
 }
@@ -90,7 +98,8 @@ export interface PruneOptions {
   /**
    * Also delete index entries whose content blob is missing from disk.
    * Defaults to `false`, so a temporarily unreadable blob is not mistaken for
-   * a deleted one. Orphaned blob files and temporary files are always removed.
+   * a deleted one. Temporary files are always removed, and so are orphaned blob
+   * files unless {@link PruneReport.preservedBlobs} applies.
    */
   readonly removeMissing?: boolean;
 }
@@ -103,6 +112,12 @@ export interface PruneReport {
   readonly removedOrphanBlobs: number;
   /** Abandoned temporary files removed. */
   readonly removedTemporaryFiles: number;
+  /**
+   * Blob files kept although no index entry references them, because a damaged
+   * index was found and they may be originals it listed. Present only then. They
+   * become removable once the `index.damaged-*.json` files are deleted.
+   */
+  readonly preservedBlobs?: number;
 }
 
 interface IndexEntry {
@@ -120,22 +135,8 @@ interface IndexFile {
 
 interface IndexState {
   readonly index: Map<string, IndexEntry>;
-  readonly corrupt: boolean;
-}
-
-/** On-disk lock record, written when the lock is acquired and on heartbeat. */
-interface LockRecord {
-  readonly pid: number;
-  readonly host: string;
-  readonly token: string;
-  /** Epoch milliseconds of the last heartbeat; used for stale detection. */
-  readonly heartbeatAt: number;
-}
-
-interface HeldLock {
-  readonly path: string;
-  readonly token: string;
-  lastHeartbeatWriteAt: number;
+  /** Exact content of an index that could not be read completely. */
+  readonly damaged?: Buffer;
 }
 
 const DEFAULT_MAX_ENTRIES = 1_000;
@@ -143,37 +144,13 @@ const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 16 * 1024 * 1024;
 const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
 const DEFAULT_STALE_LOCK_MS = 30_000;
-/** Rewrite the lock heartbeat at most this often during long operations. */
-const LOCK_HEARTBEAT_INTERVAL_MS = 5_000;
-const INITIAL_LOCK_POLL_MS = 5;
-const MAX_LOCK_POLL_MS = 50;
+/** A read waits only this long to record recency; it already has its content. */
+const RECENCY_LOCK_TIMEOUT_MS = 250;
+/** How often an operation starts over after its lock was taken over. */
+const MAX_LOCK_LOSSES = 5;
 const INDEX_FILE = "index.json";
-const LOCK_FILE = "store.lock";
+const DAMAGED_INDEX_FILE = /^index\.damaged-[0-9a-f]{16}\.json$/;
 const REFERENCE_PREFIX_LENGTH = "skimroom://v1/".length;
-
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolvePromise) => {
-    const timer = setTimeout(resolvePromise, ms);
-    // Do not keep the event loop alive just for a backoff pause.
-    timer.unref();
-  });
-}
-
-function errorCode(error: unknown): string | undefined {
-  if (error instanceof Error) {
-    const code = (error as { code?: unknown }).code;
-    return typeof code === "string" ? code : undefined;
-  }
-  return undefined;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function randomToken(): string {
-  return randomBytes(16).toString("hex");
-}
 
 function isLiveIndexEntry(entry: IndexEntry, now: number): boolean {
   return entry.expiresAt === undefined || now < entry.expiresAt;
@@ -186,22 +163,26 @@ function isLiveIndexEntry(entry: IndexEntry, now: number): boolean {
  * - `blobs/<aa>/<sha256>`: one file per distinct content, keyed by digest;
  * - `index.json`: entry metadata (bytes, timestamps, expiry, LRU recency);
  * - `tmp/`: temporary files awaiting atomic rename;
- * - `store.lock`: cross-process lock held only during mutations.
+ * - `store.lock`: cross-process lock held only during mutations;
+ * - `index.damaged-<hash>.json`: exact copy of an index that was found damaged.
  *
  * Correctness properties:
  * - Blobs and the index are written to a temporary file, synced, and published
  *   with an atomic rename, so a crash leaves either the old file or the new
  *   one, never a partial write. Every read re-verifies the SHA-256 digest.
  * - Every mutating operation, and every read that repairs or refreshes state,
- *   runs under a lock file created with `O_EXCL`, refreshed by a heartbeat, and
- *   reclaimed when stale. Operations inside one process are additionally
- *   serialized by a promise queue.
+ *   runs under a lock file that is taken over when its holder has crashed; see
+ *   `store-lock.ts` for the protocol. Operations inside one process are
+ *   additionally serialized by a promise queue.
  * - The only caller-controlled path component is a validated 64-character
  *   lowercase hex digest, so references cannot traverse outside the store.
  *   Symlinks planted inside the store are refused rather than followed; the
  *   storage directory itself may be a symlink or junction to a real directory.
  * - Missing blobs raise `ContentNotFoundError`; corrupt blobs raise
  *   `ContentIntegrityError` and are removed with their index entry.
+ * - A damaged index loses only the entries that are themselves unreadable. It is
+ *   copied aside before it is replaced, and from then on blobs that no entry
+ *   lists are kept and stay retrievable by reference instead of being orphans.
  * - The directory is created on first use. Nothing is written outside it.
  */
 export class DurableContentStore implements ContentStore {
@@ -209,15 +190,13 @@ export class DurableContentStore implements ContentStore {
   private readonly blobsDirectory: string;
   private readonly tmpDirectory: string;
   private readonly indexPath: string;
-  private readonly lockPath: string;
   private readonly maxEntries: number;
   private readonly maxBytes: number;
   private readonly maxEntryBytes: number;
   private readonly defaultTtlMs: number;
   private readonly now: () => number;
   private readonly lockTimeoutMs: number;
-  private readonly staleLockMs: number;
-  private readonly sleepFn: (ms: number) => Promise<void>;
+  private readonly lock: StoreLock;
   private rootValidated = false;
   /** In-process mutex tail: each locked operation chains onto the previous. */
   private queue: Promise<void> = Promise.resolve();
@@ -232,15 +211,13 @@ export class DurableContentStore implements ContentStore {
     this.blobsDirectory = join(this.root, "blobs");
     this.tmpDirectory = join(this.root, "tmp");
     this.indexPath = join(this.root, INDEX_FILE);
-    this.lockPath = join(this.root, LOCK_FILE);
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
     this.maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
     this.defaultTtlMs = options.defaultTtlMs ?? 0;
     this.now = options.now ?? Date.now;
     this.lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
-    this.staleLockMs = options.staleLockMs ?? DEFAULT_STALE_LOCK_MS;
-    this.sleepFn = defaultSleep;
+    const staleLockMs = options.staleLockMs ?? DEFAULT_STALE_LOCK_MS;
     validateCapacityOptions({
       maxEntries: this.maxEntries,
       maxBytes: this.maxBytes,
@@ -253,11 +230,17 @@ export class DurableContentStore implements ContentStore {
         "lockTimeoutMs must be a finite non-negative number",
       );
     }
-    if (!Number.isFinite(this.staleLockMs) || this.staleLockMs <= 0) {
+    if (!Number.isFinite(staleLockMs) || staleLockMs <= 0) {
       throw new ContentStoreConfigurationError(
         "staleLockMs must be a finite positive number",
       );
     }
+    this.lock = new StoreLock({
+      root: this.root,
+      tmpDirectory: this.tmpDirectory,
+      timeoutMs: this.lockTimeoutMs,
+      staleMs: staleLockMs,
+    });
   }
 
   /** The absolute storage directory this store owns. */
@@ -270,8 +253,8 @@ export class DurableContentStore implements ContentStore {
    *
    * Constructing a store performs no I/O; calling `initialize()` surfaces an
    * invalid or unsafe path (a regular file, a symlinked managed directory)
-   * eagerly instead of on first write. A corrupt index is reported as unusable
-   * on the next write, which rebuilds it, rather than failing initialization.
+   * eagerly instead of on first write. A damaged index does not fail
+   * initialization; the next write preserves and repairs it.
    */
   async initialize(): Promise<void> {
     await this.ensureLayout();
@@ -291,8 +274,7 @@ export class DurableContentStore implements ContentStore {
     const reference = contentReferenceFromDigest(digest);
 
     return this.withLock(async (lock) => {
-      const state = await this.readIndex();
-      const index = state.index;
+      const index = await this.readIndexForUpdate(lock);
       const existing = index.get(digest);
       const now = this.now();
 
@@ -336,7 +318,7 @@ export class DurableContentStore implements ContentStore {
       // index entry whose blob was already deleted would not be.
       await this.writeIndex(lock, index);
       for (const victim of evicted) {
-        await this.removeBlobIfPresent(victim);
+        await this.removeBlobIfPresent(victim, lock);
       }
       return { reference, bytes, digest, deduplicated: false };
     });
@@ -345,18 +327,20 @@ export class DurableContentStore implements ContentStore {
   async get(reference: ContentReference): Promise<StoredContent> {
     const digest = this.digestFromReference(reference);
     const state = await this.readIndex();
-    const entry = state.index.get(digest);
+    const entry = state.index.get(digest) ?? (await this.unlistedEntry(digest, state));
     if (entry === undefined) {
       throw new ContentNotFoundError(reference);
     }
     const now = this.now();
     if (!isLiveIndexEntry(entry, now)) {
       await this.withLock(async (lock) => {
-        const fresh = await this.readIndex();
-        if (fresh.index.has(digest)) {
-          fresh.index.delete(digest);
-          await this.writeIndex(lock, fresh.index);
-          await this.removeBlobIfPresent(digest);
+        const index = await this.readIndexForUpdate(lock);
+        const fresh = index.get(digest);
+        // Another process may have stored it again since the index was read.
+        if (fresh !== undefined && !isLiveIndexEntry(fresh, this.now())) {
+          index.delete(digest);
+          await this.writeIndex(lock, index);
+          await this.removeBlobIfPresent(digest, lock);
         }
       });
       throw new ContentExpiredError(reference);
@@ -372,12 +356,16 @@ export class DurableContentStore implements ContentStore {
     if (sha256Hex(blob) !== digest) {
       // Never serve corrupt content: remove it and forget the index entry.
       await this.withLock(async (lock) => {
-        const fresh = await this.readIndex();
-        if (fresh.index.has(digest)) {
-          fresh.index.delete(digest);
-          await this.writeIndex(lock, fresh.index);
+        const index = await this.readIndexForUpdate(lock);
+        const current = await this.readBlob(this.blobPath(digest));
+        // Another process may have replaced the corrupt blob in the meantime.
+        if (Buffer.isBuffer(current) && sha256Hex(current) === digest) {
+          return;
         }
-        await this.removeBlobIfPresent(digest);
+        if (index.delete(digest)) {
+          await this.writeIndex(lock, index);
+        }
+        await this.removeBlobIfPresent(digest, lock);
       });
       throw new ContentIntegrityError(reference);
     }
@@ -388,17 +376,26 @@ export class DurableContentStore implements ContentStore {
 
     // Touch recency so LRU order survives restarts. A failed touch must not
     // fail an otherwise successful read.
-    if (entry.lastAccessedAt !== now) {
+    const listed = state.index.has(digest);
+    if (!listed || entry.lastAccessedAt !== now) {
       try {
-        await this.withLock(async (lock) => {
-          const fresh = await this.readIndex();
-          const freshEntry = fresh.index.get(digest);
-          if (freshEntry === undefined || !isLiveIndexEntry(freshEntry, this.now())) {
-            return;
-          }
-          fresh.index.set(digest, { ...freshEntry, lastAccessedAt: now });
-          await this.writeIndex(lock, fresh.index);
-        });
+        await this.withLock(
+          async (lock) => {
+            const index = await this.readIndexForUpdate(lock);
+            // An original that a damaged index no longer lists is listed again.
+            const fresh =
+              index.get(digest) ??
+              (!listed && (await this.blobIsPresent(digest)) === "file"
+                ? entry
+                : undefined);
+            if (fresh === undefined || !isLiveIndexEntry(fresh, this.now())) {
+              return;
+            }
+            index.set(digest, { ...fresh, lastAccessedAt: now });
+            await this.writeIndex(lock, index);
+          },
+          Math.min(this.lockTimeoutMs, RECENCY_LOCK_TIMEOUT_MS),
+        );
       } catch {
         // Recency is best-effort metadata for reads.
       }
@@ -416,17 +413,12 @@ export class DurableContentStore implements ContentStore {
 
   async has(reference: ContentReference): Promise<boolean> {
     const digest = this.digestFromReference(reference);
-    let state: IndexState;
     try {
-      state = await this.readIndex();
-    } catch {
-      return false;
-    }
-    const entry = state.index.get(digest);
-    if (entry === undefined || !isLiveIndexEntry(entry, this.now())) {
-      return false;
-    }
-    try {
+      const state = await this.readIndex();
+      const entry = state.index.get(digest) ?? (await this.unlistedEntry(digest, state));
+      if (entry === undefined || !isLiveIndexEntry(entry, this.now())) {
+        return false;
+      }
       return (await this.blobIsPresent(digest)) === "file";
     } catch {
       return false;
@@ -436,12 +428,11 @@ export class DurableContentStore implements ContentStore {
   async delete(reference: ContentReference): Promise<boolean> {
     const digest = this.digestFromReference(reference);
     return this.withLock(async (lock) => {
-      const state = await this.readIndex();
-      const indexed = state.index.has(digest);
-      const removal = await this.removeBlobIfPresent(digest);
+      const index = await this.readIndexForUpdate(lock);
+      const removal = await this.removeBlobIfPresent(digest, lock);
+      const indexed = index.delete(digest);
       if (indexed) {
-        state.index.delete(digest);
-        await this.writeIndex(lock, state.index);
+        await this.writeIndex(lock, index);
       }
       return indexed || removal === "removed";
     });
@@ -450,10 +441,14 @@ export class DurableContentStore implements ContentStore {
   async clear(): Promise<void> {
     await this.withLock(async (lock) => {
       for (const digest of await this.listBlobFiles()) {
-        await this.removeBlobIfPresent(digest);
+        await this.removeBlobIfPresent(digest, lock);
       }
       await this.writeIndex(lock, new Map());
       await this.removeTemporaryFiles();
+      for (const name of await this.listDamagedIndexes()) {
+        await lock.assertOwned();
+        await unlink(join(this.root, name));
+      }
     });
   }
 
@@ -464,39 +459,48 @@ export class DurableContentStore implements ContentStore {
    */
   async prune(options: PruneOptions = {}): Promise<PruneReport> {
     return this.withLock(async (lock) => {
-      const state = await this.readIndex();
+      const index = await this.readIndexForUpdate(lock);
       const now = this.now();
       let removedEntries = 0;
-      for (const [digest, entry] of [...state.index]) {
+      for (const [digest, entry] of [...index]) {
         if (isLiveIndexEntry(entry, now)) {
           continue;
         }
-        state.index.delete(digest);
+        index.delete(digest);
         removedEntries += 1;
-        await this.removeBlobIfPresent(digest);
+        await this.removeBlobIfPresent(digest, lock);
       }
       if (options.removeMissing === true) {
-        for (const digest of [...state.index.keys()]) {
+        for (const digest of [...index.keys()]) {
           if ((await this.blobIsPresent(digest)) === "missing") {
-            state.index.delete(digest);
+            index.delete(digest);
             removedEntries += 1;
           }
         }
       }
-      // Orphan blobs: on disk but not referenced by any live index entry.
+      // Orphan blobs: on disk but not referenced by any live index entry. After
+      // index damage they may be originals whose entry was lost, so keep them.
+      const keepUnlisted = (await this.listDamagedIndexes()).length > 0;
       let removedOrphanBlobs = 0;
+      let preservedBlobs = 0;
       for (const digest of await this.listBlobFiles()) {
-        const entry = state.index.get(digest);
-        if (entry === undefined || !isLiveIndexEntry(entry, now)) {
-          const removal = await this.removeBlobIfPresent(digest);
-          if (removal === "removed") {
-            removedOrphanBlobs += 1;
-          }
+        if (index.has(digest)) {
+          continue;
+        }
+        if (keepUnlisted) {
+          preservedBlobs += 1;
+        } else if ((await this.removeBlobIfPresent(digest, lock)) === "removed") {
+          removedOrphanBlobs += 1;
         }
       }
-      await this.writeIndex(lock, state.index);
-      const removedTemporaryFiles = await this.removeTemporaryFiles();
-      return { removedEntries, removedOrphanBlobs, removedTemporaryFiles };
+      await this.writeIndex(lock, index);
+      const removedTemporaryFiles = lock.sweptFiles + (await this.removeTemporaryFiles());
+      return {
+        removedEntries,
+        removedOrphanBlobs,
+        removedTemporaryFiles,
+        ...(keepUnlisted ? { preservedBlobs } : {}),
+      };
     });
   }
 
@@ -590,15 +594,17 @@ export class DurableContentStore implements ContentStore {
     return ttl > 0 ? storedAt + ttl : undefined;
   }
 
-  /** Digests to evict, least recently used first, until the new entry fits. */
+  /** Digests to evict: all expired ones, then least recently used until it fits. */
   private selectEvictions(
     index: Map<string, IndexEntry>,
     protectedDigest: string,
     now: number,
   ): string[] {
+    const evicted: string[] = [];
     for (const [digest, entry] of [...index]) {
       if (digest !== protectedDigest && !isLiveIndexEntry(entry, now)) {
         index.delete(digest);
+        evicted.push(digest);
       }
     }
     let totalBytes = 0;
@@ -608,14 +614,13 @@ export class DurableContentStore implements ContentStore {
     const fits = (count: number, bytes: number): boolean =>
       count <= this.maxEntries && (this.maxBytes === 0 || bytes <= this.maxBytes);
     if (fits(index.size, totalBytes)) {
-      return [];
+      return evicted;
     }
     const candidates = [...index.values()]
       .filter((entry) => entry.digest !== protectedDigest)
       .sort(
         (a, b) => a.lastAccessedAt - b.lastAccessedAt || (a.digest < b.digest ? -1 : 1),
       );
-    const evicted: string[] = [];
     let count = index.size;
     let remainingBytes = totalBytes;
     for (const victim of candidates) {
@@ -839,6 +844,7 @@ export class DurableContentStore implements ContentStore {
 
   private async removeBlobIfPresent(
     digest: string,
+    lock: HeldLock,
   ): Promise<"removed" | "missing" | "unsafe"> {
     const path = this.blobPath(digest);
     try {
@@ -847,9 +853,13 @@ export class DurableContentStore implements ContentStore {
         // Never unlink a symlink or directory planted at a managed path.
         return "unsafe";
       }
-      await unlink(path);
+      await lock.assertOwned();
+      await retryTransient(() => unlink(path));
       return "removed";
     } catch (error) {
+      if (error instanceof ContentStorageError) {
+        throw error;
+      }
       if (errorCode(error) === "ENOENT") {
         return "missing";
       }
@@ -875,6 +885,10 @@ export class DurableContentStore implements ContentStore {
     }
     let removed = 0;
     for (const name of names) {
+      if (name.startsWith("reclaim-")) {
+        // Guards of a lock takeover are managed by the lock itself.
+        continue;
+      }
       const info = await this.safeLstat(join(this.tmpDirectory, name));
       if (info === undefined || info.isSymbolicLink() || !info.isFile()) {
         continue;
@@ -909,16 +923,15 @@ export class DurableContentStore implements ContentStore {
   ): Promise<void> {
     await this.ensureBlobShard(digest);
     const target = this.blobPath(digest);
-    const temp = this.newTempPath();
+    const temp = lock.stagingPath();
     try {
-      await this.writeSyncedTemporary(temp, content, lock);
+      await this.writeSyncedTemporary(temp, content);
       // Refuse to rename over a symlink or directory planted at the target.
       const existing = await this.safeLstat(target);
       if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
         throw new ContentStorageError(`Blob path for ${digest} is not a regular file`);
       }
-      await this.renameWithRetry(temp, target);
-      await this.touchHeartbeat(lock);
+      await this.publish(temp, target, lock);
     } catch (error) {
       await this.removeTempQuietly(temp);
       if (error instanceof ContentStorageError) {
@@ -936,17 +949,16 @@ export class DurableContentStore implements ContentStore {
     index: Map<string, IndexEntry>,
   ): Promise<void> {
     const payload: IndexFile = { version: 1, entries: Object.fromEntries(index) };
-    const temp = this.newTempPath();
+    const temp = lock.stagingPath();
     try {
-      await this.writeSyncedTemporary(temp, JSON.stringify(payload), lock);
+      await this.writeSyncedTemporary(temp, JSON.stringify(payload));
       const existing = await this.safeLstat(this.indexPath);
       if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
         throw new ContentStorageError(
           "Storage index is not a regular file (symlinks are not allowed)",
         );
       }
-      await this.renameWithRetry(temp, this.indexPath);
-      await this.touchHeartbeat(lock);
+      await this.publish(temp, this.indexPath, lock);
     } catch (error) {
       await this.removeTempQuietly(temp);
       if (error instanceof ContentStorageError) {
@@ -959,19 +971,14 @@ export class DurableContentStore implements ContentStore {
     }
   }
 
-  private newTempPath(): string {
-    return join(this.tmpDirectory, `${String(process.pid)}-${randomToken()}`);
-  }
-
   private async writeSyncedTemporary(
     temp: string,
-    content: string,
-    lock: HeldLock,
+    content: string | Buffer,
   ): Promise<void> {
     try {
       const handle = await open(temp, "wx", 0o600);
       try {
-        await handle.writeFile(content, "utf8");
+        await handle.writeFile(content);
         await handle.sync();
       } finally {
         await handle.close();
@@ -982,8 +989,8 @@ export class DurableContentStore implements ContentStore {
         error,
       );
     }
-    await this.touchHeartbeat(lock);
   }
+
   private async removeTempQuietly(temp: string): Promise<void> {
     try {
       await unlink(temp);
@@ -992,67 +999,130 @@ export class DurableContentStore implements ContentStore {
     }
   }
 
-  private async renameWithRetry(from: string, to: string): Promise<void> {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+  /**
+   * Commits a staged file. The order of staging, checking ownership and renaming
+   * is what keeps a former lock holder from overwriting newer state.
+   */
+  private async publish(staged: string, target: string, lock: HeldLock): Promise<void> {
+    await lock.assertOwned();
+    try {
+      await retryTransient(() => rename(staged, target));
+    } catch (error) {
+      // A new holder deletes our staged files: report that as a lost lock.
+      await lock.assertOwned();
+      throw error;
+    }
+  }
+
+  /** Reads the index for a mutation, keeping a copy of it if it is damaged. */
+  private async readIndexForUpdate(lock: HeldLock): Promise<Map<string, IndexEntry>> {
+    const { index, damaged } = await this.readIndex();
+    if (damaged !== undefined) {
+      const name = `index.damaged-${sha256Hex(damaged).slice(0, 16)}.json`;
+      const staged = lock.stagingPath();
       try {
-        await rename(from, to);
-        return;
+        await this.writeSyncedTemporary(staged, damaged);
+        await this.publish(staged, join(this.root, name), lock);
       } catch (error) {
-        lastError = error;
-        const code = errorCode(error);
-        // Windows can reject a rename while another process has the target
-        // open; retry briefly before surfacing the failure.
-        if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") {
+        await this.removeTempQuietly(staged);
+        if (error instanceof ContentStorageError) {
           throw error;
         }
-        await this.sleepFn(10 * (attempt + 1));
+        throw new ContentStorageError(
+          `Cannot preserve the damaged storage index: ${errorMessage(error)}`,
+          error,
+        );
       }
     }
-    throw lastError;
+    return index;
+  }
+
+  private async listDamagedIndexes(): Promise<string[]> {
+    return (await readdir(this.root)).filter((name) => DAMAGED_INDEX_FILE.test(name));
+  }
+
+  /**
+   * Entry for a blob that no index entry lists, if index damage may be the
+   * reason. Its original expiry is unknown, so the default applies.
+   */
+  private async unlistedEntry(
+    digest: string,
+    state: IndexState,
+  ): Promise<IndexEntry | undefined> {
+    if (state.damaged === undefined && (await this.listDamagedIndexes()).length === 0) {
+      return undefined;
+    }
+    if ((await this.blobIsPresent(digest)) !== "file") {
+      return undefined;
+    }
+    const info = await this.safeLstat(this.blobPath(digest));
+    if (info === undefined) {
+      return undefined;
+    }
+    const storedAt = Math.round(info.mtimeMs);
+    const expiresAt = this.expiryFor(storedAt, undefined);
+    return {
+      digest,
+      bytes: info.size,
+      storedAt,
+      lastAccessedAt: storedAt,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+    };
   }
 
   private async readIndex(): Promise<IndexState> {
     await this.ensureLayout();
-    let raw: string;
+    let raw: Buffer;
     try {
-      const info = await lstat(this.indexPath);
+      const info = await retryTransient(() => lstat(this.indexPath));
       if (info.isSymbolicLink() || !info.isFile()) {
         throw new ContentStorageError(
           "Storage index is not a regular file (symlinks are not allowed)",
         );
       }
-      raw = await readFile(this.indexPath, "utf8");
+      raw = await retryTransient(() => readFile(this.indexPath));
     } catch (error) {
       if (error instanceof ContentStorageError) {
         throw error;
       }
       if (errorCode(error) === "ENOENT") {
-        return { index: new Map(), corrupt: false };
+        return { index: new Map() };
       }
       throw new ContentStorageError(
         `Cannot read storage index: ${errorMessage(error)}`,
         error,
       );
     }
-    const parsed = parseIndex(raw);
-    if (parsed === "corrupt") {
-      // Recovery: treat an unreadable index as empty so the next mutation
-      // rebuilds it; unreferenced blobs are then reclaimed as orphans.
-      return { index: new Map(), corrupt: true };
-    }
-    return { index: parsed, corrupt: false };
+    const { index, complete } = parseIndex(raw.toString("utf8"));
+    return complete ? { index } : { index, damaged: raw };
   }
 
-  /** Runs an operation under the in-process queue and the on-disk lock. */
-  private async withLock<T>(operation: (lock: HeldLock) => Promise<T>): Promise<T> {
+  /**
+   * Runs an operation under the in-process queue and the on-disk lock. It starts
+   * over when the lock is taken over, so it must derive everything it writes from
+   * state it reads itself.
+   */
+  private async withLock<T>(
+    operation: (lock: HeldLock) => Promise<T>,
+    timeoutMs?: number,
+  ): Promise<T> {
+    const requestedAt = performance.now();
     const run = async (): Promise<T> => {
-      await this.ensureLayout();
-      const lock = await this.acquireLock();
-      try {
-        return await operation(lock);
-      } finally {
-        await this.releaseLock(lock);
+      for (let losses = 1; ; losses += 1) {
+        await this.ensureLayout();
+        const lock = await this.lock.acquire({
+          requestedAt,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        });
+        try {
+          return await operation(lock);
+        } catch (error) {
+          if (!(error instanceof StoreLockLostError) || losses >= MAX_LOCK_LOSSES) {
+            throw error;
+          }
+        } finally {
+          await lock.release();
+        }
       }
     };
     const next = this.queue.then(run, run);
@@ -1062,193 +1132,43 @@ export class DurableContentStore implements ContentStore {
     );
     return next;
   }
-
-  private async acquireLock(): Promise<HeldLock> {
-    const token = randomToken();
-    const startedAt = Date.now();
-    let delay = INITIAL_LOCK_POLL_MS;
-    for (;;) {
-      try {
-        // `wx` is O_CREAT | O_EXCL: exactly one process creates the lock.
-        const handle = await open(this.lockPath, "wx", 0o600);
-        try {
-          await handle.writeFile(this.lockRecord(token), "utf8");
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
-        return { path: this.lockPath, token, lastHeartbeatWriteAt: Date.now() };
-      } catch (error) {
-        if (errorCode(error) !== "EEXIST") {
-          throw new ContentStorageError(
-            `Cannot create storage lock: ${errorMessage(error)}`,
-            error,
-          );
-        }
-      }
-      if (await this.tryClearStaleLock()) {
-        continue;
-      }
-      if (Date.now() - startedAt >= this.lockTimeoutMs) {
-        throw new ContentStorageError(
-          `Timed out after ${String(this.lockTimeoutMs)} ms waiting for the storage lock`,
-        );
-      }
-      await this.sleepFn(delay);
-      delay = Math.min(delay * 2, MAX_LOCK_POLL_MS);
-    }
-  }
-
-  private lockRecord(token: string): string {
-    const record: LockRecord = {
-      pid: process.pid,
-      host: hostname(),
-      token,
-      heartbeatAt: Date.now(),
-    };
-    return JSON.stringify(record);
-  }
-
-  /**
-   * Removes the lock file when it is clearly abandoned (no heartbeat for
-   * `staleLockMs`, or the holding process is gone). Returns true when the
-   * caller should retry immediately.
-   */
-  private async tryClearStaleLock(): Promise<boolean> {
-    let raw: string;
-    try {
-      const info = await lstat(this.lockPath);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        throw new ContentStorageError(
-          "Storage lock path is not a regular file (symlinks are not allowed)",
-        );
-      }
-      raw = await readFile(this.lockPath, "utf8");
-    } catch (error) {
-      if (error instanceof ContentStorageError) {
-        throw error;
-      }
-      if (errorCode(error) === "ENOENT") {
-        return true;
-      }
-      throw new ContentStorageError(
-        `Cannot inspect storage lock: ${errorMessage(error)}`,
-        error,
-      );
-    }
-
-    const record = parseLockRecord(raw);
-    if (record !== undefined) {
-      const age = Date.now() - record.heartbeatAt;
-      if (age > this.staleLockMs) {
-        await this.removeLockQuietly();
-        return true;
-      }
-      if (record.host === hostname() && record.pid !== process.pid) {
-        if (!isProcessAlive(record.pid)) {
-          await this.removeLockQuietly();
-          return true;
-        }
-      }
-      return false;
-    }
-
-    // Unparseable lock: a creator may be mid-write; rely on file age so a
-    // crashed creator is still recovered.
-    const info = await this.safeLstat(this.lockPath);
-    if (info === undefined) {
-      return true;
-    }
-    if (Date.now() - info.mtimeMs > this.staleLockMs) {
-      await this.removeLockQuietly();
-      return true;
-    }
-    return false;
-  }
-
-  private async removeLockQuietly(): Promise<void> {
-    try {
-      const info = await lstat(this.lockPath);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        return;
-      }
-      await unlink(this.lockPath);
-    } catch {
-      // Another holder may have released it first; the caller retries acquisition.
-    }
-  }
-
-  private async releaseLock(lock: HeldLock): Promise<void> {
-    try {
-      const info = await lstat(lock.path);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        return;
-      }
-      const record = parseLockRecord(await readFile(lock.path, "utf8"));
-      // Only delete our own lock. If another process reclaimed it after a
-      // false stale detection, its lock must be left alone.
-      if (record !== undefined && record.token !== lock.token) {
-        return;
-      }
-      await unlink(lock.path);
-    } catch {
-      // Best effort: an unreleased lock becomes stale and is reclaimed.
-    }
-  }
-
-  private async touchHeartbeat(lock: HeldLock): Promise<void> {
-    const now = Date.now();
-    if (now - lock.lastHeartbeatWriteAt < LOCK_HEARTBEAT_INTERVAL_MS) {
-      return;
-    }
-    lock.lastHeartbeatWriteAt = now;
-    try {
-      // Replace the lock atomically so a reader never sees a partial record.
-      const temp = this.newTempPath();
-      const handle = await open(temp, "wx", 0o600);
-      try {
-        await handle.writeFile(this.lockRecord(lock.token), "utf8");
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await this.renameWithRetry(temp, lock.path);
-    } catch {
-      // Advisory: if heartbeats keep failing the lock is reclaimed as stale.
-    }
-  }
 }
 
-function parseIndex(raw: string): Map<string, IndexEntry> | "corrupt" {
+/** One entry exactly as this store serializes it. */
+const SERIALIZED_ENTRY = /"([0-9a-f]{64})":(\{[^{}]*\})/g;
+
+/** Reads every valid entry; `complete` is false if anything had to be skipped. */
+function parseIndex(raw: string): {
+  readonly index: Map<string, IndexEntry>;
+  readonly complete: boolean;
+} {
+  const index = new Map<string, IndexEntry>();
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return "corrupt";
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return "corrupt";
-  }
-  const record = parsed as { version?: unknown; entries?: unknown };
-  if (
-    record.version !== 1 ||
-    typeof record.entries !== "object" ||
-    record.entries === null
-  ) {
-    return "corrupt";
-  }
-  const entries = new Map<string, IndexEntry>();
-  for (const [digest, value] of Object.entries(record.entries)) {
-    if (!isSha256Hex(digest)) {
-      return "corrupt";
+    // Truncated or overwritten in places: entries that are intact still count.
+    for (const [, digest = "", text = ""] of raw.matchAll(SERIALIZED_ENTRY)) {
+      try {
+        const entry = parseIndexEntry(digest, JSON.parse(text));
+        if (entry !== undefined) index.set(digest, entry);
+      } catch {
+        // This entry is part of the damage.
+      }
     }
-    const entry = parseIndexEntry(digest, value);
-    if (entry === undefined) {
-      return "corrupt";
-    }
-    entries.set(digest, entry);
+    return { index, complete: false };
   }
-  return entries;
+  const { version, entries } = (parsed ?? {}) as { version?: unknown; entries?: unknown };
+  if (version !== 1 || typeof entries !== "object" || entries === null) {
+    return { index, complete: false };
+  }
+  let complete = !Array.isArray(entries);
+  for (const [digest, value] of Object.entries(entries)) {
+    const entry = isSha256Hex(digest) ? parseIndexEntry(digest, value) : undefined;
+    if (entry === undefined) complete = false;
+    else index.set(digest, entry);
+  }
+  return { index, complete };
 }
 
 function parseIndexEntry(digest: string, value: unknown): IndexEntry | undefined {
@@ -1282,46 +1202,4 @@ function parseIndexEntry(digest: string, value: unknown): IndexEntry | undefined
     lastAccessedAt: raw.lastAccessedAt,
     ...(expiresAt === undefined ? {} : { expiresAt }),
   };
-}
-
-function parseLockRecord(raw: string): LockRecord | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return undefined;
-  }
-  const record = parsed as Record<string, unknown>;
-  if (
-    typeof record.pid !== "number" ||
-    !Number.isInteger(record.pid) ||
-    typeof record.host !== "string" ||
-    typeof record.token !== "string" ||
-    typeof record.heartbeatAt !== "number" ||
-    !Number.isFinite(record.heartbeatAt)
-  ) {
-    return undefined;
-  }
-  return {
-    pid: record.pid,
-    host: record.host,
-    token: record.token,
-    heartbeatAt: record.heartbeatAt,
-  };
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the process exists but belongs to another user.
-    return errorCode(error) === "EPERM";
-  }
 }
