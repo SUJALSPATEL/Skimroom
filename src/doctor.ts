@@ -45,6 +45,7 @@ import { anthropicAdapter } from "./providers/anthropic.js";
 import { openAiAdapter } from "./providers/openai.js";
 import { builtinStrategies } from "./skimroom.js";
 import { isLoopbackHost } from "./proxy/local-proxy.js";
+import { inspectStoreFormat } from "./storage/store-format.js";
 import { VERSION } from "./version.js";
 
 /** Status of one doctor check. Only PASS is presented as success. */
@@ -752,6 +753,7 @@ function checkStorage(runtime: DoctorRuntime): DoctorCheck[] {
       label: "Storage directory accessibility",
       detail: "directory exists and is readable/writable",
     });
+    checks.push(...checkStoreFormat(raw));
     const indexExists = isFile(join(raw, "index.json"));
     if (indexExists) {
       try {
@@ -824,6 +826,60 @@ function checkStorage(runtime: DoctorRuntime): DoctorCheck[] {
     });
   }
   return checks;
+}
+
+/** Whether other versions of Skimroom can use, or are locked out of, the store. */
+function checkStoreFormat(directory: string): DoctorCheck[] {
+  const label = "Store compatibility";
+  switch (inspectStoreFormat(directory)) {
+    case "none":
+      return [];
+    case "current":
+      return [
+        {
+          status: "PASS",
+          label,
+          detail:
+            "the store has the current format, and Skimroom 0.1.0-alpha.1 is locked out of it; " +
+            "a session or MCP server that still runs that version cannot store or retrieve originals until it is restarted",
+        },
+      ];
+    case "legacy":
+      return [
+        {
+          status: "WARNING",
+          label,
+          detail:
+            "the store is not upgraded (Skimroom 0.1.0-alpha.1 made it, or its tmp file was deleted), so a process that still runs 0.1.0-alpha.1 can write to it",
+          hints: [
+            "Close every agent session, MCP server, proxy, and dashboard that was started with 0.1.0-alpha.1.",
+            "Then use the store with this version. The first original it stores or returns upgrades the store and locks 0.1.0-alpha.1 out.",
+          ],
+        },
+      ];
+    case "newer":
+      return [
+        {
+          status: "FAIL",
+          label,
+          detail: `the store was written by a newer version of Skimroom than this one (${VERSION}), which cannot use it`,
+          hints: [
+            "Update Skimroom (npm install -g skimroom@alpha), or point --storage-dir at another directory.",
+          ],
+        },
+      ];
+    case "unreadable":
+      return [
+        {
+          status: "FAIL",
+          label,
+          detail: "the format of the store could not be determined",
+          hints: [
+            "Check permissions on the directory, and that its tmp entry is not a link.",
+          ],
+        },
+      ];
+  }
 }
 
 function isEffectivelyEmpty(directory: string): boolean {

@@ -17,6 +17,9 @@
   longer loses the other originals, and `prune()` no longer deletes originals after such damage.
 - **Corrupt copies:** storing content again now repairs a corrupt stored copy instead of reporting it
   as already stored.
+- **Files in use on Windows:** a save that cannot replace a file because another process has it open is
+  retried for up to about 2 seconds instead of a few tenths of a second. If it still fails, the log is
+  forwarded unchanged.
 - **Empty originals:** `retrieve_original` says that an original is empty instead of returning an
   empty text block.
 
@@ -28,18 +31,24 @@
 - One very large integer in a request no longer turns off optimization for the whole request.
 - Compact JSON with `\uXXXX` escapes is no longer shortened, because that meant rewriting its text.
 - `prune()` can report `preservedBlobs`: originals it kept because the index was damaged.
-- New `ContentExpiryUnknownError`: after index damage, an original whose expiry cannot be established
-  is refused instead of served.
+- New `ContentExpiryUnknownError`: an original whose expiry cannot be established is refused instead of
+  served. If the index and its backup are both damaged, that applies to every original stored until
+  then.
 - `put()` reports `deduplicated: false` when it replaced a missing or corrupt copy.
 - Writes to the durable store take a few milliseconds longer, because a second copy of the index is
   kept. Both copies have a checksum.
+- `skimroom doctor` reports whether a store still has to be upgraded, or was written by a newer version.
 - `ttlMs: Infinity` means no expiry in the durable store too, instead of storing an original that could
   not be retrieved. A `ttlMs` that is not a number, including `null`, is rejected.
 
 ### Upgrading
 
-- Restart every Skimroom process that shares a storage directory. One still running alpha.1 can lose
-  writes when a process crashes.
+- **Close every process that runs 0.1.0-alpha.1** before you use a storage directory with this version.
+  The first original that this version stores or returns upgrades the store and locks alpha.1 out. An
+  alpha.1 process that is still running then forwards logs unshortened and cannot retrieve originals
+  until it is restarted with this version. Stored originals and their expiries are kept.
+- A store cannot go back to 0.1.0-alpha.1 afterwards.
+- `skimroom doctor` warns while a store is not upgraded.
 
 ## 0.1.0-alpha.1
 

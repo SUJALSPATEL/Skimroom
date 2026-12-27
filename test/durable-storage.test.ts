@@ -184,6 +184,23 @@ describe("DurableContentStore: configuration and initialization", () => {
     expect(await readFile(outside, "utf8")).toBe(content);
   });
 
+  it("does not delete through a link in the place of a blob directory", async () => {
+    const directory = makeDirectory();
+    let time = 1_000;
+    const store = openStore(directory, { now: () => time });
+    const { digest, reference } = await store.put("original", { ttlMs: 100 });
+    const outside = makeDirectory();
+    writeFileSync(join(outside, digest), "original");
+    const shard = join(directory, "blobs", digest.slice(0, 2));
+    await rm(shard, { recursive: true });
+    symlinkSync(outside, shard, "junction");
+    time += 1_000;
+    await expect(store.get(reference)).rejects.toThrow(ContentExpiredError);
+    await store.delete(reference);
+    await store.prune();
+    expect(readdirSync(outside)).toEqual([digest]);
+  });
+
   it("refuses to write a blob over a directory planted at its path", async () => {
     const directory = makeDirectory();
     const store = openStore(directory);
@@ -367,22 +384,6 @@ describe("DurableContentStore: missing, invalid, and corrupt data", () => {
     expect(after).toHaveLength(3);
     expect(after).toEqual(expect.arrayContaining([...before]));
     expect((await store.get(damaged.reference)).content).toBe("damaged");
-  });
-
-  it("keeps intact entries of a truncated index even without a backup", async () => {
-    const directory = makeDirectory();
-    const store = openStore(directory);
-    await store.put("one", { ttlMs: 60_000 });
-    await store.put("two");
-    const before = (await store.listReferences()).entries;
-    await store.put("three");
-    const raw = await readFile(indexPath(directory), "utf8");
-    await writeFile(indexPath(directory), raw.slice(0, raw.indexOf(',"checksum"') - 40));
-    await rm(join(directory, "index.backup.json"), { force: true });
-
-    const recovered = (await store.listReferences()).entries;
-    expect(recovered).toHaveLength(2);
-    expect(recovered).toEqual(expect.arrayContaining([...before]));
   });
 
   it("treats an infinite TTL as no expiry and rejects one that is not a number", async () => {
@@ -575,7 +576,7 @@ describe("DurableContentStore: TTL persistence and expired references", () => {
     mkdirSync(join(directory, "blobs", orphan.slice(0, 2)), { recursive: true });
     writeFileSync(join(directory, "blobs", orphan.slice(0, 2), orphan), "orphan content");
     // A leftover temporary file from an interrupted write.
-    writeFileSync(join(directory, "tmp", "leftover.tmp"), "partial");
+    writeFileSync(join(directory, "staging", "leftover.tmp"), "partial");
 
     const report = await store.prune();
     expect(report.removedOrphanBlobs).toBe(1);
@@ -845,7 +846,7 @@ describe("DurableContentStore: concurrency and interrupted writes", () => {
     const store = openStore(directory);
     const retained = await store.put("complete body");
     // Simulate a crash mid-write: a temp file exists but was never renamed.
-    writeFileSync(join(directory, "tmp", "interrupted-123"), "partial body");
+    writeFileSync(join(directory, "staging", "interrupted-123"), "partial body");
 
     const reopened = openStore(directory);
     expect((await reopened.get(retained.reference)).content).toBe("complete body");

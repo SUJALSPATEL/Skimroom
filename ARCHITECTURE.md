@@ -651,8 +651,10 @@ All public types live in `src/types.ts` and are exported from the package root.
   non-mutating `has()`.
 - `DurableContentStore`: the same retention semantics persisted under an explicit directory —
   `blobs/<aa>/<sha256>` files written via synced temp file + atomic rename, a versioned
-  `index.json` holding bytes/timestamps/expiry/recency, a `store.lock` for cross-process serialization
-  that is taken over safely from a crashed holder (protocol in `src/storage/store-lock.ts`), and a `tmp/` directory for in-flight
+  `index.json` holding bytes/timestamps/expiry/recency with a checksum, its copy `index.backup.json`, a
+  `store.lock` for cross-process serialization that is taken over safely from a crashed holder (protocol
+  in `src/storage/store-lock.ts`), a `tmp` file that states the store format and locks out
+  0.1.0-alpha.1 (`src/storage/store-format.ts`), and a `staging/` directory for in-flight
   writes. Extra operations: `initialize()`, `prune()`, `size()`, `bytes()`, and a `directory`
   getter. Construction performs no I/O; the directory is created on first use.
 - Capacity limits for both stores share one validation module: `maxEntries` (positive),
@@ -737,7 +739,7 @@ are documented as potential future opt-in integrations only, and are not called 
 
 ## 6. First Optimization Strategy: JSON Compaction
 
-`json-compaction` (version `1.0.0`) removes insignificant whitespace from JSON documents.
+`json-compaction` (version `1.1.0`) removes insignificant whitespace from JSON documents.
 
 - **Input contract:** content must be declared `contentType: "json"`. The engine performs no
   content sniffing.
@@ -748,7 +750,7 @@ are documented as potential future opt-in integrations only, and are not called 
 - **Losslessness:** every character except insignificant whitespace is kept; not reversible.
   The original whitespace is not recoverable; the strategy says so in its metadata.
 - **Invalid input:** malformed JSON is never written back. The strategy returns `unchanged`
-  with an `invalid-json` skip reason carrying the parser message.
+  with an `invalid-content` skip reason carrying the parser message.
 - **No benefit:** if the compacted form is not smaller, the input is returned unchanged with
   a `no-optimization-benefit` skip reason.
 - **No data loss:** keys with `undefined`/function values cannot exist in parsed JSON input;

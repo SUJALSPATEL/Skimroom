@@ -65,9 +65,12 @@ responses, or credentials.
 skimroom wrap codex --optimize-tool-results
 ```
 
-Large JSON and repetitive log output from tools is then compacted before it is forwarded. Shortened
-logs keep their exact original in your storage directory, where the agent can fetch it through
-Skimroom's MCP server.
+Two kinds of large tool output are then made smaller before they are forwarded:
+
+- **JSON** loses only the whitespace between its tokens. Nothing else in it changes.
+- **Repetitive logs** are shortened. Their exact original is kept in your storage directory, where the
+  agent can fetch it through Skimroom's MCP server. If the original cannot be kept, the log is
+  forwarded unchanged.
 
 ## What is supported
 
@@ -96,7 +99,9 @@ Skimroom's MCP server.
 | The agent passes the original text on to its model | Seen once each with Claude Code 2.1.358 and Codex CLI 0.172.0 (direct tool call) against a mock model, for a single page. Not in CI |
 | A live model retrieves the original and uses it    | Not tested yet                                                                                                                      |
 
-In 0.1.0-alpha.1 the third level failed: both agents showed the model only the metadata.
+A mock model is a local stand-in for the provider's API: it shows what the agent sends, not whether a
+real model asks for an original or makes good use of it. In 0.1.0-alpha.1 the third level failed: both
+agents showed the model only the metadata.
 
 - Desktop apps, IDE extensions, and agent sessions you start without `skimroom wrap` are not
   affected.
@@ -130,6 +135,12 @@ is reference material. Please report problems in the
 The package is ESM-only. TypeScript projects also need Node's types: `npm install -D @types/node`.
 
 ### JSON compaction (whitespace only)
+
+JSON compaction works on the text, not on parsed values. It removes spaces, tabs, line feeds, and
+carriage returns outside strings and copies every other character as it is. Numbers keep their
+spelling (`1.50`, `1e-7`, integers of any size), strings keep their escapes, and duplicate keys and the
+order of keys stay. `JSON.parse` only checks that the input is valid; its result is not used. Invalid
+JSON is returned unchanged. The original formatting is not kept and cannot be restored.
 
 ```ts
 import { optimize } from "skimroom";
@@ -194,9 +205,9 @@ originals do not survive process exit.
 
 - **Layout.** Inside the configured directory: `blobs/<aa>/<sha256>` for content,
   `index.json` for metadata (size, timestamps, expiry, LRU recency), `index.backup.json` as a
-  second copy used if the first is damaged or lost, `staging/` for in-flight writes (`tmp/` is used
-  by 0.1.0-alpha.1), and `store.lock` while a writer holds the cross-process lock. The directory is
-  created on first use; construction performs no I/O.
+  second copy used if the first is damaged or lost, `staging/` for in-flight writes, `tmp` as a small
+  file that states the store's format, and `store.lock` while a writer holds the cross-process lock.
+  The directory is created on first use; construction performs no I/O.
 - **Durability.** Blobs and the index are written to a temporary file, flushed with `fsync`,
   and atomically renamed into place, so a crash leaves either the old or the new state. Reads
   verify the SHA-256 digest of the bytes against the reference.
@@ -204,28 +215,51 @@ originals do not survive process exit.
   and update recency best-effort. Two instances, or two processes, can share one directory. If a
   writer on the same machine dies, the next one takes over at once. A writer that is only slow
   keeps the lock, so a process that hangs blocks other writers until it exits.
+- **Files in use on Windows.** Windows refuses to replace a file that another process has open. A write
+  retries for up to about 2 seconds in total, then fails with `ContentStorageError`; after such a
+  failure, writes give up almost at once until one works again. A failed write is never
+  reported as stored. In the proxy, the affected log is then forwarded unchanged, so a blocked store
+  costs savings, not content. Waiting for another writer's lock comes on top, up to `lockTimeoutMs`
+  (5 seconds by default) for each original.
+- **Expiry (TTL).** The store does not return an original after its recorded expiry, by the clock of
+  your machine. If the recorded expiry cannot be trusted, it refuses the original instead of guessing.
+  Expiry is not secure deletion: the file stays on disk until something removes it (see Retention and
+  deletion).
 - **Damaged or missing index.** The index and its backup each carry a checksum, so damage is noticed
-  even if the file is still valid JSON. The index is then restored from its backup, and the damaged
-  file is copied to `index.damaged-<hash>.json`; these copies are not limited in number. An original
-  whose expiry cannot be established is refused with `ContentExpiryUnknownError`, because serving it
-  could bring expired content back. It stays on disk, and storing the same content again makes it
-  retrievable. From then on `prune()` keeps unlisted files and reports them as `preservedBlobs`.
-  **They do not count toward `maxEntries` or `maxBytes` and are not removed when they expire**, so
-  for sensitive data, delete the `index.damaged-*.json` files and run `prune()`, or use `clear()`.
-  If no usable backup is left and both an expiry and the checksum are damaged, the change can go
-  unnoticed and expired content can be served.
-- **Upgrading from 0.1.0-alpha.1.** Existing stores work unchanged. Restart every Skimroom process
-  that uses the store: one still running alpha.1 can lose writes when a process crashes. The backup
-  is created by the first successful read or write with the new version. If the index is lost before
-  that, or after alpha.1 has used the store again, originals that the new version knew of are
-  refused, not deleted. If alpha.1 lost track of an original that only it had stored, nothing shows
-  that it existed, and `prune()` removes it. If alpha.1 wrote after originals had expired, their
-  files may be kept as if the index had been damaged. An index written by alpha.1 has no checksum,
-  so until then a changed expiry in it goes unnoticed.
+  even if the file is still valid JSON, and nothing is read from a file whose checksum does not match.
+  The index is then restored from its backup. If the backup is damaged or missing too, no expiry is
+  known, so **every** original stored until then is refused with `ContentExpiryUnknownError`, including
+  those that had no expiry. They stay on disk, and storing the same content again makes it retrievable.
+  The damaged file is copied to `index.damaged-<hash>.json`; these copies are not limited in number.
+  From then on `prune()` keeps unlisted files and reports them as `preservedBlobs`. **They do not count
+  toward `maxEntries` or `maxBytes` and are not removed when they expire**, so for sensitive data,
+  delete the `index.damaged-*.json` files and run `prune()`, or use `clear()`. The checksum detects
+  damage, not deliberate edits.
+- **Upgrading from 0.1.0-alpha.1.** Two versions must not write to the same store, so this is enforced:
+  1. Close every agent session, MCP server, proxy, and dashboard that runs 0.1.0-alpha.1.
+  2. Install the new version, also in any project that has its own copy.
+  3. Run `skimroom doctor` with your `SKIMROOM_STORAGE_DIR`. It warns while the store is not upgraded.
+  4. Use the store. The first original that it stores or returns upgrades it. Existing originals and
+     their expiries are kept.
+
+  The upgrade replaces the `tmp` directory with a file. 0.1.0-alpha.1 checks for that directory before
+  every operation, so from then on it refuses the store with an error that ends in "it is not a
+  directory". An alpha.1 session that is still running forwards its logs unshortened and cannot
+  retrieve originals until you restart it with the new version. Before the upgrade, alpha.1 can still
+  use the store, and one that is still writing during the upgrade can, in rare cases, lose a write.
+  If the upgrade was interrupted and alpha.1 went on writing, originals that expired since then may be
+  kept as if the index had been damaged. An index written by alpha.1 has no checksum, so damage that happened to it before the
+  upgrade can go unnoticed, including a changed expiry. If it is visibly damaged, all its originals are
+  refused.
+
+- **Going back to 0.1.0-alpha.1** is not supported; use a new storage directory for it. Deleting the
+  `tmp` file would let it write again, without checksums. The index backup is not used either while that
+  file is missing.
+- **Newer stores.** If a later version changes the format, this version refuses the store and leaves
+  it alone.
 - **Restoring from your own backup.** Restore the whole directory, never `index.json` or
   `index.backup.json` alone: an older copy of one file is valid, so expiries and originals recorded
-  since then are lost, and `prune()` deletes those originals. After copying a store, write to it once,
-  because its index backup is not trusted before that.
+  since then are lost, and `prune()` deletes those originals.
 - **Retention and deletion.** Configure `maxEntries`, `maxBytes`, `maxEntryBytes`, and
   `defaultTtlMs`; LRU eviction and TTL expiry are persisted. Expired or orphaned data is
   removed lazily on access and explicitly via `store.prune()`; `store.clear()` deletes
@@ -458,7 +492,7 @@ valid UTF-8 is forwarded unchanged.
 **Strategies and thresholds**
 
 - `json-compaction` (removes only whitespace outside strings, no retention): for eligible JSON
-  strings. Every other character is kept as written. No notice or reference is added; the original
+  strings. It edits the text and never re-serializes it, so every other character is kept as written. No notice or reference is added; the original
   formatting cannot be restored.
 - `log-compaction` (reversible, requires durable storage): for eligible text containing line
   breaks. The shared engine retains the exact original, and the optimized output embeds a
@@ -868,7 +902,8 @@ fails.
   availability (warning only; wrapping uses an ephemeral port), Anthropic and OpenAI provider
   adapters.
 - **Durable storage:** `SKIMROOM_STORAGE_DIR` configuration, path validity, accessibility,
-  existing index state. Doctor never creates the directory; a missing directory is reported as a
+  existing index state, and whether the store still has to be upgraded from 0.1.0-alpha.1 or was
+  written by a newer version. Doctor never creates the directory; a missing directory is reported as a
   warning when its parent is writable, so `wrap --storage-dir` can create it later.
 - **MCP integration:** CLI entrypoint for `mcp serve`, MCP runtime dependency, durable storage
   for MCP.

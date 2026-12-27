@@ -7,10 +7,9 @@ import {
   readFile,
   readdir,
   rename,
+  rmdir,
   stat,
   unlink,
-  utimes,
-  writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -47,10 +46,19 @@ import {
   utf8ByteLength,
 } from "./encoding.js";
 import {
+  FORMAT_FILE,
+  FORMAT_FILE_CONTENT,
+  STORE_FORMAT,
+  newerStoreError,
+  parseStoreFormat,
+} from "./store-format.js";
+import {
   StoreLock,
   StoreLockLostError,
   errorCode,
   errorMessage,
+  isTransient,
+  pause,
   retryTransient,
   type HeldLock,
 } from "./store-lock.js";
@@ -139,38 +147,22 @@ interface IndexEntry {
 
 interface IndexFile {
   readonly version: 1;
-  /** Only in the backup: see `sealLegacyWrites`. */
-  readonly seal?: string;
   readonly entries: Record<string, IndexEntry>;
 }
 
 interface IndexState {
   readonly index: Map<string, IndexEntry>;
-  /**
-   * Exact content of an index that could not be read completely; empty if the
-   * index was missing although there are blobs.
-   */
+  /** Exact content of an index that cannot be trusted; empty if it was missing. */
   readonly damaged?: Buffer;
-  /** Neither an index nor a blob exists yet. */
-  readonly isNew?: boolean;
   /** Has no checksum, as alpha.1 writes it. */
   readonly isLegacy?: boolean;
-}
-
-/** The second copy of the index, which outlives damage to the first. */
-interface IndexBackup {
-  readonly raw: Buffer;
-  readonly index: ReadonlyMap<string, IndexEntry>;
-  readonly seal: string;
-  /** No alpha.1 process has written since, so the expiries are the current ones. */
-  readonly isCurrent: boolean;
 }
 
 /** An index that a mutation is about to change and write back. */
 interface IndexDraft {
   readonly index: Map<string, IndexEntry>;
-  readonly backup?: IndexBackup | undefined;
-  readonly isNew?: boolean;
+  /** What the backup lists now, if it is intact. */
+  readonly backup?: ReadonlyMap<string, IndexEntry> | undefined;
 }
 
 const DEFAULT_MAX_ENTRIES = 1_000;
@@ -184,8 +176,18 @@ const RECENCY_LOCK_TIMEOUT_MS = 250;
 const MAX_LOCK_LOSSES = 5;
 const INDEX_FILE = "index.json";
 const BACKUP_FILE = "index.backup.json";
-/** Far enough back that no clock resolution can confuse it with a new write. */
-const SEAL_AGE_MS = 60 * 60 * 1_000;
+/**
+ * How long one operation retries commits that fail transiently, all in all. Windows
+ * refuses to replace a file that another process has open, so an index that is read
+ * all the time can take many attempts.
+ */
+const COMMIT_RETRY_MS = 2_000;
+/** The same after an operation used all of it, until one succeeds again, and for reads. */
+const SHORT_COMMIT_RETRY_MS = 30;
+/** Where the upgrade moves `tmp/`, inside `staging/`. */
+const MOVED_LEGACY_DIRECTORY = /^alpha1-tmp-[0-9a-f]{16}$/;
+/** How often a running alpha.1 process may recreate `tmp/` while we replace it. */
+const MAX_UPGRADE_ATTEMPTS = 10;
 const DAMAGED_INDEX_FILE = /^index\.damaged-[0-9a-f]{16}\.json$/;
 const REFERENCE_PREFIX_LENGTH = "skimroom://v1/".length;
 
@@ -201,7 +203,7 @@ function isLiveIndexEntry(entry: IndexEntry, now: number): boolean {
  * - `index.json`: entry metadata (bytes, timestamps, expiry, LRU recency);
  * - `index.backup.json`: copy of the index, written before it;
  * - `staging/`: temporary files awaiting atomic rename;
- * - `tmp/`: where 0.1.0-alpha.1 stages files; this version only watches it;
+ * - `tmp`: states the format, and keeps out 0.1.0-alpha.1; see `store-format.ts`;
  * - `store.lock`: cross-process lock held only during mutations;
  * - `index.damaged-<hash>.json`: exact copy of an index that was found damaged.
  *
@@ -219,20 +221,20 @@ function isLiveIndexEntry(entry: IndexEntry, now: number): boolean {
  *   storage directory itself may be a symlink or junction to a real directory.
  * - Missing blobs raise `ContentNotFoundError`; corrupt blobs raise
  *   `ContentIntegrityError` and are removed with their index entry.
- * - The index and its backup each end with a checksum of all their other bytes, so
- *   damage that is still valid JSON is noticed too. Only alpha.1 writes an index
- *   without one, and then a change that keeps an entry valid cannot be noticed.
- * - A damaged or missing index is completed from its backup, unless an alpha.1
- *   process may have changed an expiry since the backup was written. An original
- *   whose expiry cannot be established is refused with
- *   `ContentExpiryUnknownError`, and its blob is kept. The damaged index is copied
- *   aside, and from then on `prune()` removes no blob just because it is unlisted.
+ * - The index and its backup each end with a checksum of all their other bytes, and
+ *   nothing is taken from one whose checksum does not match. A damaged or missing
+ *   index is replaced by its backup. If that is unusable too, no expiry is known, so
+ *   every original is refused with `ContentExpiryUnknownError` and its blob is kept.
+ *   The damaged index is copied aside, and from then on `prune()` removes no blob just
+ *   because it is unlisted.
+ * - A store made by 0.1.0-alpha.1 has no checksums until the first operation that
+ *   takes the lock upgrades it. After that, alpha.1 can no longer use it.
  * - The directory is created on first use. Nothing is written outside it.
  */
 export class DurableContentStore implements ContentStore {
   private readonly root: string;
   private readonly blobsDirectory: string;
-  private readonly tmpDirectory: string;
+  private readonly formatPath: string;
   private readonly stagingDirectory: string;
   private readonly indexPath: string;
   private readonly backupPath: string;
@@ -244,6 +246,10 @@ export class DurableContentStore implements ContentStore {
   private readonly lockTimeoutMs: number;
   private readonly lock: StoreLock;
   private rootValidated = false;
+  /** The time that the operation holding the lock has for retries, and what is left. */
+  private commitRetryMs = { granted: COMMIT_RETRY_MS, left: COMMIT_RETRY_MS };
+  /** An operation used up its time, and none has succeeded since. */
+  private commitsAreBlocked = false;
   /** In-process mutex tail: each locked operation chains onto the previous. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -255,7 +261,7 @@ export class DurableContentStore implements ContentStore {
     }
     this.root = resolve(options.directory);
     this.blobsDirectory = join(this.root, "blobs");
-    this.tmpDirectory = join(this.root, "tmp");
+    this.formatPath = join(this.root, FORMAT_FILE);
     this.stagingDirectory = join(this.root, "staging");
     this.indexPath = join(this.root, INDEX_FILE);
     this.backupPath = join(this.root, BACKUP_FILE);
@@ -286,7 +292,7 @@ export class DurableContentStore implements ContentStore {
     this.lock = new StoreLock({
       root: this.root,
       stagingDirectory: this.stagingDirectory,
-      legacyDirectory: this.tmpDirectory,
+      legacyDirectory: this.formatPath,
       timeoutMs: this.lockTimeoutMs,
       staleMs: staleLockMs,
     });
@@ -326,10 +332,6 @@ export class DurableContentStore implements ContentStore {
     return this.withLock(async (lock) => {
       const draft = await this.readIndexForUpdate(lock);
       const { index } = draft;
-      if (draft.isNew === true) {
-        // From now on a missing index means damage, not a crash during this write.
-        await this.writeIndex(lock, draft);
-      }
       const now = this.now();
       const existing = index.get(digest);
       const retained =
@@ -376,7 +378,7 @@ export class DurableContentStore implements ContentStore {
     const state = await this.readIndex();
     const entry = state.index.get(digest);
     if (entry === undefined) {
-      if (await this.isUnlistedOriginal(digest, state)) {
+      if (await this.mayBeLostOriginal(digest, state)) {
         throw new ContentExpiryUnknownError(reference);
       }
       throw new ContentNotFoundError(reference);
@@ -539,8 +541,7 @@ export class DurableContentStore implements ContentStore {
         }
       }
       const removedTemporaryFiles = lock.sweptFiles + (await this.removeTemporaryFiles());
-      // Removing files from `tmp/` breaks the seal, so the backup needs a new one.
-      await this.writeIndex(lock, removedTemporaryFiles === 0 ? draft : { index });
+      await this.writeIndex(lock, draft);
       return {
         removedEntries,
         removedOrphanBlobs,
@@ -680,15 +681,18 @@ export class DurableContentStore implements ContentStore {
     return evicted;
   }
 
-  private async ensureLayout(): Promise<void> {
+  /** Resolves with whether alpha.1 is locked out of the store. */
+  private async ensureLayout(): Promise<boolean> {
     if (!this.rootValidated) {
       await this.validateRoot();
     }
     try {
+      // First, to leave the store of a later version alone.
+      const isUpgraded = await this.isUpgraded();
       await mkdir(this.root, { recursive: true });
       await this.ensureManagedDirectory(this.blobsDirectory);
-      await this.ensureManagedDirectory(this.tmpDirectory);
       await this.ensureManagedDirectory(this.stagingDirectory);
+      return isUpgraded;
     } catch (error) {
       if (error instanceof ContentStorageError) {
         throw error;
@@ -697,6 +701,125 @@ export class DurableContentStore implements ContentStore {
         `Cannot initialize storage directory ${this.root}: ${errorMessage(error)}`,
         error,
       );
+    }
+  }
+
+  /** False for a store that is new or that alpha.1 can still write to. */
+  private async isUpgraded(): Promise<boolean> {
+    let raw: string;
+    try {
+      const info = await retryTransient(() => lstat(this.formatPath));
+      if (info.isDirectory()) return false;
+      if (!info.isFile()) {
+        throw new ContentStorageError(
+          `Refusing to use ${this.formatPath}: it is not a regular file`,
+        );
+      }
+      raw = await retryTransient(() => readFile(this.formatPath, "utf8"));
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return false;
+      if (error instanceof ContentStorageError) throw error;
+      throw new ContentStorageError(
+        `Cannot read the store format in ${this.formatPath}: ${errorMessage(error)}`,
+        error,
+      );
+    }
+    if (parseStoreFormat(raw) > STORE_FORMAT) throw newerStoreError(this.root);
+    return true;
+  }
+
+  /**
+   * Gives the index a checksum and a backup, then locks alpha.1 out. In this order,
+   * so that an index without a checksum always means damage once `tmp` is a file.
+   */
+  private async upgrade(lock: HeldLock): Promise<void> {
+    const { index, damaged, isLegacy } = await this.readIndex();
+    if (damaged !== undefined) {
+      await this.preserveDamagedIndex(damaged, lock);
+    }
+    if (damaged !== undefined || isLegacy === true) {
+      await this.preserveReplacedBackup(index, lock);
+    }
+    await this.commitIndexFile(lock, this.indexPath, index);
+    await this.commitIndexFile(lock, this.backupPath, index);
+
+    const staged = lock.stagingPath();
+    try {
+      await this.writeSyncedTemporary(staged, FORMAT_FILE_CONTENT);
+      for (let attempt = 1; ; attempt += 1) {
+        await this.removeLegacyDirectory(lock);
+        await lock.assertOwned();
+        try {
+          await rename(staged, this.formatPath);
+          return;
+        } catch (error) {
+          // A running alpha.1 process creates the directory again when it is missing.
+          const isBack = (await this.safeLstat(this.formatPath))?.isDirectory() === true;
+          if (!(isBack || isTransient(error)) || attempt >= MAX_UPGRADE_ATTEMPTS) {
+            // A new holder deletes our staged files: report that as a lost lock.
+            await lock.assertOwned();
+            throw error;
+          }
+          await pause(10 * attempt);
+        }
+      }
+    } catch (error) {
+      await this.removeTempQuietly(staged);
+      if (error instanceof ContentStorageError) {
+        throw error;
+      }
+      throw new ContentStorageError(
+        `Cannot upgrade the store in ${this.root}. Close every process that still runs ` +
+          `Skimroom 0.1.0-alpha.1, then try again: ${errorMessage(error)}`,
+        error,
+      );
+    }
+  }
+
+  /**
+   * Moves `tmp/` away in one step, whatever is in it. A write that alpha.1 has staged
+   * there can then no longer be committed.
+   */
+  private async removeLegacyDirectory(lock: HeldLock): Promise<void> {
+    const info = await this.safeLstat(this.formatPath);
+    if (info?.isDirectory() !== true) return;
+    const moved = join(
+      this.stagingDirectory,
+      `alpha1-tmp-${randomBytes(8).toString("hex")}`,
+    );
+    await this.publish(this.formatPath, moved, lock);
+    await this.removeMovedLegacyDirectory(moved);
+  }
+
+  private async removeMovedLegacyDirectory(moved: string): Promise<number> {
+    // Never through a link: what it points to is not ours.
+    if ((await this.safeLstat(moved))?.isDirectory() !== true) return 0;
+    let removed = 0;
+    try {
+      removed = await this.removeTemporaryFilesIn(moved);
+      await rmdir(moved);
+    } catch {
+      // It holds something that is not ours, which must not block the store.
+    }
+    return removed;
+  }
+
+  /**
+   * A backup next to an index that is damaged or has no checksum: somebody deleted the
+   * format file, and may have used alpha.1 again. That version replaces a damaged
+   * index with an empty one, without a trace, so originals that only the backup lists
+   * may have been lost.
+   */
+  private async preserveReplacedBackup(
+    index: ReadonlyMap<string, IndexEntry>,
+    lock: HeldLock,
+  ): Promise<void> {
+    const backup = await this.readBackup();
+    for (const digest of backup?.keys() ?? []) {
+      if (!index.has(digest) && (await this.blobIsPresent(digest)) !== "missing") {
+        await this.preserveDamagedIndex(await readFile(this.backupPath), lock);
+        return;
+      }
     }
   }
 
@@ -904,13 +1027,13 @@ export class DurableContentStore implements ContentStore {
   ): Promise<"removed" | "missing" | "unsafe"> {
     const path = this.blobPath(digest);
     try {
-      const info = await lstat(path);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        // Never unlink a symlink or directory planted at a managed path.
-        return "unsafe";
-      }
-      await lock.assertOwned();
-      await retryTransient(() => unlink(path));
+      // Never unlink a link or directory planted at a managed path, or through a link.
+      const found = await this.blobIsPresent(digest);
+      if (found !== "file") return found;
+      await retryTransient(async () => {
+        await lock.assertOwned();
+        await unlink(path);
+      });
       return "removed";
     } catch (error) {
       if (error instanceof ContentStorageError) {
@@ -926,12 +1049,17 @@ export class DurableContentStore implements ContentStore {
     }
   }
 
-  /** Must precede `writeIndex`, which records the state of `tmp/`. */
   private async removeTemporaryFiles(): Promise<number> {
-    return (
-      (await this.removeTemporaryFilesIn(this.stagingDirectory)) +
-      (await this.removeTemporaryFilesIn(this.tmpDirectory))
-    );
+    let removed = await this.removeTemporaryFilesIn(this.stagingDirectory);
+    // An upgrade that was interrupted may have left what alpha.1 had staged.
+    for (const name of await readdir(this.stagingDirectory)) {
+      if (MOVED_LEGACY_DIRECTORY.test(name)) {
+        removed += await this.removeMovedLegacyDirectory(
+          join(this.stagingDirectory, name),
+        );
+      }
+    }
+    return removed;
   }
 
   private async removeTemporaryFilesIn(directory: string): Promise<number> {
@@ -1036,16 +1164,13 @@ export class DurableContentStore implements ContentStore {
       }
     }
 
-    const seal = backup?.isCurrent === true ? backup.seal : await this.sealLegacyWrites();
     // Recency alone is not worth a second write.
-    const isBackedUp =
-      backup?.isCurrent === true && hasSameExpiries(backup.index, cautious);
-    if (seal !== undefined && !isBackedUp) {
-      await this.commitIndexFile(lock, this.backupPath, cautious, seal);
+    if (backup === undefined || !hasSameExpiries(backup, cautious)) {
+      await this.commitIndexFile(lock, this.backupPath, cautious);
     }
     await this.commitIndexFile(lock, this.indexPath, index);
-    if (seal !== undefined && !hasSameExpiries(index, cautious)) {
-      await this.commitIndexFile(lock, this.backupPath, index, seal);
+    if (!hasSameExpiries(index, cautious)) {
+      await this.commitIndexFile(lock, this.backupPath, index);
     }
   }
 
@@ -1053,11 +1178,10 @@ export class DurableContentStore implements ContentStore {
     lock: HeldLock,
     path: string,
     index: ReadonlyMap<string, IndexEntry>,
-    seal?: string,
   ): Promise<void> {
     const temp = lock.stagingPath();
     try {
-      await this.writeSyncedTemporary(temp, serializeIndex(index, seal));
+      await this.writeSyncedTemporary(temp, serializeIndex(index));
       const existing = await this.safeLstat(path);
       if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
         throw new ContentStorageError(
@@ -1077,42 +1201,15 @@ export class DurableContentStore implements ContentStore {
     }
   }
 
-  /**
-   * Gives `tmp/` a known modification time and returns it, so that a later write
-   * by alpha.1 can be told: that version stages every index in `tmp/`, which
-   * changes the time, while this one leaves the directory alone. Returns undefined
-   * where the filesystem does not record such changes; the backup is useless then.
-   */
-  private async sealLegacyWrites(): Promise<string | undefined> {
-    const past = new Date(Date.now() - SEAL_AGE_MS);
-    const probe = join(this.tmpDirectory, `seal-${randomBytes(8).toString("hex")}`);
+  /** The entries of the backup, or undefined if it is missing or damaged. */
+  private async readBackup(): Promise<Map<string, IndexEntry> | undefined> {
+    let raw: string;
     try {
-      await utimes(this.tmpDirectory, past, past);
-      const before = await this.legacyWriteTime();
-      await writeFile(probe, "", { flag: "wx" });
-      await unlink(probe);
-      if ((await this.legacyWriteTime()) === before) {
+      const info = await retryTransient(() => lstat(this.backupPath));
+      if (!info.isFile()) {
         return undefined;
       }
-      await utimes(this.tmpDirectory, past, past);
-      return await this.legacyWriteTime();
-    } catch {
-      return undefined;
-    }
-  }
-
-  private async legacyWriteTime(): Promise<string> {
-    return String((await lstat(this.tmpDirectory, { bigint: true })).mtimeNs);
-  }
-
-  private async readBackup(): Promise<IndexBackup | undefined> {
-    let raw: Buffer;
-    try {
-      const info = await lstat(this.backupPath);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        return undefined;
-      }
-      raw = await retryTransient(() => readFile(this.backupPath));
+      raw = await retryTransient(() => readFile(this.backupPath, "utf8"));
     } catch (error) {
       if (errorCode(error) === "ENOENT") {
         return undefined;
@@ -1122,11 +1219,9 @@ export class DurableContentStore implements ContentStore {
         error,
       );
     }
-    const { index, state, seal } = parseIndex(raw.toString("utf8"));
-    if (state !== "verified" || seal === undefined) {
-      return undefined;
-    }
-    return { raw, index, seal, isCurrent: seal === (await this.legacyWriteTime()) };
+    const { index, state } = parseIndex(raw);
+    if (state === "newer") throw newerStoreError(this.root);
+    return state === "verified" ? index : undefined;
   }
 
   private async writeSyncedTemporary(
@@ -1160,48 +1255,41 @@ export class DurableContentStore implements ContentStore {
   /**
    * Commits a staged file. The order of staging, checking ownership and renaming
    * is what keeps a former lock holder from overwriting newer state.
+   *
+   * A commit that fails transiently is retried within the time that the operation
+   * has for all its commits. When that is used up it fails, and the operation with
+   * it: nobody may take its content for stored.
    */
   private async publish(staged: string, target: string, lock: HeldLock): Promise<void> {
-    await lock.assertOwned();
+    const startedAt = performance.now();
     try {
-      await retryTransient(() => rename(staged, target));
+      await retryTransient(
+        async () => {
+          await lock.assertOwned();
+          await rename(staged, target);
+        },
+        startedAt + this.commitRetryMs.left,
+        Number.POSITIVE_INFINITY,
+      );
     } catch (error) {
+      if (isTransient(error) && this.commitRetryMs.granted === COMMIT_RETRY_MS) {
+        this.commitsAreBlocked = true;
+      }
       // A new holder deletes our staged files: report that as a lost lock.
       await lock.assertOwned();
       throw error;
+    } finally {
+      this.commitRetryMs.left -= performance.now() - startedAt;
     }
   }
 
   /** Reads the index for a mutation, preserving what the mutation would lose. */
   private async readIndexForUpdate(lock: HeldLock): Promise<IndexDraft> {
-    const { index, damaged, isNew, isLegacy } = await this.readIndex();
-    const backup = await this.readBackup();
-    if (isLegacy === true) {
-      // Before a backup becomes current, so that an index without a checksum next
-      // to a current backup always means damage, never an interrupted write.
-      await this.commitIndexFile(lock, this.indexPath, index);
-    }
+    const { index, damaged } = await this.readIndex();
     if (damaged !== undefined) {
       await this.preserveDamagedIndex(damaged, lock);
     }
-    if (backup?.isCurrent === false && (await this.hasLostEntries(backup.index, index))) {
-      // alpha.1 replaces a damaged index with an empty one, without a trace.
-      await this.preserveDamagedIndex(backup.raw, lock);
-    }
-    return { index, backup, ...(isNew === undefined ? {} : { isNew }) };
-  }
-
-  /** Whether alpha.1 lost entries although their blobs are still there. */
-  private async hasLostEntries(
-    before: ReadonlyMap<string, IndexEntry>,
-    index: ReadonlyMap<string, IndexEntry>,
-  ): Promise<boolean> {
-    for (const digest of lostDigests(before, index, this.now())) {
-      if ((await this.blobIsPresent(digest)) !== "missing") {
-        return true;
-      }
-    }
-    return false;
+    return { index, backup: await this.readBackup() };
   }
 
   /** Its presence also tells that unlisted blobs may be originals. */
@@ -1228,23 +1316,19 @@ export class DurableContentStore implements ContentStore {
   }
 
   /** Whether a blob without an entry may be an original that lost it to damage. */
-  private async isUnlistedOriginal(digest: string, state: IndexState): Promise<boolean> {
-    if ((await this.blobIsPresent(digest)) !== "file") {
-      return false;
-    }
-    if (state.damaged !== undefined || (await this.listDamagedIndexes()).length > 0) {
-      return true;
-    }
-    // alpha.1 replaces a damaged index with an empty one, without a trace.
-    const backup = await this.readBackup();
+  private async mayBeLostOriginal(digest: string, state: IndexState): Promise<boolean> {
     return (
-      backup?.isCurrent === false &&
-      lostDigests(backup.index, state.index, this.now()).includes(digest)
+      (await this.blobIsPresent(digest)) === "file" &&
+      (state.damaged !== undefined || (await this.listDamagedIndexes()).length > 0)
     );
   }
 
+  /**
+   * Reads the index, or its backup if it is damaged. Before the upgrade a backup can
+   * be out of date, because alpha.1 does not maintain it, and is not used.
+   */
   private async readIndex(): Promise<IndexState> {
-    await this.ensureLayout();
+    const isUpgraded = await this.ensureLayout();
     let raw: Buffer;
     try {
       const info = await retryTransient(() => lstat(this.indexPath));
@@ -1260,8 +1344,8 @@ export class DurableContentStore implements ContentStore {
       }
       if (errorCode(error) === "ENOENT") {
         return (await this.listBlobFiles()).length === 0
-          ? { index: new Map(), isNew: true }
-          : this.recoverIndex(new Map(), Buffer.alloc(0));
+          ? { index: new Map() }
+          : this.recoverIndex(Buffer.alloc(0), isUpgraded);
       }
       throw new ContentStorageError(
         `Cannot read storage index: ${errorMessage(error)}`,
@@ -1269,44 +1353,23 @@ export class DurableContentStore implements ContentStore {
       );
     }
     const { index, state } = parseIndex(raw.toString("utf8"));
-    if (state === "verified") {
-      return { index };
-    }
-    if (state === "legacy" && (await this.readBackup())?.isCurrent !== true) {
-      return { index, isLegacy: true };
-    }
-    return this.recoverIndex(index, raw);
+    if (state === "newer") throw newerStoreError(this.root);
+    if (state === "verified") return { index };
+    if (state === "legacy" && !isUpgraded) return { index, isLegacy: true };
+    return this.recoverIndex(raw, isUpgraded);
   }
 
-  /**
-   * Replaces a damaged index with its backup, if that is current. What can still be
-   * read of the index is used only without one: the backup lists every original
-   * that was acknowledged, and an entry it lacks was being removed.
-   */
-  private async recoverIndex(
-    salvaged: Map<string, IndexEntry>,
-    damaged: Buffer,
-  ): Promise<IndexState> {
-    const backup = await this.readBackup();
-    if (backup?.isCurrent !== true) {
-      const isUsable = canSalvage(damaged.toString("utf8"));
-      return { index: isUsable ? salvaged : new Map<string, IndexEntry>(), damaged };
-    }
-    const index = new Map(backup.index);
-    for (const [digest, { lastAccessedAt }] of salvaged) {
-      const entry = index.get(digest);
-      if (entry !== undefined) {
-        // Only recency may be newer in the index than in its backup.
-        index.set(digest, { ...entry, lastAccessedAt });
-      }
-    }
-    return { index, damaged };
+  /** Takes nothing from the damaged index: damage does not tell where it is. */
+  private async recoverIndex(damaged: Buffer, isUpgraded: boolean): Promise<IndexState> {
+    const backup = isUpgraded ? await this.readBackup() : undefined;
+    return { index: backup ?? new Map<string, IndexEntry>(), damaged };
   }
 
   /**
    * Runs an operation under the in-process queue and the on-disk lock. It starts
    * over when the lock is taken over, so it must derive everything it writes from
-   * state it reads itself.
+   * state it reads itself. One that is not essential passes a `timeoutMs`; it then
+   * does not retry for long either.
    */
   private async withLock<T>(
     operation: (lock: HeldLock) => Promise<T>,
@@ -1320,8 +1383,15 @@ export class DurableContentStore implements ContentStore {
           requestedAt,
           ...(timeoutMs === undefined ? {} : { timeoutMs }),
         });
+        const isShort = this.commitsAreBlocked || timeoutMs !== undefined;
+        const retryMs = isShort ? SHORT_COMMIT_RETRY_MS : COMMIT_RETRY_MS;
+        this.commitRetryMs = { granted: retryMs, left: retryMs };
         try {
-          return await operation(lock);
+          // Another process may have upgraded it while this one waited.
+          if (!(await this.isUpgraded())) await this.upgrade(lock);
+          const result = await operation(lock);
+          this.commitsAreBlocked = false;
+          return result;
         } catch (error) {
           if (!(error instanceof StoreLockLostError) || losses >= MAX_LOCK_LOSSES) {
             throw error;
@@ -1340,9 +1410,6 @@ export class DurableContentStore implements ContentStore {
   }
 }
 
-/** One entry exactly as this store serializes it. */
-const SERIALIZED_ENTRY = /"([0-9a-f]{64})":(\{[^{}]*\})/g;
-
 const ENTRY_FIELDS = new Set([
   "digest",
   "bytes",
@@ -1354,62 +1421,15 @@ const ENTRY_FIELDS = new Set([
 const CHECKSUM_SUFFIX = /,"checksum":"([0-9a-f]{64})"\}$/;
 
 /** Ends with a checksum of the same JSON without it. */
-function serializeIndex(index: ReadonlyMap<string, IndexEntry>, seal?: string): string {
-  const file: IndexFile = {
-    version: 1,
-    ...(seal === undefined ? {} : { seal }),
-    entries: Object.fromEntries(index),
-  };
+function serializeIndex(index: ReadonlyMap<string, IndexEntry>): string {
+  const file: IndexFile = { version: 1, entries: Object.fromEntries(index) };
   const text = JSON.stringify(file);
   return `${text.slice(0, -1)},"checksum":"${sha256Hex(text)}"}`;
-}
-
-/** The end of an index that was cut off before its checksum was complete. */
-const CUT_OFF_CHECKSUM = /,"checksum"(?::(?:"[0-9a-f]{0,63})?)?$/;
-
-/**
- * Whether the entries that can still be read of a damaged index can be believed. A
- * checksum that does not match tells of damage, but not where. Without one the file
- * was cut off, or is alpha.1's, and then entries that look intact count.
- */
-function canSalvage(raw: string): boolean {
-  try {
-    const file = (JSON.parse(raw) ?? {}) as object;
-    return Object.keys(file).every((name) => name === "version" || name === "entries");
-  } catch {
-    return (
-      !raw.includes('"checksum"') ||
-      CUT_OFF_CHECKSUM.test(raw) ||
-      hasValidChecksum(`${raw}}`) ||
-      hasValidChecksum(`${raw}"}`)
-    );
-  }
 }
 
 function hasValidChecksum(raw: string): boolean {
   const suffix = CHECKSUM_SUFFIX.exec(raw);
   return suffix !== null && sha256Hex(`${raw.slice(0, suffix.index)}}`) === suffix[1];
-}
-
-/**
- * What a backup lists and an index that alpha.1 has written since does not, unless
- * alpha.1 dropped it because it had expired; that leaves its blob behind. Expired
- * entries count only if no entry survived: alpha.1 replaces a damaged index with an
- * empty one, and may have extended them before.
- */
-function lostDigests(
-  before: ReadonlyMap<string, IndexEntry>,
-  index: ReadonlyMap<string, IndexEntry>,
-  now: number,
-): string[] {
-  const entries = [...before.values()];
-  const wasReplaced = !entries.some(
-    ({ digest, storedAt }) => index.get(digest)?.storedAt === storedAt,
-  );
-  return entries
-    .filter((entry) => !index.has(entry.digest))
-    .filter((entry) => wasReplaced || isLiveIndexEntry(entry, now))
-    .map(({ digest }) => digest);
 }
 
 function hasSameExpiries(
@@ -1425,69 +1445,54 @@ function hasSameExpiries(
 }
 
 /**
- * Reads every valid entry of an index or its backup.
+ * Reads an index or its backup. Only the first two states come with entries.
  *
  * - `verified`: the checksum matches, so nothing changed since it was written;
  * - `legacy`: valid, and exactly what alpha.1 writes, which has no checksum;
+ * - `newer`: the checksum matches, but this version does not know the format;
  * - `damaged`: anything else.
  */
 function parseIndex(content: string): {
   readonly index: Map<string, IndexEntry>;
-  readonly state: "verified" | "legacy" | "damaged";
-  /** Only in a backup. */
-  readonly seal?: string;
+  readonly state: "verified" | "legacy" | "newer" | "damaged";
 } {
   // An editor may add a line break or a byte order mark, which changes nothing.
   const raw = content.trim();
   const index = new Map<string, IndexEntry>();
-  let parsed: unknown;
+  const damaged = { index: new Map<string, IndexEntry>(), state: "damaged" } as const;
+  let file: { version?: unknown; entries?: unknown };
   try {
-    parsed = JSON.parse(raw);
+    file = (JSON.parse(raw) ?? {}) as typeof file;
   } catch {
-    // Truncated or overwritten in places: entries that are intact still count.
-    for (const [, digest = "", text = ""] of raw.matchAll(SERIALIZED_ENTRY)) {
-      try {
-        const entry = parseUnverifiedEntry(digest, JSON.parse(text));
-        if (entry !== undefined) index.set(digest, entry);
-      } catch {
-        // This entry is part of the damage.
-      }
-    }
-    return { index, state: "damaged" };
+    return damaged;
   }
-  const file = (parsed ?? {}) as { version?: unknown; entries?: unknown; seal?: unknown };
-  const { version, entries, seal } = file;
+  const isVerified = hasValidChecksum(raw);
+  const { version, entries } = file;
+  if (isVerified && typeof version === "number" && version > 1) {
+    return { index, state: "newer" };
+  }
   if (
     version !== 1 ||
     typeof entries !== "object" ||
     entries === null ||
-    Array.isArray(entries)
+    Array.isArray(entries) ||
+    (!isVerified && Object.keys(file).length !== 2)
   ) {
-    return { index, state: "damaged" };
+    return damaged;
   }
-  // A later version may add fields, which the checksum tells from damage.
-  const isVerified = hasValidChecksum(raw);
-  const parseEntry = isVerified ? parseIndexEntry : parseUnverifiedEntry;
-  let isComplete = true;
   for (const [digest, value] of Object.entries(entries)) {
-    const entry = isSha256Hex(digest) ? parseEntry(digest, value) : undefined;
-    if (entry === undefined) isComplete = false;
-    else index.set(digest, entry);
+    const entry = isSha256Hex(digest) ? parseIndexEntry(digest, value) : undefined;
+    // Without a checksum, a field we do not know could be a damaged `expiresAt`.
+    if (entry === undefined || !(isVerified || hasOnlyKnownFields(value as object))) {
+      return damaged;
+    }
+    index.set(digest, entry);
   }
-  if (isComplete && isVerified) {
-    return { index, state: "verified", ...(typeof seal === "string" ? { seal } : {}) };
-  }
-  const isLegacy = isComplete && Object.keys(file).length === 2;
-  return { index, state: isLegacy ? "legacy" : "damaged" };
+  return { index, state: isVerified ? "verified" : "legacy" };
 }
 
-/** Refuses a field we do not know, which could be a damaged `expiresAt`. */
-function parseUnverifiedEntry(digest: string, value: unknown): IndexEntry | undefined {
-  const entry = parseIndexEntry(digest, value);
-  return entry !== undefined &&
-    Object.keys(value as object).every((name) => ENTRY_FIELDS.has(name))
-    ? entry
-    : undefined;
+function hasOnlyKnownFields(entry: object): boolean {
+  return Object.keys(entry).every((name) => ENTRY_FIELDS.has(name));
 }
 
 function parseIndexEntry(digest: string, value: unknown): IndexEntry | undefined {
