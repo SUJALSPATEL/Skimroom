@@ -131,3 +131,8 @@ purely by `provider.id`, the same mechanism ADR 0010 used to add OpenAI without 
 - **Adding Vertex AI or OAuth support to broaden scope:** rejected; explicitly out of scope for
   this milestone and would require credential-handling design this integration does not need for
   the API-key path.
+
+## Amendment (0.1.0-alpha.2)
+
+The re-serialization and `hasInexactNumber` check described above no longer exist. See the amendment
+to ADR 0007.

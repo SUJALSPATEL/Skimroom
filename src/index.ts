@@ -73,6 +73,7 @@ export {
   CONTENT_REFERENCE_PREFIX,
   ContentEncodingError,
   ContentExpiredError,
+  ContentExpiryUnknownError,
   ContentIntegrityError,
   ContentLimitError,
   ContentNotFoundError,

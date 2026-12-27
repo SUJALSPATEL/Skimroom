@@ -47,7 +47,8 @@ export function contentReferenceFromDigest(digest: string): ContentReference {
 export interface RetainOptions {
   /**
    * Time-to-live in milliseconds for this entry. Overrides the store default.
-   * `0` or a negative value means the entry does not expire on its own.
+   * `0`, a negative value, or `Infinity` means the entry does not expire on its
+   * own. Anything that is not a number is rejected.
    */
   readonly ttlMs?: number;
   /** Free-form label for diagnostics; stores may ignore it. */
@@ -74,7 +75,10 @@ export interface RetainedContent {
   /** UTF-8 byte length of the retained content. */
   readonly bytes: number;
   readonly digest: string;
-  /** True when an entry with identical content already existed. */
+  /**
+   * True when identical content was already stored and retrievable, so nothing
+   * was written. False also when a missing or corrupt copy was replaced.
+   */
   readonly deduplicated: boolean;
 }
 
@@ -278,5 +282,20 @@ export class ContentStorageError extends ContentStoreError {
     if (cause !== undefined) {
       this.cause = cause;
     }
+  }
+}
+
+/**
+ * The original is still on disk, but damage to the store's index lost the record
+ * of when it expires, so serving it could reveal expired content. Storing the
+ * same content again makes it retrievable; deleting the reference removes it.
+ */
+export class ContentExpiryUnknownError extends ContentStorageError {
+  override readonly name = "ContentExpiryUnknownError";
+
+  constructor(readonly reference: string) {
+    super(
+      `Retained content for ${reference} is on disk, but index damage lost its expiry; store it again to make it retrievable`,
+    );
   }
 }

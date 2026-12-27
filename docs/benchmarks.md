@@ -38,7 +38,7 @@ content, byte counts, and token counts are identical across runs and machines.
 | `json/repeated-keys`        | Array of 150 small objects with identical keys                                                             | changed                               |
 | `json/nested-deep`          | Deeply nested object with a leaf array of 30 entries                                                       | changed                               |
 | `json/unicode`              | Pretty-printed multilingual strings and emoji keys                                                         | changed                               |
-| `json/unicode-escaped`      | JSON written with `\uXXXX` escapes for non-ASCII characters                                                | changed                               |
+| `json/unicode-escaped`      | Compact JSON written with `\uXXXX` escapes for non-ASCII characters                                        | unchanged (`no-optimization-benefit`) |
 | `json/escapes`              | Pretty-printed JSON full of escaped quotes, backslashes, tabs, newlines                                    | changed                               |
 | `json/compact`              | Already-compact JSON                                                                                       | unchanged (`no-optimization-benefit`) |
 | `json/no-benefit`           | Small compact JSON object                                                                                  | unchanged (`no-optimization-benefit`) |
@@ -108,7 +108,7 @@ All 23 correctness checks passed.
 | `json/repeated-keys`        |  14,504 |  10,003 |   4,501 | 31.0% |    4,952 |   2,552 |   2,400 | 48.5% |   1.91 |       – |    no    | pass  |
 | `json/nested-deep`          |   3,003 |     920 |   2,083 | 69.4% |      649 |     323 |     326 | 50.2% |   0.32 |       – |    no    | pass  |
 | `json/unicode`              |     531 |     430 |     101 | 19.0% |      144 |      97 |      47 | 32.6% |   0.30 |       – |    no    | pass  |
-| `json/unicode-escaped`      |     201 |     115 |      86 | 42.8% |       99 |      32 |      67 | 67.7% |   0.15 |       – |    no    | pass  |
+| `json/unicode-escaped`      |     201 |     201 |       0 |  0.0% |       99 |      99 |       0 |  0.0% |   0.15 |       – |    no    | pass  |
 | `json/escapes`              |     184 |     167 |      17 |  9.2% |       61 |      50 |      11 | 18.0% |   0.07 |       – |    no    | pass  |
 | `json/compact`              |     544 |     544 |       0 |  0.0% |      222 |     222 |       0 |  0.0% |   0.16 |       – |    no    | pass  |
 | `json/no-benefit`           |      91 |      91 |       0 |  0.0% |       29 |      29 |       0 |  0.0% |   0.06 |       – |    no    | pass  |
@@ -128,16 +128,19 @@ All 23 correctness checks passed.
 
 Aggregate for the 23 fixtures (one run each; timings and totals vary slightly between runs):
 
-- **Changed fixtures: 14. Unchanged fixtures: 9** (with zero retained originals, as required).
-- **Changed-fixture totals:** 666,462 → 171,757 bytes (74.2% byte reduction);
-  271,565 → 59,583 tokens (78.1% token reduction) under `o200k_base`.
+- **All 23 fixtures:** 943,583 → 448,964 bytes (52.4%); 371,230 → 159,315 tokens (57.1%). Every
+  fixture is synthetic, so none of these figures predicts savings in a real session.
+- **Changed fixtures: 13. Unchanged fixtures: 10** (with zero retained originals, as required).
+- **Changed-fixture totals:** 666,261 → 171,642 bytes (74.2% byte reduction);
+  271,466 → 59,551 tokens (78.1% token reduction) under `o200k_base`.
 - **Retrieval:** only the five changed log fixtures retain originals; retrieving the exact
   original adds 0.04–0.51 ms in the timed passes. Changed JSON fixtures retain nothing.
 - **Latency:** optimization takes 0.04–45 ms per fixture on this machine, dominated by log
   tokenization and line scanning on the 326 KB / 131 KB logs. `log/low-repetition`,
   `log/structured-json`, `log/stack-traces`, `log/multiline-stack-trace`, `log/numeric-differences`
   and `log/json-mixed-statuses` are correctly returned unchanged (no retention, no false
-  savings); the same is true for `json/compact`, `json/no-benefit`, and `log/short`.
+  savings); the same is true for `json/unicode-escaped`, `json/compact`, `json/no-benefit`, and
+  `log/short`.
 
 ### Token reduction versus byte reduction
 
@@ -145,10 +148,7 @@ The table shows both ratios side by side; they move together in direction but no
 
 - For JSON whitespace compaction, token reduction is consistently a little higher than byte
   reduction (for example 32.2% bytes vs 32.6% tokens on `json/pretty-nested`; 31.0% vs 48.5% on
-  `json/repeated-keys`; 42.8% vs 67.7% on `json/unicode-escaped`). Whitespace runs often
-  collapse into fewer tokens than bytes; escaped Unicode sequences are tokenized as several
-  tokens per byte, so removing the `\uXXXX` escapes (the semantic value is unchanged) removes a
-  larger share of tokens than of bytes.
+  `json/repeated-keys`).
 - For log compaction the ratios are close (99.4% vs 99.4% on `log/highly-repetitive`, 90.6% vs
   91.0% on `log/crlf`, 87.9% vs 88.7% on `log/diagnostic-fields`, 26.2% vs 27.8% on
   `log/large-tool-output`) because a collapsed run removes whole line templates.

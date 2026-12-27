@@ -188,8 +188,8 @@ function jsonCompact(): string {
 }
 
 function jsonUnicodeEscaped(): string {
-  // Escaped non-ASCII sequences read as noise in the raw input; after parse and
-  // re-serialization the characters themselves are shorter than `\uXXXX`.
+  // The characters are shorter than `\uXXXX`, but compaction never respells a
+  // token, so already-compact JSON stays as it is.
   const raw = JSON.stringify({
     messages: ["café", "naïve résumé", "日本語", "한국어", "Привет", "مرحبا", "emoji 🚀"],
     count: 7,
@@ -658,7 +658,7 @@ export function createBenchmarkFixtures(): readonly BenchmarkFixture[] {
       contentType: "json",
       description: "JSON written with \\uXXXX escapes for non-ASCII characters",
       content: jsonUnicodeEscaped(),
-      expect: "changed",
+      expect: "unchanged",
     },
     {
       name: "json/escapes",

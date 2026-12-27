@@ -226,3 +226,8 @@ exactly as it does not for Anthropic.
 - **Enabling WebSocket transport or Chat-Completions translation as part of this milestone:**
   out of scope per the explicit constraints in both ADR 0009 and this assignment; neither is
   implemented or evaluated here.
+
+## Amendment (0.1.0-alpha.2)
+
+The re-serialization and `hasInexactNumber` check described above no longer exist. See the amendment
+to ADR 0007.

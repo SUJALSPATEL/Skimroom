@@ -55,9 +55,9 @@ new optional `ContentStore.listReferences()` method; a small typed, loopback-onl
 local HTTP API serves it, with no mutation endpoints and no settings editor in this release.
 **Codex Code-Mode custom-tool-output optimization** extends the OpenAI Responses transformer to
 `custom_tool_call_output` items -- the shell/MCP execution path for models that enable Code Mode (ADR 0011) -- optimizing each well-formed `input_text` block independently while conservatively
-leaving an item untouched if any block is malformed, multimodal, or of an unknown type. The full
-cycle, from Codex's own `exec` declaration through a real MCP call to exact retrieval, is verified
-with Codex CLI 0.172.0 (ADR 0013). Every other surface described here
+leaving an item untouched if any block is malformed, multimodal, or of an unknown type. The cycle
+from Codex's own `exec` declaration through a real MCP call to optimized delivery is verified with
+Codex CLI 0.172.0; exact retrieval was checked with a separate MCP client, not through Codex (ADR 0013). Every other surface described here
 is **PLANNED** or **DEFERRED**.
 
 ---
@@ -68,7 +68,7 @@ is **PLANNED** or **DEFERRED**.
 - Eliminate repeated processing and transfer of tool outputs, documents, webpages, and session context.
 - Preserve or improve answer quality while making optimization outcomes explainable.
 - Operate locally by default and keep provider traffic under the user's control.
-- Support OpenAI-compatible, Anthropic, and Google provider protocols (planned).
+- Support the OpenAI Responses, Anthropic Messages, and Gemini `generateContent` protocols.
 - Provide consistent behavior across CLI, proxy, SDK, MCP, and dashboard surfaces via one engine.
 - Make optimization strategies modular, replaceable, measurable, and independently testable.
 - Preserve provider prompt caching by keeping stable prefixes stable (planned).
@@ -112,17 +112,17 @@ The `skimroom` binary shares the engine and proxy with the library API. It suppo
 (loopback-only status probe), `mcp serve` (native MCP over STDIO,
 `--storage-dir`/`SKIMROOM_STORAGE_DIR`, dynamic MCP module loading), `doctor` (read-only
 diagnostics for Claude Code and Codex), `wrap claude` (session-scoped Claude Code
-orchestration; ADR 0008), and `wrap codex` (session-scoped, observe-only Codex orchestration;
-ADR 0009). It owns no optimization or transport logic of its own; commands delegate to the
+orchestration; ADR 0008), `wrap codex` (session-scoped Codex orchestration; ADR 0009),
+`wrap gemini` (ADR 0012), and `dashboard`. It owns no optimization or transport logic of its own; commands delegate to the
 library. Both `wrap` and `doctor` are dynamically imported so ordinary CLI commands never load
 the agent modules.
 
-Planned commands: setup, wrappers for other agents, daemon lifecycle, dashboard, statistics,
+Planned commands: setup, wrappers for other agents, daemon lifecycle, statistics,
 cache inspection, MCP installation, benchmarks, policy management. There is no `unwrap`
 command.
 
 **Status: IMPLEMENTED (version/help, `proxy start`, `proxy status`, `mcp serve`, `doctor`,
-`wrap claude`, `wrap codex`) / PLANNED (other commands)**
+`wrap claude`, `wrap codex`, `wrap gemini`, `dashboard`) / PLANNED (other commands)**
 
 ### B. Optimization Engine - IMPLEMENTED
 
@@ -228,8 +228,9 @@ provider.
   module owns configuration validation and defaults, Skimroom-marker detection for idempotency,
   JSON/log classification, evaluation through the existing engine and strategies,
   delivered-content savings thresholds (`minInputBytes` default 1,024, `minSavingsBytes` default
-  128, `minSavingsRatio` default 0.05), storage gating, the context notice, and a shared
-  `hasInexactNumber` check used by both transformers before any rewrite.
+  128, `minSavingsRatio` default 0.05), storage gating, and the context notice.
+  `src/proxy/request-body.ts` splices each replaced string into the original bytes, so nothing
+  else in the request is re-serialized.
   - The **Anthropic transformer** owns Messages API semantics: only `tool_result` blocks in
     `user` messages with a plain string `content`, not `is_error: true`, not already optimized,
     and above the size floor are candidates; only the block's `content` changes.
@@ -282,8 +283,8 @@ Agent -> Skimroom Local Proxy (loopback) -> target parse -> route match -> body 
 ```
 
 **Status: IMPLEMENTED (observe-only default; opt-in Anthropic tool-result optimization; opt-in
-OpenAI Responses function-call-output optimization used by `skimroom wrap codex
---optimize-tool-results`) / PLANNED (other content families, Google adapter, WebSocket
+OpenAI Responses function-call and custom-tool output optimization; opt-in Gemini function-response
+optimization) / PLANNED (other content families, WebSocket
 transport, daemon, standalone OpenAI proxy CLI mode)**
 
 ### F. MCP Server - IMPLEMENTED (read-only STDIO retrieval surface)
@@ -320,7 +321,7 @@ and the CLI command is `skimroom mcp serve [--storage-dir <absolute-path>]`.
   are not authentication or access control and provide no cross-user isolation.
 
 **Status: IMPLEMENTED (read-only STDIO retrieval surface, merged to main) / PLANNED
-(dashboard, semantic search, write/destructive tools)**
+(semantic search, write/destructive tools)**
 
 ### G. Claude Code and Codex Integration - IMPLEMENTED (session-scoped wrappers + diagnostics)
 
@@ -424,12 +425,13 @@ actual runner platforms. The fsync-bound durable-storage concurrency test has a 
 budget because Windows CI fsync latency is several times slower than Linux (no lock wait or
 logical race; see ADR 0009).
 
-### I. Dashboard - PLANNED
+### I. Dashboard - IMPLEMENTED (read-only)
 
-A local web application for optimization analytics, request inspection, cache exploration, and
-configuration. It reads recorded statistics and must not reimplement optimization.
+A local, loopback-only web page showing request activity, integrations, and storage. It reads a
+content-free event journal, has no settings editor or write endpoints, and must not reimplement
+optimization.
 
-**Status: PLANNED**
+**Status: IMPLEMENTED (read-only) / PLANNED (configuration, activity from `proxy start`)**
 
 ---
 
@@ -489,7 +491,7 @@ skimroom/
 │   │   └── retrieval.ts       # retrieveOriginal / hasOriginal with typed errors
 │   ├── strategies/
 │   │   ├── strategy.ts        # OptimizationStrategy interface and retention context
-│   │   ├── json-compaction.ts # lossless-in-semantics strategy
+│   │   ├── json-compaction.ts # whitespace-only JSON strategy
 │   │   └── log-compaction.ts  # reversible log strategy
 │   ├── tokenizers/
 │   │   └── openai.ts          # optional OpenAI-compatible model-aware estimator (separate export)
@@ -649,8 +651,8 @@ All public types live in `src/types.ts` and are exported from the package root.
   non-mutating `has()`.
 - `DurableContentStore`: the same retention semantics persisted under an explicit directory —
   `blobs/<aa>/<sha256>` files written via synced temp file + atomic rename, a versioned
-  `index.json` holding bytes/timestamps/expiry/recency, a `store.lock` with heartbeat and
-  stale-lock recovery for cross-process serialization, and a `tmp/` directory for in-flight
+  `index.json` holding bytes/timestamps/expiry/recency, a `store.lock` for cross-process serialization
+  that is taken over safely from a crashed holder (protocol in `src/storage/store-lock.ts`), and a `tmp/` directory for in-flight
   writes. Extra operations: `initialize()`, `prune()`, `size()`, `bytes()`, and a `directory`
   getter. Construction performs no I/O; the directory is created on first use.
 - Capacity limits for both stores share one validation module: `maxEntries` (positive),
@@ -739,13 +741,11 @@ are documented as potential future opt-in integrations only, and are not called 
 
 - **Input contract:** content must be declared `contentType: "json"`. The engine performs no
   content sniffing.
-- **Algorithm:** parse with `JSON.parse`, re-serialize with `JSON.stringify` (no indentation).
-  Whitespace outside strings is insignificant in JSON, so the parsed value is unchanged.
-- **Semantics:** values, key order, types, and string contents are preserved exactly as the
-  JavaScript parser represents them. `123.50` may become `123.5`; that is the same JSON
-  number. Large integers beyond `Number.MAX_SAFE_INTEGER` lose precision through the
-  JavaScript parser - this is documented and tested, not hidden.
-- **Losslessness:** lossless **in JSON semantics**, not byte-for-byte, and not reversible.
+- **Algorithm:** validate with `JSON.parse` and discard the result, then copy the input while
+  dropping only spaces, tabs, line feeds, and carriage returns outside strings.
+- **Semantics:** every token is copied verbatim, so number spellings, string escapes, duplicate
+  keys, and key order survive.
+- **Losslessness:** every character except insignificant whitespace is kept; not reversible.
   The original whitespace is not recoverable; the strategy says so in its metadata.
 - **Invalid input:** malformed JSON is never written back. The strategy returns `unchanged`
   with an `invalid-json` skip reason carrying the parser message.
@@ -880,11 +880,10 @@ runner.
   aborts the run with a non-zero exit; no performance numbers are reported from a failed run.
   Counts from different tokenizers are never compared. No pricing or monetary claims are made.
   Representative summary (Node 24, `gpt-tokenizer@4.1.2`, model `gpt-4o`, encoding `o200k_base`,
-  plain-text scope): 14 changed fixtures totalled 666,462 → 171,757 bytes (74.2% byte
-  reduction) and 271,565 → 59,583 tokens (78.1% token reduction); 9 unchanged fixtures showed
-  zero savings and zero retention; all 23 correctness checks passed. Token reduction tracks
-  byte reduction closely for log compaction and exceeds it for JSON compaction, where removing
-  whitespace and `\uXXXX` escapes eliminates a larger share of tokens than bytes.
+  plain-text scope): over all 23 synthetic fixtures, 943,583 → 448,964 bytes (52.4%)
+  and 371,230 → 159,315 tokens (57.1%). Counting only the 13 that changed, 74.2% and 78.1%. The
+  other 10 showed zero savings and zero retention; all 23 correctness checks passed. These are
+  synthetic inputs, not a measurement of real sessions.
 - **`benchmark/tokenizer.bench.ts`** measures cold initialization per encoding in fresh child
   processes (module import, first encoder load, cached creation, heap/RSS), estimator reuse,
   warm throughput on prose/JSON/logs/code/multilingual samples, large inputs from 10 KiB to
@@ -984,16 +983,13 @@ The MCP integration adds two required runtime dependencies, pinned to exact vers
   so a segmented or log-structured index is not justified today and remains an internal option
   behind the unchanged interface.
 - Proxy optimization for content other than eligible Anthropic `tool_result` strings (system
-  prompts, tool schemas, other message content, response rewriting), OpenAI Responses API
-  request/stream transformations, additional provider adapters and transformations (Google),
-  WebSocket proxy transport, daemon lifecycle if needed, and local-port access policy beyond
+  prompts, tool schemas, other message content, response rewriting), WebSocket proxy transport, daemon lifecycle if needed, and local-port access policy beyond
   loopback binding. The first live tool-result transformation is recorded in ADR 0007; the
   OpenAI Responses adapter and Codex integration (observe-only) are recorded in ADR 0009.
 - MCP surface beyond read-only STDIO retrieval: HTTP/remote transport, authentication and
   multi-user isolation, search or semantic retrieval, write/destructive tools, and automatic
   agent configuration or installation conventions. The current read-only STDIO decision is
   recorded in ADR 0006.
-- Dashboard framework and distribution.
 - Benchmark methodology for information preservation and answer quality.
 
 ---
@@ -1003,29 +999,29 @@ The MCP integration adds two required runtime dependencies, pinned to exact vers
 Status summary (components not marked IMPLEMENTED or DEFERRED are **PLANNED** and absent
 from the codebase):
 
-| Component                                                      | Status                              |
-| -------------------------------------------------------------- | ----------------------------------- |
-| Local proxy foundation (Anthropic + OpenAI Responses adapter)  | IMPLEMENTED                         |
-| Live Anthropic tool-result optimization (opt-in)               | IMPLEMENTED                         |
-| OpenAI Responses request transformations / optimization        | PLANNED                             |
-| Proxy optimization of other content / other providers          | PLANNED                             |
-| Additional provider adapters (Google)                          | PLANNED                             |
-| Framework middleware / session scoping                         | PLANNED                             |
-| MCP server (read-only STDIO retrieval)                         | IMPLEMENTED                         |
-| Claude Code wrapper (`skimroom wrap claude`) + `doctor`        | IMPLEMENTED                         |
-| Codex wrapper (`skimroom wrap codex`, observe-only) + `doctor` | IMPLEMENTED                         |
-| Cross-platform CI matrix (Ubuntu/Windows/macOS x Node 22/24)   | IMPLEMENTED                         |
-| Wrappers for other agents / `unwrap`                           | PLANNED                             |
-| Dashboard                                                      | PLANNED                             |
-| Web crawling / webpage extraction                              | PLANNED                             |
-| Persistent caching                                             | PLANNED                             |
-| Exact and semantic deduplication                               | PLANNED                             |
-| Session-aware context reuse                                    | PLANNED                             |
-| Provider prompt-cache awareness                                | PLANNED                             |
-| Additional strategies (HTML, source code)                      | PLANNED                             |
-| Rust extensions                                                | PLANNED (only if profiling demands) |
-| Python runtime                                                 | DEFERRED                            |
-| Hosted infrastructure, auth, multi-user                        | DEFERRED                            |
+| Component                                                     | Status                              |
+| ------------------------------------------------------------- | ----------------------------------- |
+| Local proxy foundation (Anthropic + OpenAI Responses adapter) | IMPLEMENTED                         |
+| Live Anthropic tool-result optimization (opt-in)              | IMPLEMENTED                         |
+| OpenAI Responses tool-output optimization (opt-in)            | IMPLEMENTED                         |
+| Proxy optimization of other content                           | PLANNED                             |
+| Gemini adapter, optimization and wrapper (API key only)       | IMPLEMENTED                         |
+| Framework middleware / session scoping                        | PLANNED                             |
+| MCP server (read-only STDIO retrieval)                        | IMPLEMENTED                         |
+| Claude Code wrapper (`skimroom wrap claude`) + `doctor`       | IMPLEMENTED                         |
+| Codex wrapper (`skimroom wrap codex`) + `doctor`              | IMPLEMENTED                         |
+| Cross-platform CI matrix (Ubuntu/Windows/macOS x Node 22/24)  | IMPLEMENTED                         |
+| Wrappers for other agents / `unwrap`                          | PLANNED                             |
+| Dashboard (read-only)                                         | IMPLEMENTED                         |
+| Web crawling / webpage extraction                             | PLANNED                             |
+| Persistent caching                                            | PLANNED                             |
+| Exact and semantic deduplication                              | PLANNED                             |
+| Session-aware context reuse                                   | PLANNED                             |
+| Provider prompt-cache awareness                               | PLANNED                             |
+| Additional strategies (HTML, source code)                     | PLANNED                             |
+| Rust extensions                                               | PLANNED (only if profiling demands) |
+| Python runtime                                                | DEFERRED                            |
+| Hosted infrastructure, auth, multi-user                       | DEFERRED                            |
 
 ---
 

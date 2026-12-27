@@ -5,58 +5,68 @@ import {
 } from "./strategy.js";
 
 /**
- * Removes insignificant whitespace from JSON by parsing and re-serializing.
+ * Removes insignificant whitespace from JSON without rewriting any token.
  *
  * What this guarantees:
- * - The parsed JSON value is unchanged; only whitespace outside strings is removed.
- * - String contents, escapes, key order, and value types are preserved.
+ * - The output is the input with only the four JSON whitespace characters (space,
+ *   tab, line feed, carriage return) outside strings removed. Every other
+ *   character is copied verbatim, so number spellings (`1.10`, `-0`, `1e-400`,
+ *   integers of any size), string escapes, duplicate keys, and key order survive.
  *
  * What this does not guarantee:
  * - It is not byte-for-byte reversible; original formatting cannot be restored.
- * - Number formatting is normalized by the serializer (for example `1.50` becomes
- *   `1.5`), which is the same JSON value.
- * - Numbers the parser cannot represent exactly (integers beyond
- *   `Number.MAX_SAFE_INTEGER`, and `-0`) are left unchanged rather than altered
- *   silently.
  *
- * Invalid JSON is never modified: the original string is returned with an
- * `invalid-content` skip reason.
+ * `JSON.parse` is used only to validate; its result is discarded. Invalid JSON is
+ * never modified: the original string is returned with an `invalid-content` skip
+ * reason.
  */
 
-/** Finds the path of a number the parser cannot represent exactly, if any. */
-function findLosesPrecision(node: unknown, path: string): string | undefined {
-  if (typeof node === "number") {
-    if (
-      !Number.isFinite(node) ||
-      (Number.isInteger(node) && !Number.isSafeInteger(node)) ||
-      // `-0` parses as a distinct value but serializes as `0`.
-      Object.is(node, -0)
-    ) {
-      return path;
-    }
-    return undefined;
-  }
+const TAB = 0x09;
+const LINE_FEED = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
+const SPACE = 0x20;
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
 
-  if (Array.isArray(node)) {
-    for (const [index, child] of node.entries()) {
-      const found = findLosesPrecision(child, `${path}[${String(index)}]`);
-      if (found !== undefined) {
-        return found;
-      }
-    }
-    return undefined;
-  }
+function isJsonWhitespace(code: number): boolean {
+  return code === SPACE || code === LINE_FEED || code === CARRIAGE_RETURN || code === TAB;
+}
 
-  if (typeof node === "object" && node !== null) {
-    for (const [key, child] of Object.entries(node)) {
-      const found = findLosesPrecision(child, `${path}.${key}`);
-      if (found !== undefined) {
-        return found;
-      }
+/** Index just past the string token that opens at `start`. */
+function endOfString(json: string, start: number): number {
+  let index = start + 1;
+  while (index < json.length) {
+    const code = json.charCodeAt(index);
+    if (code === QUOTE) {
+      return index + 1;
+    }
+    // An escape is a backslash plus at least one character that cannot end the string.
+    index += code === BACKSLASH ? 2 : 1;
+  }
+  return json.length;
+}
+
+/** Drops whitespace outside strings. `json` must already be known to be valid. */
+function removeInsignificantWhitespace(json: string): string {
+  const kept: string[] = [];
+  let keptFrom = 0;
+  let index = 0;
+  while (index < json.length) {
+    const code = json.charCodeAt(index);
+    if (code === QUOTE) {
+      index = endOfString(json, index);
+    } else if (isJsonWhitespace(code)) {
+      kept.push(json.slice(keptFrom, index));
+      do {
+        index += 1;
+      } while (isJsonWhitespace(json.charCodeAt(index)));
+      keptFrom = index;
+    } else {
+      index += 1;
     }
   }
-
-  return undefined;
+  kept.push(json.slice(keptFrom));
+  return kept.join("");
 }
 
 function utf8Bytes(content: string): number {
@@ -64,9 +74,8 @@ function utf8Bytes(content: string): number {
 }
 
 function apply(content: string): StrategyOutcome {
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    JSON.parse(content);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -76,16 +85,7 @@ function apply(content: string): StrategyOutcome {
     };
   }
 
-  const lossyPath = findLosesPrecision(parsed, "$");
-  if (lossyPath !== undefined) {
-    return {
-      status: "unchanged",
-      reason: "invalid-content",
-      message: `Refusing to rewrite: the number at ${lossyPath} cannot be represented exactly`,
-    };
-  }
-
-  const compact = JSON.stringify(parsed);
+  const compact = removeInsignificantWhitespace(content);
   const before = utf8Bytes(content);
   const after = utf8Bytes(compact);
 
@@ -107,8 +107,9 @@ function apply(content: string): StrategyOutcome {
 export const jsonCompactionStrategy: OptimizationStrategy = {
   metadata: defineStrategy({
     name: "json-compaction",
-    version: "1.0.0",
-    description: "Removes insignificant whitespace from JSON while preserving values.",
+    version: "1.1.0",
+    description:
+      "Removes insignificant whitespace from JSON while preserving every token verbatim.",
     supportedContentTypes: ["json"],
     lossless: true,
     reversible: false,

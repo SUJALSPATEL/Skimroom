@@ -1,4 +1,9 @@
-import { effectiveEntryLimit, validateCapacityOptions } from "./capacity.js";
+import {
+  effectiveEntryLimit,
+  expiryAfter,
+  validateCapacityOptions,
+  validateTtl,
+} from "./capacity.js";
 import {
   ContentEncodingError,
   ContentExpiredError,
@@ -97,6 +102,7 @@ export class InMemoryContentStore implements ContentStore {
   }
 
   put(content: string, options: RetainOptions = {}): RetainedContent {
+    validateTtl(options.ttlMs);
     if (!isWellFormedUnicode(content)) {
       throw new ContentEncodingError();
     }
@@ -242,8 +248,7 @@ export class InMemoryContentStore implements ContentStore {
   }
 
   private expiryFor(storedAt: number, ttlMs: number | undefined): number | undefined {
-    const ttl = ttlMs ?? this.defaultTtlMs;
-    return ttl > 0 ? storedAt + ttl : undefined;
+    return expiryAfter(storedAt, ttlMs ?? this.defaultTtlMs);
   }
 
   private withExpiry(entry: Entry, ttlMs: number | undefined): Entry {

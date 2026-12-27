@@ -10,7 +10,8 @@ large tool results before they are forwarded, keeping the originals retrievable.
 
 ## Install
 
-Requires Node.js 22 or 24.
+Requires Node.js 22 or later (tested on 22 and 24). Use the `@alpha` tag: without it, npm installs
+whatever `latest` points to, which may be an older alpha.
 
 ```bash
 npm install -g skimroom@alpha     # the CLI
@@ -81,9 +82,22 @@ Skimroom's MCP server.
   `api.responses.write`). The session starts with a warning, and its requests fail. Use an OpenAI API
   key instead, which is billed separately from a ChatGPT plan. A stored sign-in takes precedence over
   `OPENAI_API_KEY`, so also point `CODEX_HOME` at a separate directory.
-- **Codex Code Mode:** the full cycle, from a tool call through optimization to retrieving the
-  original, was tested with Codex CLI 0.172.0 on Windows against a mock API, not a live model.
+- **Codex Code Mode:** tested with Codex CLI 0.172.0 on Windows against a mock API, not a live model.
+  The test covers the tool call, the optimization, and delivery of the shortened result. It reads the
+  original back through its own MCP client, not through Codex.
 - **Gemini CLI:** tested with a stand-in, not with a real installed Gemini CLI.
+
+**How far retrieving an original has been verified:**
+
+| Level                                              | Status                                                                                                                              |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| The store returns the exact original               | Tested in CI                                                                                                                        |
+| A separate MCP client receives the exact original  | Tested in CI                                                                                                                        |
+| The agent passes the original text on to its model | Seen once each with Claude Code 2.1.358 and Codex CLI 0.172.0 (direct tool call) against a mock model, for a single page. Not in CI |
+| A live model retrieves the original and uses it    | Not tested yet                                                                                                                      |
+
+In 0.1.0-alpha.1 the third level failed: both agents showed the model only the metadata.
+
 - Desktop apps, IDE extensions, and agent sessions you start without `skimroom wrap` are not
   affected.
 
@@ -115,7 +129,7 @@ is reference material. Please report problems in the
 
 The package is ESM-only. TypeScript projects also need Node's types: `npm install -D @types/node`.
 
-### JSON compaction (lossless in JSON semantics)
+### JSON compaction (whitespace only)
 
 ```ts
 import { optimize } from "skimroom";
@@ -128,7 +142,7 @@ const result = await optimize({
 console.log(result.optimizedContent); // {"id":1,"tags":["a","b"]}
 console.log(result.changed); // true
 console.log(result.statistics.bytesSaved); // number of UTF-8 bytes saved
-console.log(result.appliedStrategies); // [{ name: "json-compaction", version: "1.0.0", notes: [...] }]
+console.log(result.appliedStrategies); // [{ name: "json-compaction", version: "1.1.0", notes: [...] }]
 ```
 
 ### Reversible log compaction (original retained)
@@ -179,15 +193,39 @@ originals do not survive process exit.
 **Durable store behaviour and caveats:**
 
 - **Layout.** Inside the configured directory: `blobs/<aa>/<sha256>` for content,
-  `index.json` for metadata (size, timestamps, expiry, LRU recency), `tmp/` for in-flight
-  writes, and `store.lock` while a writer holds the cross-process lock. The directory is
+  `index.json` for metadata (size, timestamps, expiry, LRU recency), `index.backup.json` as a
+  second copy used if the first is damaged or lost, `staging/` for in-flight writes (`tmp/` is used
+  by 0.1.0-alpha.1), and `store.lock` while a writer holds the cross-process lock. The directory is
   created on first use; construction performs no I/O.
 - **Durability.** Blobs and the index are written to a temporary file, flushed with `fsync`,
   and atomically renamed into place, so a crash leaves either the old or the new state. Reads
   verify the SHA-256 digest of the bytes against the reference.
-- **Concurrency.** Writers serialize through a lock file with a heartbeat and stale-lock
-  recovery; readers are lock-free and update recency best-effort. Two instances, or two
-  processes, can share one directory.
+- **Concurrency.** Writers serialize through a lock file with a heartbeat; readers are lock-free
+  and update recency best-effort. Two instances, or two processes, can share one directory. If a
+  writer on the same machine dies, the next one takes over at once. A writer that is only slow
+  keeps the lock, so a process that hangs blocks other writers until it exits.
+- **Damaged or missing index.** The index and its backup each carry a checksum, so damage is noticed
+  even if the file is still valid JSON. The index is then restored from its backup, and the damaged
+  file is copied to `index.damaged-<hash>.json`; these copies are not limited in number. An original
+  whose expiry cannot be established is refused with `ContentExpiryUnknownError`, because serving it
+  could bring expired content back. It stays on disk, and storing the same content again makes it
+  retrievable. From then on `prune()` keeps unlisted files and reports them as `preservedBlobs`.
+  **They do not count toward `maxEntries` or `maxBytes` and are not removed when they expire**, so
+  for sensitive data, delete the `index.damaged-*.json` files and run `prune()`, or use `clear()`.
+  If no usable backup is left and both an expiry and the checksum are damaged, the change can go
+  unnoticed and expired content can be served.
+- **Upgrading from 0.1.0-alpha.1.** Existing stores work unchanged. Restart every Skimroom process
+  that uses the store: one still running alpha.1 can lose writes when a process crashes. The backup
+  is created by the first successful read or write with the new version. If the index is lost before
+  that, or after alpha.1 has used the store again, originals that the new version knew of are
+  refused, not deleted. If alpha.1 lost track of an original that only it had stored, nothing shows
+  that it existed, and `prune()` removes it. If alpha.1 wrote after originals had expired, their
+  files may be kept as if the index had been damaged. An index written by alpha.1 has no checksum,
+  so until then a changed expiry in it goes unnoticed.
+- **Restoring from your own backup.** Restore the whole directory, never `index.json` or
+  `index.backup.json` alone: an older copy of one file is valid, so expiries and originals recorded
+  since then are lost, and `prune()` deletes those originals. After copying a store, write to it once,
+  because its index backup is not trusted before that.
 - **Retention and deletion.** Configure `maxEntries`, `maxBytes`, `maxEntryBytes`, and
   `defaultTtlMs`; LRU eviction and TTL expiry are persisted. Expired or orphaned data is
   removed lazily on access and explicitly via `store.prune()`; `store.clear()` deletes
@@ -413,15 +451,15 @@ and every other field of the request. When a block is replaced, only its `conten
 changes; `tool_use_id`, `is_error`, `cache_control`, unknown fields, message roles, block
 order, and top-level configuration are preserved exactly. When nothing is optimized, the
 original request body is forwarded byte-for-byte, including `Content-Length`. When something
-is optimized, the request is re-serialized as JSON, so insignificant whitespace outside the
-replaced tool-result strings is normalized. If the parsed request contains a number that cannot be
-re-serialized exactly (an integer beyond `Number.MAX_SAFE_INTEGER`, a non-finite value, or `-0`),
-the request is forwarded byte-for-byte unchanged instead of risking silent rounding.
+is optimized, only the bytes of the replaced strings change: the rest of the request, including
+number spellings, duplicate keys, and whitespace, is forwarded byte-for-byte. A body that is not
+valid UTF-8 is forwarded unchanged.
 
 **Strategies and thresholds**
 
-- `json-compaction` (lossless in JSON semantics, no retention): for eligible JSON strings. No
-  notice or reference is added, because nothing is lost.
+- `json-compaction` (removes only whitespace outside strings, no retention): for eligible JSON
+  strings. Every other character is kept as written. No notice or reference is added; the original
+  formatting cannot be restored.
 - `log-compaction` (reversible, requires durable storage): for eligible text containing line
   breaks. The shared engine retains the exact original, and the optimized output embeds a
   footer with the `skimroom://v1/<sha256>` reference. A concise notice is prepended that states
@@ -586,10 +624,8 @@ unrelated top-level request field (`model`, `previous_response_id`, `conversatio
 `instructions`, `tools`, `metadata`, and unknown future fields). When an item is replaced, only
 its `output` string changes; `call_id`, `id`, `type`, `status`, unknown fields, item ordering, and
 top-level configuration are preserved exactly. When nothing is optimized, the original request
-body is forwarded byte-for-byte, including `Content-Length`. When something is optimized, the
-request is re-serialized as JSON, so insignificant whitespace outside the replaced output strings
-is normalized; as with Anthropic requests, a number that cannot be re-serialized exactly leaves
-the whole request byte-for-byte unchanged instead of risking silent rounding.
+body is forwarded byte-for-byte, including `Content-Length`. When something is optimized,
+only the bytes of the replaced output strings change, as with Anthropic requests.
 
 **`custom_tool_call_output` (Codex's Code-Mode shell/MCP path)**
 
@@ -1019,7 +1055,7 @@ limitation honestly rather than claiming it works.
   reasoning items, or rewrite streamed output. No token-savings claim is made for Codex traffic in
   this mode.
 - **Transparent forwarding.** Requests to `POST /v1/responses` are forwarded byte-for-byte with
-  their headers (whether or not optimization is enabled, for any item that is not eligible);
+  their headers, except for the output strings that opt-in optimization replaces;
   streaming SSE responses are always piped without parsing or re-serialization, preserving event
   payload bytes, event ordering, comments/keep-alives, status, and relevant headers.
 - **MCP retrieval where registered.** When durable storage is configured, the session registers
@@ -1264,18 +1300,19 @@ must be started with the same `--storage-dir`/`SKIMROOM_STORAGE_DIR` as this ser
 optimized payload includes the `skimroom://v1/<sha256>` reference the agent passes to the
 tools.
 
-| Tool                 | Input                                                                                            | Output                                                                                                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `retrieve_original`  | `reference: string`, optional `offsetBytes: integer >= 0`, optional `maxBytes: integer 4..65536` | `{ reference, offsetBytes, returnedBytes, totalBytes, hasMore, nextOffsetBytes, contentNotice }` plus the raw chunk as a second text block |
-| `inspect_reference`  | `reference: string`                                                                              | `{ reference, available }` using the store's `hasOriginal` availability check                                                              |
-| `storage_statistics` | `{}`                                                                                             | `{ entries, bytes }` aggregate read-only statistics from the store                                                                         |
+| Tool                 | Input                                                                                            | Output                                                                                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `retrieve_original`  | `reference: string`, optional `offsetBytes: integer >= 0`, optional `maxBytes: integer 4..65536` | Two text blocks: JSON `{ reference, offsetBytes, returnedBytes, totalBytes, hasMore, nextOffsetBytes, contentNotice }`, then exactly the original chunk. No `structuredContent`, because agents would show the model that instead of the text |
+| `inspect_reference`  | `reference: string`                                                                              | `{ reference, available }` using the store's `hasOriginal` availability check                                                                                                                                                                 |
+| `storage_statistics` | `{}`                                                                                             | `{ entries, bytes }` aggregate read-only statistics from the store                                                                                                                                                                            |
 
 - **Bounded, UTF-8-safe pagination.** `retrieve_original` defaults to at most **16 KiB** per
   call and enforces a **64 KiB** hard maximum. Offsets are byte offsets into the original UTF-8
   content. Chunk ends back down to a character boundary, so every returned chunk is valid UTF-8
   and concatenating chunks driven by `nextOffsetBytes` reconstructs the original byte-for-byte.
   An offset that lands inside a multi-byte character is rejected with `invalid-offset`; an
-  offset equal to `totalBytes` returns an empty final chunk with `hasMore: false`. Offsets and
+  offset equal to `totalBytes`, or an empty original, succeeds with `returnedBytes: 0` and no second
+  block, and `contentNotice` says which it was. Offsets and
   limits outside their valid ranges are rejected.
 - **Reference validation.** References are parsed by the existing content-reference parser;
   malformed or unsupported values fail with `invalid-reference`. Missing, expired, corrupted,

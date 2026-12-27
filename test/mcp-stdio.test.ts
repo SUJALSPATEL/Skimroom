@@ -31,21 +31,6 @@ afterEach(() => {
   }
 });
 
-function textContent(result: Awaited<ReturnType<Client["callTool"]>>): string {
-  const blocks = result.content as unknown as readonly unknown[];
-  return blocks
-    .flatMap((block) => {
-      if (typeof block !== "object" || block === null) {
-        return [];
-      }
-      const record = block as Record<string, unknown>;
-      return record.type === "text" && typeof record.text === "string"
-        ? [record.text]
-        : [];
-    })
-    .join("\n");
-}
-
 function spawnHelper(directory: string) {
   return spawn(process.execPath, [tsxCli, helper, directory], {
     cwd: repositoryRoot,
@@ -108,15 +93,21 @@ describe("programmatic Skimroom MCP STDIO", () => {
         arguments: { reference: retained.reference, maxBytes: 64 },
       });
       expect(result.isError).not.toBe(true);
-      const structured = result.structuredContent as {
+      expect(result.structuredContent).toBeUndefined();
+      const [metadataBlock, chunkBlock] = result.content as unknown as readonly {
+        text: string;
+      }[];
+      const metadata = JSON.parse(metadataBlock?.text ?? "") as {
         totalBytes: number;
         hasMore: boolean;
         returnedBytes: number;
       };
-      expect(structured.totalBytes).toBe(Buffer.byteLength(content, "utf8"));
-      expect(structured.hasMore).toBe(true);
-      expect(structured.returnedBytes).toBeLessThanOrEqual(64);
-      expect(textContent(result)).toContain("persisted original for stdio client");
+      expect(metadata.totalBytes).toBe(Buffer.byteLength(content, "utf8"));
+      expect(metadata.hasMore).toBe(true);
+      expect(metadata.returnedBytes).toBeLessThanOrEqual(64);
+      expect(chunkBlock?.text).toBe(
+        Buffer.from(content, "utf8").subarray(0, metadata.returnedBytes).toString("utf8"),
+      );
     } finally {
       await client.close();
     }

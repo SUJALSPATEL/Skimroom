@@ -262,3 +262,15 @@ a client may still call `/v1/messages/count_tokens` itself, which is transformed
   instructions.
 - **Compacting the whole request JSON:** rejected; only whitelisted tool-result strings are
   eligible, so unrelated fields and settings are never rewritten.
+
+## Amendment (0.1.0-alpha.2): edits are spliced into the original bytes
+
+This replaces the re-serialization described above, for every provider.
+
+- Re-serializing the whole request could drop duplicate keys, change how numbers were written, and
+  reorder integer-like keys in fields that were never optimized. The transformers now locate each
+  replaced string in the original bytes and change only that string (`src/proxy/request-body.ts`).
+- The unsafe-number check (`hasInexactNumber`) is gone, because nothing outside the replaced strings
+  is rewritten. One large integer no longer disables optimization of the whole request.
+- `json-compaction` removes only whitespace outside strings and copies everything else verbatim.
+- If an edit cannot be located, or the body is not valid UTF-8, the original request is forwarded.
