@@ -205,8 +205,11 @@ This replaces the lock takeover and corrupt-index behaviour described above.
   away, and puts a file there that states the store format (`src/storage/store-format.ts`). In that
   order, an index without a checksum always means damage once the file exists. A format or index
   version above the known one is refused without changing anything, so later versions can lock out this
-  one in the same way.
+  one in the same way. One gap is left: if an alpha.1 process deletes our lock during the upgrade, in
+  the moment between our last ownership check and the rename, a write that it acknowledges right then
+  is lost. That is why the upgrade instructions still say to close alpha.1 first.
 - **Bounded retries.** Windows refuses to replace a file that another process has open. All commits of
   one operation share 2 seconds of retries. An operation that used them up fails, and later ones get
-  0.1 seconds until a commit works again, so a store that stays blocked does not delay every request.
+  0.03 seconds until one succeeds again, so a store that stays blocked does not delay every request.
+  Recording that an original was read gets that short time too.
   A failed `put` keeps a log from being shortened; it never leads to a reference without an original.

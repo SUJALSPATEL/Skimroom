@@ -217,10 +217,10 @@ originals do not survive process exit.
   keeps the lock, so a process that hangs blocks other writers until it exits.
 - **Files in use on Windows.** Windows refuses to replace a file that another process has open. A write
   retries for up to about 2 seconds in total, then fails with `ContentStorageError`; after such a
-  failure, writes give up after about 0.1 seconds until one works again. A failed write is never
+  failure, writes give up almost at once until one works again. A failed write is never
   reported as stored. In the proxy, the affected log is then forwarded unchanged, so a blocked store
-  costs savings, not content. Waiting for another writer's lock is separate, up to `lockTimeoutMs`
-  (5 seconds by default).
+  costs savings, not content. Waiting for another writer's lock comes on top, up to `lockTimeoutMs`
+  (5 seconds by default) for each original.
 - **Expiry (TTL).** The store does not return an original after its recorded expiry, by the clock of
   your machine. If the recorded expiry cannot be trusted, it refuses the original instead of guessing.
   Expiry is not secure deletion: the file stays on disk until something removes it (see Retention and
@@ -246,12 +246,13 @@ originals do not survive process exit.
   every operation, so from then on it refuses the store with an error that ends in "it is not a
   directory". An alpha.1 session that is still running forwards its logs unshortened and cannot
   retrieve originals until you restart it with the new version. Before the upgrade, alpha.1 can still
-  use the store. An index written by alpha.1 has no checksum, so damage that happened to it before the
+  use the store, and one that is still writing during the upgrade can, in rare cases, lose a write. An index written by alpha.1 has no checksum, so damage that happened to it before the
   upgrade can go unnoticed, including a changed expiry. If it is visibly damaged, all its originals are
   refused.
 
 - **Going back to 0.1.0-alpha.1** is not supported; use a new storage directory for it. Deleting the
-  `tmp` file would let it write again, without checksums or the backup.
+  `tmp` file would let it write again, without checksums. The index backup is not used either while that
+  file is missing.
 - **Newer stores.** If a later version changes the format, this version refuses the store and leaves
   it alone.
 - **Restoring from your own backup.** Restore the whole directory, never `index.json` or
