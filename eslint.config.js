@@ -9,6 +9,7 @@ export default tseslint.config(
       "coverage/**",
       "src/dashboard/public/**",
       "scripts/copy-dashboard-assets.mjs",
+      "website/**",
     ],
   },
   js.configs.recommended,

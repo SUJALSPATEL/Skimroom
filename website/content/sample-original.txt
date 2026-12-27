@@ -1,0 +1,45 @@
+$ npm run test:integration
+
+10:42:00 INFO  starting api on port 4010
+10:42:01 INFO  waiting for database at localhost:5432
+10:42:02 INFO  waiting for database at localhost:5432
+10:42:03 INFO  waiting for database at localhost:5432
+10:42:04 INFO  waiting for database at localhost:5432
+10:42:05 INFO  waiting for database at localhost:5432
+10:42:06 INFO  waiting for database at localhost:5432
+10:42:07 INFO  waiting for database at localhost:5432
+10:42:08 INFO  waiting for database at localhost:5432
+10:42:09 INFO  waiting for database at localhost:5432
+10:42:10 INFO  waiting for database at localhost:5432
+10:42:11 INFO  waiting for database at localhost:5432
+10:42:12 INFO  waiting for database at localhost:5432
+10:42:13 INFO  waiting for database at localhost:5432
+10:42:14 INFO  waiting for database at localhost:5432
+10:42:15 INFO  waiting for database at localhost:5432
+10:42:16 INFO  waiting for database at localhost:5432
+10:42:17 INFO  waiting for database at localhost:5432
+10:42:18 INFO  waiting for database at localhost:5432
+10:42:19 INFO  waiting for database at localhost:5432
+10:42:20 INFO  waiting for database at localhost:5432
+10:42:21 INFO  waiting for database at localhost:5432
+10:42:22 INFO  waiting for database at localhost:5432
+10:42:23 INFO  waiting for database at localhost:5432
+10:42:24 INFO  waiting for database at localhost:5432
+10:42:25 INFO  waiting for database at localhost:5432
+10:42:26 INFO  waiting for database at localhost:5432
+10:42:27 INFO  waiting for database at localhost:5432
+10:42:28 INFO  waiting for database at localhost:5432
+10:42:29 INFO  waiting for database at localhost:5432
+10:42:30 INFO  waiting for database at localhost:5432
+10:42:31 INFO  waiting for database at localhost:5432
+10:42:32 INFO  waiting for database at localhost:5432
+10:42:33 INFO  waiting for database at localhost:5432
+10:42:34 INFO  waiting for database at localhost:5432
+10:42:35 INFO  waiting for database at localhost:5432
+10:42:36 INFO  waiting for database at localhost:5432
+10:42:37 INFO  waiting for database at localhost:5432
+10:42:38 INFO  waiting for database at localhost:5432
+10:42:39 WARN  database accepted connection after 38 retries
+10:42:40 INFO  running 3 migrations
+10:42:41 ERROR orders.test.ts: expected 201, received 500
+10:42:41 INFO  1 failed, 46 passed

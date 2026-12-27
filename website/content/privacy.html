@@ -1,0 +1,29 @@
+<!--
+title: Privacy: what Skimroom stores and what leaves your machine
+description: Skimroom has no server, account, or telemetry. See what the tool keeps on your disk, what it sends to your provider, and what this website records.
+h1: Privacy
+lead: Skimroom has no server of its own. Your requests go to the provider you already use, and everything it keeps stays on your disk.
+-->
+<h2 id="sent">What leaves your machine</h2>
+<p>The requests your agent makes, sent to Anthropic, OpenAI, or Google with your own key. Their privacy terms apply, as they do without Skimroom. Skimroom adds no destination: there is no account, telemetry, or update check.</p>
+<p>With optimization on, a shortened log also contains a short notice and a reference to the original. The reference is a hash. It doesn’t contain the log or a file path.</p>
+<h2 id="stored">What is stored on your machine</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">What</th><th scope="col">When</th><th scope="col">Contains</th></tr></thead>
+<tbody>
+<tr><th scope="row">Originals of shortened logs</th><td>Only with optimization on and a storage directory set</td><td>The full tool output, in plain unencrypted files</td></tr>
+<tr><th scope="row">Activity records</th><td>Wrapped sessions with a storage directory</td><td>Time, provider, agent, route, outcome, and sizes</td></tr>
+<tr><th scope="row">Dashboard lock file</th><td>While the dashboard runs in the background</td><td>Its process ID and local address, in the temp folder</td></tr>
+<tr><th scope="row">Session files</th><td>While a wrapped session runs</td><td>Routing settings, no keys. Removed when the session ends.</td></tr>
+</tbody>
+</table></div>
+<p>Activity records never contain prompts, replies, tool output, headers, or keys. Without a storage directory, Skimroom keeps no originals and no activity records on disk.</p>
+<p><strong>Tool output can contain secrets,</strong> for example when a command prints an environment variable. Treat the storage directory as sensitive, and don’t put it in a synced or shared folder.</p>
+<h2 id="keys">Your API keys</h2>
+<p>Skimroom passes your key on to the provider with each request. It doesn’t save, print, or copy it, and <code>skimroom doctor</code> shows only which kind of sign-in it found.</p>
+<h2 id="delete">Deleting your data</h2>
+<p>Close your sessions and delete the storage directory. That removes the originals and the activity records. On most disks this is ordinary deletion, not secure erasure.</p>
+<h2 id="network">Who can reach the proxy</h2>
+<p>It listens on your own machine only and checks that requests are addressed to it, which keeps web pages from using it. Other programs on your computer can reach it while a session runs.</p>
+<h2 id="website">This website</h2>
+<p>No cookies, analytics, ads, or forms, and nothing is loaded from other sites. It is hosted by Vercel, which processes technical request data such as IP addresses to deliver the pages. See <a href="https://vercel.com/legal/privacy-notice">Vercel’s privacy notice</a>.</p>

@@ -1,0 +1,48 @@
+<!--
+title: Skimroom benchmarks: bytes measured on synthetic data
+description: Byte sizes before and after Skimroom’s JSON and log compaction on 30 synthetic tool results, including the 18 left unchanged, and why bytes are not tokens.
+h1: Benchmarks
+lead: Measured on synthetic data, with the results that show no gain left in. They don’t predict what you would save.
+-->
+<h2 id="read-first">Read this first</h2>
+<ul>
+<li>All inputs were written for the benchmark. None come from real sessions.</li>
+<li>The figures are bytes, not tokens and not cost.</li>
+<li>No saving has been measured in a live agent session.</li>
+<li>18 of the 30 inputs were left unchanged, because they were too small or not repetitive.</li>
+</ul>
+<h2 id="results">Results</h2>
+<p>These are the sizes a provider would receive with the default settings, including the notice that Skimroom adds to a shortened log. Measured with Node.js 24.16.0 on Windows. Sizes don’t depend on the machine.</p>
+<div class="table"><table class="figures">
+<caption>30 synthetic tool results, before and after</caption>
+<thead><tr><th scope="col">Input</th><th scope="col">Original bytes</th><th scope="col">Sent bytes</th><th scope="col">Change</th></tr></thead>
+<tbody>
+{{resultRows}}
+</tbody>
+</table></div>
+<p>A change is only made when it saves at least 128 bytes and 5% of the original, notice included.</p>
+<h2 id="tokens">Why bytes are not tokens</h2>
+<p>Models read tokens, and a tokenizer doesn’t treat all bytes alike. In a separate run, the same inputs were counted with the tokenizer for OpenAI’s GPT-4o:</p>
+<div class="table"><table class="figures">
+<thead><tr><th scope="col">Input</th><th scope="col">Fewer bytes</th><th scope="col">Fewer tokens (GPT-4o)</th></tr></thead>
+<tbody>
+<tr><th scope="row">Array of objects with the same keys</th><td>31.0%</td><td>48.5%</td></tr>
+<tr><th scope="row">Deeply nested JSON</th><td>69.4%</td><td>50.2%</td></tr>
+<tr><th scope="row">Test-runner output, 60 files</th><td>26.2%</td><td>27.8%</td></tr>
+</tbody>
+</table></div>
+<p>The gap goes both ways. Skimroom has no verified local tokenizer for Claude or Gemini models, so it doesn’t estimate tokens for them. These counts also leave out the notice.</p>
+<h2 id="checks">What each run checks</h2>
+<p>The benchmark stops with an error if a result is wrong, so no figure comes from a run that failed a check:</p>
+<ul>
+<li>Shortened JSON must still hold the same data.</li>
+<li>The original of each shortened log must come back byte for byte.</li>
+<li>Listed error and warning lines must still be there, the same number of times.</li>
+<li>Inputs that should not change must not change.</li>
+</ul>
+<h2 id="reproduce">Run it yourself</h2>
+<pre data-copy><code>git clone https://github.com/SUJALSPATEL/Skimroom.git
+cd Skimroom
+npm ci
+npx tsx benchmark/tool-result.bench.ts</code></pre>
+<p><a href="{{docs}}/docs/benchmarks.md">Full method, timings, and storage results</a></p>

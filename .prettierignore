@@ -1,4 +1,7 @@
 dist/
+dist-preview/
+website/content/changelog.md
+website/content/*.html
 node_modules/
 coverage/
 *.tsbuildinfo

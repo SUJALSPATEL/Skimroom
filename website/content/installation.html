@@ -1,0 +1,56 @@
+<!--
+title: Install Skimroom from npm and run a first session
+description: Install the Skimroom CLI with npm, check your setup, and run one observe-only Claude Code, Codex, or Gemini CLI session. Needs Node.js 22 and an API key.
+h1: Install Skimroom
+lead: Five minutes, ending with one observe-only session. Requests are forwarded unchanged until you ask for more.
+-->
+{{#unreleased}}<p class="notice"><strong>{{version}} is not on npm yet.</strong> The commands below install {{previous}} for now. Its observe-only mode works as described here. Don’t use <code>--optimize-tool-results</code> with it: that version can alter JSON. <a href="/changelog#v0-1-0-alpha-1-known-issues">Known issues in {{previous}}</a></p>{{/unreleased}}
+<h2 id="requirements">What you need</h2>
+<ul>
+<li><strong>Node.js 22 or later.</strong> Skimroom is tested on 22 and 24, on Windows, macOS, and Linux.</li>
+<li><strong>Claude Code, Codex CLI, or Gemini CLI,</strong> already installed.</li>
+<li><strong>An API key for its provider.</strong> A Claude subscription login and a ChatGPT sign-in do not work through Skimroom. <a href="/integrations">Why, and what to use instead</a></li>
+</ul>
+<h2 id="install">Install the command</h2>
+<pre data-copy><code>npm install -g skimroom@alpha</code></pre>
+<p>Keep the <code>@alpha</code> tag. Without it, npm installs whatever <code>latest</code> points to, which may be an older alpha.</p>
+<p>To use Skimroom as a library instead, install it inside your project:</p>
+<pre data-copy><code>npm install skimroom@alpha</code></pre>
+<h2 id="check">Check your setup</h2>
+<pre data-copy><code>skimroom doctor</code></pre>
+<p>This only reads. It looks for your agents, checks how they are signed in, and calls no provider. You can ignore a <code>FAIL</code> for an agent you don’t use.</p>
+<h2 id="storage">Choose a storage directory</h2>
+<p>This is optional, but the dashboard only shows sessions that have one. The path must be absolute.</p>
+<p>macOS and Linux:</p>
+<pre data-copy><code>export SKIMROOM_STORAGE_DIR="$HOME/.skimroom"</code></pre>
+<p>Windows PowerShell:</p>
+<pre data-copy><code>$env:SKIMROOM_STORAGE_DIR = "$HOME\.skimroom"</code></pre>
+<p>Use a directory of its own, not a synced or shared folder. If you later switch optimization on, full logs are saved there as plain files.</p>
+<h2 id="run">Run your agent through Skimroom</h2>
+<p>Pick the one you use:</p>
+<pre data-copy><code>skimroom wrap claude</code></pre>
+<pre data-copy><code>skimroom wrap codex</code></pre>
+<pre data-copy><code>skimroom wrap gemini</code></pre>
+<p>Skimroom starts a proxy on <code>127.0.0.1</code> for this session and stops it when the agent exits. Your agent’s configuration files are not changed. Requests go to your provider with your own key and are billed as usual.</p>
+<p>Anything after <code>--</code> goes to the agent:</p>
+<pre data-copy><code>skimroom wrap claude -- --continue</code></pre>
+<h2 id="look">See what was sent</h2>
+<p>In a terminal with the same storage directory:</p>
+<pre data-copy><code>skimroom dashboard start</code></pre>
+<p>Open <code>http://127.0.0.1:7878</code>. The Activity page lists each request with its size. In observe-only mode the outcome is <code>observed</code> and nothing is saved. Stop the dashboard with <code>skimroom dashboard stop</code>.</p>
+<h2 id="optimize">Later: shorten large tool output</h2>
+<pre data-copy><code>skimroom wrap claude --optimize-tool-results</code></pre>
+<p>This needs the storage directory, because the full version of every shortened log is kept there. Read <a href="/docs#optimization">what changes and what doesn’t</a> first.</p>
+<h2 id="upgrade">Upgrade from 0.1.0-alpha.1</h2>
+<ol>
+<li>Close every agent session, MCP server, proxy, and dashboard that runs the old version.</li>
+<li>Install the new version, also in projects that have their own copy.</li>
+<li>Run <code>skimroom doctor</code>. It warns while your storage directory is not upgraded.</li>
+<li>Carry on as usual. The first log that is stored or fetched upgrades the directory, and existing originals are kept.</li>
+</ol>
+<p>After that, 0.1.0-alpha.1 refuses the directory. There is no way back.</p>
+<h2 id="uninstall">Uninstall</h2>
+<p>Stop the dashboard first if it is running:</p>
+<pre data-copy><code>skimroom dashboard stop
+npm uninstall -g skimroom</code></pre>
+<p>Then delete your storage directory if you made one.</p>

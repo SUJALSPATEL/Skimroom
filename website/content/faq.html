@@ -1,0 +1,28 @@
+<!--
+title: Skimroom FAQ: sign-in, savings, safety, and limits
+description: Answers about Skimroom: subscriptions and API keys, bytes versus tokens, whether data leaves your machine, what happens on failure, and what is untested.
+h1: Questions and answers
+lead: Including the ones where the answer is “not yet”.
+-->
+<h2 id="subscription">Does it work with my Claude or ChatGPT subscription?</h2>
+<p>No. Claude Code does not send a subscription login to a custom address, so Skimroom stops before starting it. For Codex, the OpenAI API rejected a ChatGPT sign-in that came through the proxy. Both need an API key, which is billed separately. If you only have a subscription, Skimroom’s wrappers are not useful to you today. <a href="/integrations">Sign-in methods for each agent</a></p>
+<h2 id="save-money">Will it save me tokens or money?</h2>
+<p>We don’t claim that. Skimroom measures bytes. Fewer bytes often means fewer tokens, but the ratio depends on the content and the model’s tokenizer, and changing a request can also cost you a cached prefix. Your provider’s usage page is the only reliable answer for your own sessions.</p>
+<h2 id="default">What does it change if I just run it?</h2>
+<p>Nothing. Without <code>--optimize-tool-results</code>, every request is forwarded byte for byte.</p>
+<h2 id="errors">Could it hide an error from the model?</h2>
+<p>It is built not to. Lines that look like errors, warnings, failed statuses, or stack traces are never collapsed, and only runs of matching lines are shortened. The rules recognize common formats, so an unusual one could be missed. That is why the full log is always kept.</p>
+<h2 id="live-model">Does the model really fetch originals when it needs them?</h2>
+<p>That has not been tested with a live model. What has been tested: the store and a separate MCP client get the exact original back, on every change. Claude Code 2.1.358 and Codex CLI 0.172.0 each passed one page of an original on to a stand-in for the model. Whether a real model asks at the right moment, and uses the answer well, is open.</p>
+<h2 id="data">Does my data go anywhere new?</h2>
+<p>No. Requests go to the provider your agent already uses. There is no Skimroom server, account, or telemetry. <a href="/privacy">What is stored on your machine</a></p>
+<h2 id="config">Does it change my agent’s settings?</h2>
+<p>No. Everything is set for one session and removed when it ends.</p>
+<h2 id="summarize">How is this different from the agent’s own compaction?</h2>
+<p>An agent’s compaction usually asks a model to summarize the conversation. Skimroom uses fixed rules, works only on large tool output, gives the same result for the same input, and keeps the original of every log it shortens. You can use both.</p>
+<h2 id="editors">Does it work in VS Code or the desktop apps?</h2>
+<p>No. Only command-line sessions started with <code>skimroom wrap</code> go through it. Developers can also use the <a href="/docs#sdk">TypeScript SDK</a> in their own tools.</p>
+<h2 id="production">Is it ready for production?</h2>
+<p>No. It is a public alpha. Commands, options, and stored data can change between versions. Start with observe-only sessions.</p>
+<h2 id="help">Where do I report a problem?</h2>
+<p>In the <a href="{{issues}}">issue tracker on GitHub</a>. Include your Skimroom, agent, and Node.js versions and the output of <code>skimroom doctor</code>. Leave out prompts, replies, and keys.</p>
