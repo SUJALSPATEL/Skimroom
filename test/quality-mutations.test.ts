@@ -7,7 +7,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { QualityItem } from "../benchmark/quality/dataset.js";
 import { Evaluator, type Report } from "../benchmark/quality/evaluator.js";
 import type { Decoders } from "../benchmark/quality/questions.js";
-import type { Subject } from "../benchmark/quality/subject.js";
+import {
+  pipelineSubject,
+  supportedStrategies,
+  type Subject,
+} from "../benchmark/quality/subject.js";
 import {
   composeOptimizedContent,
   formatContextNotice,
@@ -179,16 +183,20 @@ describe("quality evaluator: correct optimizers pass", () => {
   });
 
   it("accepts a repeated output that points to its first copy in the request", async () => {
-    const results = [LOG, "ok", LOG].map((content) => ({
+    const results = [LOG, "ok", LOG].map((content, index) => ({
       role: "user",
-      content: [{ type: "tool_result", tool_use_id: "t", content }],
+      content: [{ type: "tool_result", tool_use_id: `t${String(index)}`, content }],
     }));
     const body = JSON.stringify({ messages: results });
     const subject = (firstToo: boolean): Subject => ({
       ...lossless("repeat", (text) => text),
       async transform(_provider, text, store) {
         const request = JSON.parse(text) as { messages: typeof results };
-        const note = await withNotice(LOG, "[same as an earlier output]", store);
+        const note = await withNotice(
+          LOG,
+          "This output is byte-for-byte identical to text returned by the earlier tool call `t0` above.",
+          store,
+        );
         request.messages.forEach((message, index) => {
           const [block] = message.content;
           if (block?.content === LOG && (firstToo || index > 0)) {
@@ -210,6 +218,70 @@ describe("quality evaluator: correct optimizers pass", () => {
     await open?.close();
     // With no complete copy left in the request, the diagnostics are gone.
     expect(caught(await judge(subject(true), item))).toContain("diagnostic-line");
+  });
+});
+
+describe("quality evaluator: notations of the shipped strategies", () => {
+  const code = Array.from({ length: 90 }, (_, i) => `  call(${String(i * 7)}, "x");`);
+  const numbered = (first: number): string =>
+    code.map((line, i) => `${String(first + i).padStart(6)}\t${line}`).join("\n");
+  const lint = Array.from({ length: 12 }, (_, i) => i + 3)
+    .flatMap((n) => [
+      `/srv/app/src/m${String(n)}.ts`,
+      `  ${String(n)}:7   warning  'a' is defined but never used  no-unused-vars`,
+      `  12:${String(n)}  error    Unexpected any. Specify a type  no-explicit-any`,
+      "",
+    ])
+    .concat("✖ 24 problems (12 errors, 12 warnings)")
+    .join("\n");
+  const all = pipelineSubject("all", supportedStrategies(), {
+    minInputBytes: 1,
+    minSavingsBytes: 0,
+    minSavingsRatio: 0,
+  });
+
+  it.each([
+    ["line numbers", numbered(8)],
+    ["search hits", SEARCH],
+    ["path list", code.map((_, i) => `src/store/file${String(i)}.ts`).join("\n")],
+    ["lint findings", lint],
+  ])("reads %s", async (_name, text) => {
+    const report = await judge(all, text);
+    expect(report.failures).toEqual([]);
+    expect(report.rows).toHaveLength(1);
+  });
+
+  it("follows markers for repeated lines, and notices a wrong one", async () => {
+    const outputs = [numbered(8), `${numbered(30)}\n   120\t}`];
+    const messages = outputs.flatMap((content, i) => [
+      { role: "assistant", content: [{ type: "tool_use", id: `t${String(i)}` }] },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: `t${String(i)}`, content }],
+      },
+    ]);
+    const item: QualityItem = {
+      id: "s",
+      family: "session",
+      facts: {},
+      kind: "request",
+      provider: "anthropic",
+      body: JSON.stringify({ model: "m", messages }),
+    };
+    const good = await judge(all, item);
+    expect(good.failures).toEqual([]);
+    expect(good.rows.some((row) => row.earlierOutput > 0)).toBe(true);
+    await open?.close();
+    const wrong: Subject = {
+      ...all,
+      transform: async (...input) =>
+        ((await all.transform?.(...input)) ?? "").replace(
+          /same code as lines (\d+)-(\d+)/,
+          (_match, from: string, to: string) =>
+            `same code as lines ${String(Number(from) + 1)}-${String(Number(to) + 1)}`,
+        ),
+    };
+    expect(caught(await judge(wrong, item))).toContain("repeat-not-readable");
   });
 });
 

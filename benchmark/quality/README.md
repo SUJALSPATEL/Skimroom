@@ -9,12 +9,12 @@ npx tsx benchmark/quality/evaluate.ts --dataset <folder> --out result.json
 SKIMROOM_HELDOUT_DIR=<folder> npx tsx benchmark/quality/evaluate.ts --dataset heldout
 ```
 
-| Option                 | Meaning                                                                                                                                                                                                                      |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--strategies a,b,all` | Default: every strategy the pipeline supports, each alone, then `all` together                                                                                                                                               |
-| `--exposed`            | Removes the size and savings thresholds, so that more outputs are judged                                                                                                                                                     |
-| `--decoders <module>`  | Module that exports `decodeJsonTable(text)` and/or `decodeSearchGroups(text)`, each returning a string or `undefined`. Default: those exports of `src/strategies/json-table.ts` and `search-grouping.ts`, if the files exist |
-| `--out <file>`         | Writes counts and item ids as JSON, without any content                                                                                                                                                                      |
+| Option                 | Meaning                                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `--strategies a,b,all` | Default: every strategy the pipeline supports, each alone, then `all` together                             |
+| `--exposed`            | Removes the size and savings thresholds, so that more outputs are judged                                   |
+| `--decoders <module>`  | Module that exports `decodeJsonTable(text)`. Default: `src/strategies/json-table-decoder.ts`, if it exists |
+| `--out <file>`         | Writes counts and item ids as JSON, without any content                                                    |
 
 A dataset folder holds raw files (the parent folder is the family), JSONL, or JSON items
 `{ id, family, content, facts? }` and `{ id, family, provider, body }`. The exit status is
@@ -28,11 +28,15 @@ id with every field and number spelling, record count and order, missing or null
 fields, file and line of findings, and the changes in each diff hunk. A question that the
 original does not answer itself is reported as an invalid question, not as a result.
 
-| Result          | Meaning                                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------------ |
-| Direct          | The optimized text gives the exact answer                                                                    |
-| After retrieval | The text does not answer, but says that something was left out, and its reference returns the exact original |
-| Wrong or silent | The text gives a different answer, or nothing shows that something is missing. Must be 0                     |
+| Result               | Meaning                                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Direct               | The optimized text gives the exact answer                                                                      |
+| In an earlier output | The text names an earlier tool call of the same request, and that output, as delivered, gives the exact answer |
+| After retrieval      | The text does not answer, but says that something was left out, and its reference returns the exact original   |
+| Wrong or silent      | The text gives a different answer, or nothing shows that something is missing. Must be 0                       |
+
+Sparse line numbers, path headings, regrouped findings, and pointers to earlier outputs are
+read by `reading.ts`, which follows the legends and does not use the strategies' decoders.
 
 An output without a notice counts as lossless and must answer everything directly.
 Further checks: diagnostics are in the text itself, not only behind the reference;
@@ -55,12 +59,13 @@ version 1; its manifest gives the reason. Use version 2 for results.
   original can be fetched, not that a model will decide to fetch it.
 - The data is synthetic. Real outputs have layouts that it lacks.
 - Large outputs are sampled. In a lossless output any changed line is found. In a
-  reversible output that states one omission, a second, unstated omission of an ordinary
-  line counts as "after retrieval".
+  reversible output, altered numbers are looked for in every line and record, but once it
+  states one omission, a second, unstated one of an ordinary line counts as "after retrieval".
 - If an output keeps a diagnostic but drops some of its identical repetitions, the number of
   repetitions counts as "after retrieval", not as a missing diagnostic.
 - A JSON table is judged through its own decoder, which shows that nothing is lost, not that
   the notation is easy to read.
+- The order of the members of a JSON object and of regrouped lint findings is not checked.
 - Colours, trailing blanks (except in source code and diffs), and overwritten progress lines
   are not treated as information. The order of files in regrouped search output is not checked.
 - What counts as a diagnostic is decided by patterns. Unusual formats can be missed, unless

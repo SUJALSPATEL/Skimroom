@@ -13,6 +13,7 @@ import {
   type JsonNode,
   type JsonPath,
 } from "./json-tree.js";
+import { readNotations } from "./reading.js";
 import {
   exitStatuses,
   failedTests,
@@ -42,8 +43,6 @@ export type Decoder = (text: string) => string | undefined;
 export interface Decoders {
   /** Returns minified JSON for a JSON table, or undefined for any other text. */
   readonly decodeJsonTable?: Decoder;
-  /** Returns `path:line:text` lines for a grouped search result, or undefined. */
-  readonly decodeSearchGroups?: Decoder;
 }
 
 /** Facts a dataset may state itself, checked in addition to the derived ones. */
@@ -62,6 +61,7 @@ export interface Shape {
   readonly tree: JsonNode | undefined;
   readonly strict: boolean;
   readonly paths: ReadonlySet<string>;
+  readonly originalLines: readonly string[];
   readonly knownLines: ReadonlySet<string>;
 }
 
@@ -71,6 +71,8 @@ export interface View {
   readonly count: (line: string) => number;
   /** Whether a line exists here that differs from `line` only in its digits. */
   readonly hasAltered: (line: string) => boolean;
+  /** Lines and redraws that the original does not have. */
+  readonly foreign: readonly string[];
   readonly tree: JsonNode | undefined;
   readonly hits: readonly SearchHit[];
   readonly diff: DiffFacts;
@@ -93,17 +95,18 @@ function tally(values: readonly string[]): Map<string, number> {
 
 export function buildView(text: string, shape: Shape, decoders: Decoders): View {
   const plain =
-    (shape.paths.size > 0 ? decoders.decodeSearchGroups?.(text) : undefined) ??
-    (shape.tree === undefined ? decoders.decodeJsonTable?.(text) : undefined) ??
-    text;
+    shape.tree !== undefined
+      ? text
+      : (decoders.decodeJsonTable?.(text) ??
+        readNotations(text, {
+          lines: shape.originalLines,
+          known: shape.knownLines,
+          strict: shape.strict,
+        }));
   const { lines, segments } = readLines(plain, shape.strict);
   const counts = lazy(() => tally(segments));
-  const altered = lazy(
-    () =>
-      new Set(
-        segments.filter((line) => !shape.knownLines.has(line)).map((l) => maskDigits(l)),
-      ),
-  );
+  const foreign = lazy(() => segments.filter((line) => !shape.knownLines.has(line)));
+  const altered = lazy(() => new Set(foreign().map(maskDigits)));
   const tree = lazy(() => {
     if (shape.tree === undefined) {
       return undefined;
@@ -121,6 +124,9 @@ export function buildView(text: string, shape: Shape, decoders: Decoders): View 
     lines,
     count: (line) => counts().get(line) ?? 0,
     hasAltered: (line) => /\d/.test(line) && altered().has(maskDigits(line)),
+    get foreign() {
+      return foreign();
+    },
     get tree() {
       return tree();
     },
@@ -287,6 +293,19 @@ function arrayQuestions(path: JsonPath, items: readonly JsonNode[]): Question[] 
           ?.map(canonical)
           .filter((record) => known.has(record));
         return kept === undefined ? "absent" : compareLists(all, kept);
+      },
+    },
+    {
+      // Not only the sampled records: any other object in this list is an altered one.
+      kind: "json-no-altered-record",
+      ask: (view) => {
+        const known = new Set(all);
+        const kept = itemsOf(view);
+        return kept === undefined
+          ? "absent"
+          : kept.every((item) => item.kind !== "object" || known.has(canonical(item)))
+            ? "match"
+            : "mismatch";
       },
     },
   ];
@@ -634,6 +653,26 @@ function textQuestions(
       });
     }
   }
+  // Not only the sampled lines: no line may come back with other digits, and no hit
+  // without its line number.
+  const masked = new Set(
+    [...occurrences.keys()].filter((l) => /\d/.test(l)).map(maskDigits),
+  );
+  const unnumbered = new Set(
+    view.hits.flatMap((hit) =>
+      hit.text === "" ? [] : [`${hit.file}${hit.mark}${hit.text}`],
+    ),
+  );
+  questions.push({
+    kind: "no-altered-line",
+    ask: (other) =>
+      other.foreign.some(
+        (line) =>
+          (/\d/.test(line) && masked.has(maskDigits(line))) || unnumbered.has(line),
+      )
+        ? "mismatch"
+        : "match",
+  });
   const entries = view.lines.filter((line) => line.trim() !== "");
   for (const index of spread(entries.length, 14)) {
     aboutLine("specific-entry", entries[index] ?? "");
@@ -664,6 +703,7 @@ export function interview(
     tree,
     strict,
     paths,
+    originalLines: lines,
     knownLines: new Set(segments),
   };
   if (tree !== undefined) {

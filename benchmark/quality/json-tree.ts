@@ -73,7 +73,10 @@ export function parseJsonTree(text: string): JsonNode | undefined {
 
 const canonicalCache = new WeakMap<JsonNode, string>();
 
-/** One string per distinct document: equal exactly when every token is equal. */
+/**
+ * One string per distinct document. Every token counts, and the order of records; the
+ * order of the members of an object does not, except between duplicates of one key.
+ */
 export function canonical(node: JsonNode): string {
   const cached = canonicalCache.get(node);
   if (cached !== undefined) {
@@ -82,7 +85,10 @@ export function canonical(node: JsonNode): string {
   let text: string;
   switch (node.kind) {
     case "object":
-      text = `{${node.entries.map(([key, child]) => `${JSON.stringify(key)}:${canonical(child)}`).join(",")}}`;
+      text = `{${[...node.entries]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, child]) => `${JSON.stringify(key)}:${canonical(child)}`)
+        .join(",")}}`;
       break;
     case "array":
       text = `[${node.items.map(canonical).join(",")}]`;

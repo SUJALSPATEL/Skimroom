@@ -29,9 +29,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 async function loadDecoders(path: string | undefined): Promise<Decoders> {
   const candidates =
     path === undefined
-      ? ["json-table", "search-grouping"].map((name) =>
-          join(HERE, "../../src/strategies", `${name}.ts`),
-        )
+      ? [join(HERE, "../../src/strategies/json-table-decoder.ts")]
       : [resolve(path)];
   const decoders: Record<string, unknown> = {};
   for (const candidate of candidates.filter((file) => existsSync(file))) {
@@ -39,7 +37,7 @@ async function loadDecoders(path: string | undefined): Promise<Decoders> {
       string,
       unknown
     >;
-    for (const name of ["decodeJsonTable", "decodeSearchGroups"]) {
+    for (const name of ["decodeJsonTable"]) {
       const decode = module[name];
       if (typeof decode === "function") {
         // A decoder may reject text that is not in its notation by throwing.
@@ -81,8 +79,8 @@ const percent = (part: number, whole: number): string =>
 
 export function toMarkdown(report: Report): string {
   const lines = [
-    "| Strategy | Class | Family | Outputs | Questions | Direct | After retrieval | Wrong or silent | Diagnostics missing | References exact | Est. tokens saved in these outputs | Failed outputs |",
-    "|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|",
+    "| Strategy | Class | Family | Outputs | Questions | Direct | In an earlier output | After retrieval | Wrong or silent | Diagnostics missing | References exact | Est. tokens saved in these outputs | Failed outputs |",
+    "|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|",
   ];
   const order = (row: Report["rows"][number]): string =>
     [row.subject, row.fidelity, row.family].join(" ");
@@ -97,6 +95,7 @@ export function toMarkdown(report: Report): string {
         row.outputs,
         row.questions,
         `${String(row.direct)} (${percent(row.direct, row.questions)})`,
+        row.earlierOutput,
         row.afterRetrieval,
         row.wrongOrSilent,
         `${String(row.diagnosticsMissing)}/${String(row.diagnostics)}`,

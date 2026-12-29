@@ -9,6 +9,7 @@ import {
   type Interview,
   type StatedFacts,
 } from "./questions.js";
+import { followRepeats, hasRepeatMarkers } from "./reading.js";
 import { openWorkspace, type Subject, type Workspace } from "./subject.js";
 import { readLines } from "./text-facts.js";
 
@@ -23,7 +24,9 @@ export type Check =
   | "not-idempotent"
   | "request-structure"
   | "unstable-history"
-  | "larger-than-original";
+  | "larger-than-original"
+  /** A pointer to an earlier output does not lead to the omitted lines. */
+  | "repeat-not-readable";
 
 export interface Failure {
   readonly item: string;
@@ -42,6 +45,8 @@ export interface Row {
   outputs: number;
   questions: number;
   direct: number;
+  /** Answered by an earlier output of the same request that the text points to. */
+  earlierOutput: number;
   afterRetrieval: number;
   wrongOrSilent: number;
   diagnostics: number;
@@ -96,13 +101,17 @@ export function statesOmission(delivered: string, original: string, known: Set<s
     .some((line) => !known.has(line.trimEnd()) && OMISSION.test(line));
 }
 
+export interface RequestBlock {
+  readonly text: string;
+  /** Id of the tool call that returned the text; empty when it has none. */
+  readonly call: string;
+  readonly replace: (value: string) => void;
+}
+
 /** Texts of all tool results in a provider request, with a setter for each. */
-export function requestBlocks(
-  provider: Provider,
-  body: unknown,
-): { readonly text: string; readonly replace: (value: string) => void }[] {
-  const blocks: { text: string; replace: (value: string) => void }[] = [];
-  const add = (owner: unknown, key: string): void => {
+export function requestBlocks(provider: Provider, body: unknown): RequestBlock[] {
+  const blocks: RequestBlock[] = [];
+  const add = (owner: unknown, key: string, call: unknown): void => {
     if (typeof owner !== "object" || owner === null) {
       return;
     }
@@ -111,13 +120,14 @@ export function requestBlocks(
     if (typeof value === "string") {
       blocks.push({
         text: value,
+        call: typeof call === "string" ? call : "",
         replace: (next) => {
           record[key] = next;
         },
       });
     } else if (Array.isArray(value)) {
       for (const part of value) {
-        add(part, "text");
+        add(part, "text", call);
       }
     }
   };
@@ -135,14 +145,14 @@ export function requestBlocks(
   if (provider === "openai") {
     each(root["input"], (item) => {
       if (/_output$/.test(typeof item["type"] === "string" ? item["type"] : "")) {
-        add(item, "output");
+        add(item, "output", item["call_id"]);
       }
     });
   } else if (provider === "anthropic") {
     each(root["messages"], (message) => {
       each(message["content"], (block) => {
         if (block["type"] === "tool_result") {
-          add(block, "content");
+          add(block, "content", block["tool_use_id"]);
         }
       });
     });
@@ -150,11 +160,23 @@ export function requestBlocks(
     each(root["contents"], (content) => {
       each(content["parts"], (part) => {
         const response = part["functionResponse"] as Record<string, unknown> | undefined;
-        add(response?.["response"], "output");
+        add(response?.["response"], "output", response?.["id"]);
       });
     });
   }
   return blocks;
+}
+
+const FULL_REPEAT_WORDS = "identical to text returned by the earlier tool call";
+const FULL_REPEAT = new RegExp(`${FULL_REPEAT_WORDS} \`([^\`]+)\``);
+
+/** An optimized text with its pointers to earlier outputs of the request followed. */
+interface Repeat {
+  readonly text: string;
+  /** Whether the named call really returned the same text. */
+  readonly valid: boolean;
+  /** Whether single lines were replaced, not the whole text. */
+  readonly isMarked: boolean;
 }
 
 const HISTORY_KEY = {
@@ -309,8 +331,7 @@ export class Evaluator {
           subject.name,
           first,
           repeated,
-          // A repeated output may point to its first copy in the same request.
-          texts[originals.findIndex((other) => other.text === original.text)],
+          this.#earlier(text, original.text, originals.slice(0, index), texts),
         );
       }
     }
@@ -318,6 +339,27 @@ export class Evaluator {
       this.#fail(item, subject, { check: "not-idempotent", count: 1 });
     }
     await this.#history(item, subject, before, texts, first);
+  }
+
+  /** What a text that points to earlier tool calls stands for, if it does so. */
+  #earlier(
+    delivered: string,
+    original: string,
+    before: readonly RequestBlock[],
+    texts: readonly string[],
+  ): Repeat | undefined {
+    const outputsOf = (call: string): string[] =>
+      before.flatMap((block, index) => (block.call === call ? [texts[index] ?? ""] : []));
+    const body = stripNotice(delivered);
+    if (hasRepeatMarkers(body)) {
+      return { text: followRepeats(body, outputsOf), valid: true, isMarked: true };
+    }
+    const call = FULL_REPEAT.exec(delivered)?.[1];
+    if (call === undefined || original.includes(FULL_REPEAT_WORDS)) {
+      return undefined;
+    }
+    const at = before.findIndex((b) => b.call === call && b.text === original);
+    return { text: texts[at] ?? "", valid: at !== -1, isMarked: false };
   }
 
   /** Earlier turns must keep their bytes as a session grows, or prompt caches break. */
@@ -350,7 +392,7 @@ export class Evaluator {
     strategy: string,
     workspace: Workspace,
     deterministic: boolean,
-    firstCopy = delivered,
+    repeat?: Repeat,
   ): Promise<Verdict> {
     const decoders = this.#options.decoders ?? {};
     const facts = item.kind === "text" ? item.facts : {};
@@ -409,16 +451,28 @@ export class Evaluator {
     }
 
     const copy =
-      firstCopy === delivered ? view : buildView(stripNotice(firstCopy), shape, decoders);
+      repeat === undefined
+        ? undefined
+        : buildView(stripNotice(repeat.text), shape, decoders);
+    if (
+      repeat !== undefined &&
+      copy !== undefined &&
+      (!repeat.valid ||
+        (repeat.isMarked && copy.lines.join("\n") !== shape.originalLines.join("\n")))
+    ) {
+      note("repeat-not-readable");
+    }
     const row = this.#row(subject.name, item.family, fidelity);
     for (const { kind, mustStay, ask } of questions) {
       const answer = ask(view);
       const result =
         answer === "match"
           ? "direct"
-          : answer === "absent" && recoverable
-            ? "afterRetrieval"
-            : "wrongOrSilent";
+          : answer === "absent" && copy !== undefined && ask(copy) === "match"
+            ? "earlierOutput"
+            : answer === "absent" && recoverable
+              ? "afterRetrieval"
+              : "wrongOrSilent";
       row.questions += 1;
       row[result] += 1;
       const totals = (this.report.byQuestion[kind] ??= {});
@@ -430,7 +484,7 @@ export class Evaluator {
       }
       if (mustStay === true) {
         row.diagnostics += 1;
-        if (answer !== "match" && ask(copy) !== "match") {
+        if (result !== "direct" && result !== "earlierOutput") {
           row.diagnosticsMissing += 1;
           note("diagnostic-not-in-text", kind);
         }
@@ -507,6 +561,7 @@ export class Evaluator {
         outputs: 0,
         questions: 0,
         direct: 0,
+        earlierOutput: 0,
         afterRetrieval: 0,
         wrongOrSilent: 0,
         diagnostics: 0,

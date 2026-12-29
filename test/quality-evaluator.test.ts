@@ -30,11 +30,11 @@ const manifestOf = (version: string): DatasetManifest =>
 const manifest = manifestOf("v2");
 
 describe("quality evaluation: readers", () => {
-  it("keeps number spelling, key order, and duplicate keys of JSON", () => {
+  it("keeps number spelling, record order, and duplicate keys of JSON", () => {
     const text = '{ "b": 1.10, "a": [ -0, 1E+3, 12345678901234567890 ], "b": null }';
     const tree = parseJsonTree(text);
     expect(tree && canonical(tree)).toBe(
-      '{"b":1.10,"a":[-0,1E+3,12345678901234567890],"b":null}',
+      '{"a":[-0,1E+3,12345678901234567890],"b":1.10,"b":null}',
     );
     expect(parseJsonTree('{"a":1,}')).toBeUndefined();
   });
