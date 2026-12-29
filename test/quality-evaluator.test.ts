@@ -20,12 +20,14 @@ import {
   searchHits,
 } from "../benchmark/quality/text-facts.js";
 
-const manifest = JSON.parse(
-  readFileSync(
-    new URL("../benchmark/quality/heldout-manifest.json", import.meta.url),
-    "utf8",
-  ),
-) as DatasetManifest;
+const manifestOf = (version: string): DatasetManifest =>
+  JSON.parse(
+    readFileSync(
+      new URL(`../benchmark/quality/heldout-manifest-${version}.json`, import.meta.url),
+      "utf8",
+    ),
+  ) as DatasetManifest;
+const manifest = manifestOf("v2");
 
 describe("quality evaluation: readers", () => {
   it("keeps number spelling, key order, and duplicate keys of JSON", () => {
@@ -88,11 +90,14 @@ describe("quality evaluation: readers", () => {
 });
 
 describe("quality evaluation: dataset and pipeline", () => {
-  it("has a manifest whose counts agree with its hashes", () => {
-    const counted = Object.values(manifest.families).reduce((a, b) => a + b, 0);
-    expect(counted).toBe(manifest.items);
-    expect(Object.keys(manifest.files)).toHaveLength(manifest.items);
-    expect(manifest.items).toBeGreaterThanOrEqual(500);
+  it("has manifests whose counts agree with their hashes", () => {
+    for (const frozen of [manifestOf("v1"), manifest]) {
+      const counted = Object.values(frozen.families).reduce((a, b) => a + b, 0);
+      expect(counted).toBe(frozen.items);
+      expect(Object.keys(frozen.files)).toHaveLength(frozen.items);
+      expect(frozen.items).toBeGreaterThanOrEqual(500);
+    }
+    expect(manifest.replaces?.digest).toBe(manifestOf("v1").digest);
   });
 
   it("loads wrapped and raw files and notices changed ones", () => {

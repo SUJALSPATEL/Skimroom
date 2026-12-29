@@ -134,9 +134,17 @@ async function main(): Promise<void> {
     throw new Error(`Pass --dataset <folder>, or --dataset heldout with ${HELDOUT_ENV}.`);
   }
   if (heldout) {
-    const manifest = JSON.parse(
-      readFileSync(join(HERE, "heldout-manifest.json"), "utf8"),
-    ) as DatasetManifest;
+    const read = (path: string): DatasetManifest =>
+      JSON.parse(readFileSync(path, "utf8")) as DatasetManifest;
+    const { digest } = read(join(folder, "manifest.json"));
+    const manifest = ["v1", "v2"]
+      .map((version) => read(join(HERE, `heldout-manifest-${version}.json`)))
+      .find((frozen) => frozen.digest === digest);
+    if (manifest === undefined) {
+      throw new Error("The held-out folder matches no committed manifest.");
+    }
+    console.log(`Held-out set, generator version ${manifest.generatorVersion}
+`);
     const problems = verifyDataset(folder, manifest);
     if (problems.length > 0) {
       throw new Error(

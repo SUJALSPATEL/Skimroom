@@ -23,6 +23,12 @@ export type QualityItem = {
 export interface DatasetManifest {
   readonly name: string;
   readonly generatorVersion: string;
+  /** The frozen version that this one corrects, and why. */
+  readonly replaces?: {
+    readonly version: number;
+    readonly digest: string;
+    readonly reason: string;
+  };
   readonly items: number;
   readonly bytes: number;
   readonly families: Readonly<Record<string, number>>;

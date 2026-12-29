@@ -43,9 +43,10 @@ bytes as a session grows.
 
 ## The held-out set
 
-`heldout-manifest.json` has the hashes and the counts per family of a synthetic set that
-is kept outside this repository, so that strategies cannot be tuned on it. The evaluation
-stops if the files differ from the manifest.
+`heldout-manifest-v*.json` have the hashes and the counts per family of synthetic sets that
+are kept outside this repository, so that strategies cannot be tuned on them. The evaluation
+stops if the files match no manifest. Version 2 corrects unrealistic test summaries of
+version 1; its manifest gives the reason. Use version 2 for results.
 
 ## What this does not show
 
