@@ -497,9 +497,7 @@ describe("skimroom wrap claude lifecycle", () => {
         cliEntrypoint: join(sandbox.root, "fake-cli-entry.js"),
       }),
     ).toBe(1);
-    expect(stderr.join("")).toContain(
-      "reversible log compaction requires durable storage",
-    );
+    expect(stderr.join("")).toContain("reversible optimization requires durable storage");
     expect(stderr.join("")).toContain("--tool-result-strategies json-compaction");
     expect(sandbox.readLog()).toHaveLength(0);
   });

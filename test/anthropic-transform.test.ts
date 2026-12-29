@@ -224,11 +224,10 @@ describe("Anthropic tool-result transformer: eligibility", () => {
     expect(parsed.messages[2]?.content[0]?.content).not.toBe(content);
   });
 
-  it("leaves array-based, multimodal, missing, and unknown content untouched", async () => {
+  it("leaves short, non-text, missing, and unknown content untouched", async () => {
     const content = prettyJson();
     const raw = messagesRequest([
       userMessage(
-        toolResult([{ type: "text", text: content }]),
         toolResult([
           { type: "text", text: "mixed" },
           {
@@ -252,8 +251,9 @@ describe("Anthropic tool-result transformer: eligibility", () => {
     );
     expect(outcome.kind).toBe("unchanged");
     if (outcome.kind === "unchanged") {
-      expect(outcome.record.examinedToolResults).toBe(5);
-      expect(outcome.record.ineligibleToolResults.nonStringContent).toBe(4);
+      expect(outcome.record.examinedToolResults).toBe(4);
+      expect(outcome.record.ineligibleToolResults.nonStringContent).toBe(2);
+      expect(outcome.record.ineligibleToolResults.belowMinInputBytes).toBe(1);
       expect(outcome.record.ineligibleToolResults.unsupported).toBe(1);
       expect(outcome.record.eligibleToolResults).toBe(0);
     }
@@ -304,7 +304,7 @@ describe("Anthropic tool-result transformer: eligibility", () => {
     expect(outcome.record.eligibleToolResults).toBe(3);
     expect(outcome.record.optimizedToolResults).toBe(3);
     expect(outcome.record.ineligibleToolResults.failed).toBe(1);
-    expect(outcome.record.ineligibleToolResults.nonStringContent).toBe(1);
+    expect(outcome.record.ineligibleToolResults.belowMinInputBytes).toBe(1);
     expect(
       outcome.record.outcomes.map((entry) => [
         entry.messageIndex,
