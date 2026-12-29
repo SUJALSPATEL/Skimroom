@@ -477,8 +477,8 @@ for the full design and decision record.
 **What is eligible**
 
 - A `tool_result` content block inside a `user` message, whose `is_error` is not `true`, whose
-  `content` is a non-empty plain **string**, and whose string is at least `minInputBytes`
-  (default 1,024 UTF-8 bytes).
+  `content` is a non-empty **string** or a list with `text` blocks. Each text of at least
+  `minInputBytes` (default 1,024 UTF-8 bytes) is judged on its own.
 - String bytes without binary control characters, classifying as either valid JSON or text
   containing line breaks. Single-line prose is not eligible.
 - Strings that do not already contain a Skimroom notice, `[skimroom:` footer, or
@@ -487,10 +487,9 @@ for the full design and decision record.
 **What is never touched**
 
 Assistant messages, user-authored text, `tool_use` blocks, system instructions, tool
-definitions, thinking/redacted-thinking blocks, images, documents, and array-style `tool_result`
-content (text/image/document/mixed multimodal blocks), failed tool results (`is_error: true`),
-and every other field of the request. When a block is replaced, only its `content` string
-changes; `tool_use_id`, `is_error`, `cache_control`, unknown fields, message roles, block
+definitions, thinking/redacted-thinking blocks, images, documents, text blocks with citations or
+unknown fields, failed tool results (`is_error: true`), and every other field of the request. When
+a text is replaced, only that string changes; `tool_use_id`, `is_error`, `cache_control`, unknown fields, message roles, block
 order, and top-level configuration are preserved exactly. When nothing is optimized, the
 original request body is forwarded byte-for-byte, including `Content-Length`. When something
 is optimized, only the bytes of the replaced strings change: the rest of the request, including
@@ -507,10 +506,19 @@ valid UTF-8 is forwarded unchanged.
   footer with the `skimroom://v1/<sha256>` reference. A concise notice is prepended that states
   the tool output was optimized, gives the reference (not repeated when already embedded),
   and names the MCP tool `retrieve_original`.
+- **Further strategies, off by default.** They are in this repository but not in the published
+  `0.1.0-alpha.2`. Add them by name; see
+  [ADR 0014](docs/adr/0014-additional-optimization-strategies.md):
+  - `search-grouping` (lossless): states each path in search results once.
+  - `line-numbers` (lossless): keeps every tenth line number of a file listing.
+  - `json-table` (reversible): writes lists of similar JSON objects as tables.
+  - `terminal-output` (reversible): omits passing tests and progress lines; failures stay.
+  - `repeat-reference` (reversible): refers to text that an earlier output already shows.
+- When several enabled strategies apply, the one with the smallest delivered text is used.
 - A transformation is applied only when the **delivered** string (notice + optimized content)
   is at least `minSavingsBytes` (default 128) bytes and `minSavingsRatio` (default 0.05)
   smaller than the original. Otherwise the original is forwarded unchanged.
-- If durable storage is not configured or a retention write fails, lossy `log-compaction` is
+- If durable storage is not configured or a retention write fails, reversible strategies are
   skipped and the original log is forwarded unchanged; JSON compaction can still run on JSON
   results in the same request. A lossy reference is never delivered unless retention succeeded.
 
@@ -660,8 +668,8 @@ for the full design and decision record.
 **What is never touched**
 
 `function_call` items (the model's own tool invocation — never confused with the output returned
-by executing it), message items, reasoning items, every other item type, array-valued
-`function_call_output.output` (image/file/multimodal content), a missing `output`, and every
+by executing it), message items, reasoning items, every other item type, a
+`function_call_output.output` array with anything but `input_text` blocks, a missing `output`, and every
 unrelated top-level request field (`model`, `previous_response_id`, `conversation`,
 `instructions`, `tools`, `metadata`, and unknown future fields). When an item is replaced, only
 its `output` string changes; `call_id`, `id`, `type`, `status`, unknown fields, item ordering, and
@@ -1118,8 +1126,8 @@ skimroom wrap codex --optimize-tool-results --storage-dir ./.skimroom
 
 - Eligible candidates are `function_call_output` items whose `output` is a plain, size-eligible
   string inside an array-valued `input`. A string `input`, `function_call` items (the model's own
-  tool invocation), message/reasoning/other item types, and array-valued `output` (image/file
-  content) are never modified. See
+  tool invocation), message/reasoning/other item types, and `output` arrays with anything but
+  `input_text` blocks are never modified. See
   [docs/adr/0010-openai-function-output-optimization.md](docs/adr/0010-openai-function-output-optimization.md)
   for the full eligibility rules.
 - `--storage-dir` resolves relative paths against the current directory; `SKIMROOM_STORAGE_DIR`

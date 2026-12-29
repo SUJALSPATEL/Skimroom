@@ -745,7 +745,7 @@ describe("OpenAI custom-tool-call-output transformer: eligibility", () => {
     expect(outcome.record.optimizedCustomToolOutputs).toBe(1);
   });
 
-  it("is idempotent: a block already carrying the Skimroom marker is left unchanged", async () => {
+  it("is idempotent: an item with a block carrying the Skimroom marker is left unchanged", async () => {
     const already = `${SKIMROOM_NOTICE_MARKER}\nskimroom://v1/${"a".repeat(64)}`;
     const raw = responsesRequest([
       customToolCallOutput([
@@ -759,16 +759,12 @@ describe("OpenAI custom-tool-call-output transformer: eligibility", () => {
       Buffer.from(raw, "utf8"),
       request(),
     );
-    expect(outcome.kind).toBe("transformed");
-    if (outcome.kind !== "transformed") return;
-    // Only the second (unmarked) block was optimized; the already-marked
-    // block was left untouched and not re-wrapped or double-referenced.
-    expect(outcome.record.optimizedCustomToolOutputs).toBe(1);
+    // One marked block speaks for the item: the unmarked one next to it may be an
+    // original that retrieve_original returned.
+    expect(outcome.kind).toBe("unchanged");
+    if (outcome.kind !== "unchanged") return;
+    expect(outcome.record.eligibleCustomToolOutputs).toBe(0);
     expect(outcome.record.ineligibleCustomToolOutputs?.alreadyOptimized).toBe(1);
-    const parsed = JSON.parse(outcome.body.toString("utf8")) as {
-      input: { output: { text: string }[] }[];
-    };
-    expect(parsed.input[0]?.output[0]?.text).toBe(already.repeat(50));
   });
 
   it("skips log compaction when storage is unavailable, preserving the original block", async () => {

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
+- **Amended by:** ADR 0014 (lists of text blocks are eligible; more opt-in strategies)
 
 ## Context
 

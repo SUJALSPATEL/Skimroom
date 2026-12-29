@@ -1,0 +1,1192 @@
+{
+  "mode": "none",
+  "corpus": "skimroom-tuning-v1 + skimroom-tuning-v2",
+  "harnessCommit": "fe25edfc2b9b5765d61976c90464e0ee858f838f",
+  "harnessDirty": false,
+  "date": "2026-12-29",
+  "machine": "win32, 13th Gen Intel(R) Core(TM) i5-13420H, Node 24.16.0",
+  "tokenizer": "gpt-tokenizer 4.1.2, o200k_base (ESTIMATED tokens)",
+  "tool": { "name": "none" },
+  "facts": {},
+  "excluded": [],
+  "items": [
+    {
+      "id": "json/records-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 5618, "after": 5618 },
+      "serializedTokens": { "before": 6423, "after": 6423 },
+      "toolOutputTokens": { "before": 5317, "after": 5317 }
+    },
+    {
+      "id": "json/records-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 5633, "after": 5633 },
+      "serializedTokens": { "before": 5855, "after": 5855 },
+      "toolOutputTokens": { "before": 5332, "after": 5332 }
+    },
+    {
+      "id": "json/repeated-values-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3764, "after": 3764 },
+      "serializedTokens": { "before": 4513, "after": 4513 },
+      "toolOutputTokens": { "before": 3462, "after": 3462 }
+    },
+    {
+      "id": "json/repeated-values-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3442, "after": 3442 },
+      "serializedTokens": { "before": 3679, "after": 3679 },
+      "toolOutputTokens": { "before": 3140, "after": 3140 }
+    },
+    {
+      "id": "json/api-wrapper-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3602, "after": 3602 },
+      "serializedTokens": { "before": 4210, "after": 4210 },
+      "toolOutputTokens": { "before": 3301, "after": 3301 }
+    },
+    {
+      "id": "json/api-wrapper-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4004, "after": 4004 },
+      "serializedTokens": { "before": 4283, "after": 4283 },
+      "toolOutputTokens": { "before": 3703, "after": 3703 }
+    },
+    {
+      "id": "json/mixed-schemas-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4091, "after": 4091 },
+      "serializedTokens": { "before": 4730, "after": 4730 },
+      "toolOutputTokens": { "before": 3788, "after": 3788 }
+    },
+    {
+      "id": "json/mixed-schemas-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4202, "after": 4202 },
+      "serializedTokens": { "before": 4529, "after": 4529 },
+      "toolOutputTokens": { "before": 3899, "after": 3899 }
+    },
+    {
+      "id": "json/nested-config",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2108, "after": 2108 },
+      "serializedTokens": { "before": 2620, "after": 2620 },
+      "toolOutputTokens": { "before": 1812, "after": 1812 }
+    },
+    {
+      "id": "json/precise-numbers-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2727, "after": 2727 },
+      "serializedTokens": { "before": 3136, "after": 3136 },
+      "toolOutputTokens": { "before": 2423, "after": 2423 }
+    },
+    {
+      "id": "json/precise-numbers-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2874, "after": 2874 },
+      "serializedTokens": { "before": 3047, "after": 3047 },
+      "toolOutputTokens": { "before": 2570, "after": 2570 }
+    },
+    {
+      "id": "json/duplicate-keys",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2356, "after": 2356 },
+      "serializedTokens": { "before": 2671, "after": 2671 },
+      "toolOutputTokens": { "before": 2055, "after": 2055 }
+    },
+    {
+      "id": "json/ndjson",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4617, "after": 4617 },
+      "serializedTokens": { "before": 4837, "after": 4837 },
+      "toolOutputTokens": { "before": 4322, "after": 4322 }
+    },
+    {
+      "id": "json/database-rows",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4177, "after": 4177 },
+      "serializedTokens": { "before": 4844, "after": 4844 },
+      "toolOutputTokens": { "before": 3882, "after": 3882 }
+    },
+    {
+      "id": "json/small-tricky",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 671, "after": 671 },
+      "serializedTokens": { "before": 857, "after": 857 },
+      "toolOutputTokens": { "before": 370, "after": 370 }
+    },
+    {
+      "id": "json/records-large",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 19419, "after": 19419 },
+      "serializedTokens": { "before": 19873, "after": 19873 },
+      "toolOutputTokens": { "before": 19119, "after": 19119 }
+    },
+    {
+      "id": "json/database-rows-large",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 17818, "after": 17818 },
+      "serializedTokens": { "before": 20357, "after": 20357 },
+      "toolOutputTokens": { "before": 17522, "after": 17522 }
+    },
+    {
+      "id": "terminal/jest-pass",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1803, "after": 1803 },
+      "serializedTokens": { "before": 2019, "after": 2019 },
+      "toolOutputTokens": { "before": 1508, "after": 1508 }
+    },
+    {
+      "id": "terminal/jest-mixed",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1948, "after": 1948 },
+      "serializedTokens": { "before": 2183, "after": 2183 },
+      "toolOutputTokens": { "before": 1652, "after": 1652 }
+    },
+    {
+      "id": "terminal/vitest-ansi",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3339, "after": 3339 },
+      "serializedTokens": { "before": 4340, "after": 4340 },
+      "toolOutputTokens": { "before": 3043, "after": 3043 }
+    },
+    {
+      "id": "terminal/pytest-quiet",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1060, "after": 1060 },
+      "serializedTokens": { "before": 1255, "after": 1255 },
+      "toolOutputTokens": { "before": 764, "after": 764 }
+    },
+    {
+      "id": "terminal/pytest-verbose",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3374, "after": 3374 },
+      "serializedTokens": { "before": 3673, "after": 3673 },
+      "toolOutputTokens": { "before": 3078, "after": 3078 }
+    },
+    {
+      "id": "terminal/pytest-verbose-pass",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2519, "after": 2519 },
+      "serializedTokens": { "before": 2748, "after": 2748 },
+      "toolOutputTokens": { "before": 2222, "after": 2222 }
+    },
+    {
+      "id": "terminal/eslint-unix",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2794, "after": 2794 },
+      "serializedTokens": { "before": 2944, "after": 2944 },
+      "toolOutputTokens": { "before": 2498, "after": 2498 }
+    },
+    {
+      "id": "terminal/eslint-windows",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2146, "after": 2146 },
+      "serializedTokens": { "before": 2392, "after": 2392 },
+      "toolOutputTokens": { "before": 1850, "after": 1850 }
+    },
+    {
+      "id": "terminal/tsc-unix",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2089, "after": 2089 },
+      "serializedTokens": { "before": 2339, "after": 2339 },
+      "toolOutputTokens": { "before": 1792, "after": 1792 }
+    },
+    {
+      "id": "terminal/tsc-windows",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1692, "after": 1692 },
+      "serializedTokens": { "before": 1920, "after": 1920 },
+      "toolOutputTokens": { "before": 1395, "after": 1395 }
+    },
+    {
+      "id": "terminal/cargo-test",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1657, "after": 1657 },
+      "serializedTokens": { "before": 1888, "after": 1888 },
+      "toolOutputTokens": { "before": 1362, "after": 1362 }
+    },
+    {
+      "id": "terminal/go-test",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3546, "after": 3546 },
+      "serializedTokens": { "before": 3815, "after": 3815 },
+      "toolOutputTokens": { "before": 3252, "after": 3252 }
+    },
+    {
+      "id": "terminal/vite-build",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1884, "after": 1884 },
+      "serializedTokens": { "before": 2076, "after": 2076 },
+      "toolOutputTokens": { "before": 1589, "after": 1589 }
+    },
+    {
+      "id": "terminal/npm-install",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2504, "after": 2504 },
+      "serializedTokens": { "before": 2690, "after": 2690 },
+      "toolOutputTokens": { "before": 2210, "after": 2210 }
+    },
+    {
+      "id": "terminal/pip-install",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2724, "after": 2724 },
+      "serializedTokens": { "before": 2963, "after": 2963 },
+      "toolOutputTokens": { "before": 2429, "after": 2429 }
+    },
+    {
+      "id": "terminal/docker-build",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2266, "after": 2266 },
+      "serializedTokens": { "before": 2522, "after": 2522 },
+      "toolOutputTokens": { "before": 1972, "after": 1972 }
+    },
+    {
+      "id": "terminal/status-polling",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2351, "after": 2351 },
+      "serializedTokens": { "before": 2546, "after": 2546 },
+      "toolOutputTokens": { "before": 2055, "after": 2055 }
+    },
+    {
+      "id": "terminal/identical-runs",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2009, "after": 2009 },
+      "serializedTokens": { "before": 2138, "after": 2138 },
+      "toolOutputTokens": { "before": 1712, "after": 1712 }
+    },
+    {
+      "id": "terminal/server-log",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4011, "after": 4011 },
+      "serializedTokens": { "before": 4148, "after": 4148 },
+      "toolOutputTokens": { "before": 3717, "after": 3717 }
+    },
+    {
+      "id": "terminal/server-log-errors",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3271, "after": 3271 },
+      "serializedTokens": { "before": 3438, "after": 3438 },
+      "toolOutputTokens": { "before": 2976, "after": 2976 }
+    },
+    {
+      "id": "terminal/small-make-error",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 538, "after": 538 },
+      "serializedTokens": { "before": 680, "after": 680 },
+      "toolOutputTokens": { "before": 241, "after": 241 }
+    },
+    {
+      "id": "terminal/small-git-status",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 473, "after": 473 },
+      "serializedTokens": { "before": 629, "after": 629 },
+      "toolOutputTokens": { "before": 176, "after": 176 }
+    },
+    {
+      "id": "terminal/small-query-plan",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 671, "after": 671 },
+      "serializedTokens": { "before": 811, "after": 811 },
+      "toolOutputTokens": { "before": 375, "after": 375 }
+    },
+    {
+      "id": "terminal/pytest-verbose-large",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 10968, "after": 10968 },
+      "serializedTokens": { "before": 11598, "after": 11598 },
+      "toolOutputTokens": { "before": 10671, "after": 10671 }
+    },
+    {
+      "id": "terminal/server-log-large",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 14593, "after": 14593 },
+      "serializedTokens": { "before": 14726, "after": 14726 },
+      "toolOutputTokens": { "before": 14298, "after": 14298 }
+    },
+    {
+      "id": "coding/read-typescript",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3294, "after": 3294 },
+      "serializedTokens": { "before": 4002, "after": 4002 },
+      "toolOutputTokens": { "before": 2998, "after": 2998 }
+    },
+    {
+      "id": "coding/read-python",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2586, "after": 2586 },
+      "serializedTokens": { "before": 3120, "after": 3120 },
+      "toolOutputTokens": { "before": 2291, "after": 2291 }
+    },
+    {
+      "id": "coding/read-go",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2318, "after": 2318 },
+      "serializedTokens": { "before": 3046, "after": 3046 },
+      "toolOutputTokens": { "before": 2023, "after": 2023 }
+    },
+    {
+      "id": "coding/read-typescript-range",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 965, "after": 965 },
+      "serializedTokens": { "before": 1212, "after": 1212 },
+      "toolOutputTokens": { "before": 668, "after": 668 }
+    },
+    {
+      "id": "coding/source-plain",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1821, "after": 1821 },
+      "serializedTokens": { "before": 2226, "after": 2226 },
+      "toolOutputTokens": { "before": 1526, "after": 1526 }
+    },
+    {
+      "id": "coding/git-diff-large",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4294, "after": 4294 },
+      "serializedTokens": { "before": 4934, "after": 4934 },
+      "toolOutputTokens": { "before": 3998, "after": 3998 }
+    },
+    {
+      "id": "coding/git-diff-python",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2052, "after": 2052 },
+      "serializedTokens": { "before": 2371, "after": 2371 },
+      "toolOutputTokens": { "before": 1756, "after": 1756 }
+    },
+    {
+      "id": "coding/git-log-stat",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2855, "after": 2855 },
+      "serializedTokens": { "before": 3178, "after": 3178 },
+      "toolOutputTokens": { "before": 2560, "after": 2560 }
+    },
+    {
+      "id": "coding/node-trace",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1304, "after": 1304 },
+      "serializedTokens": { "before": 1474, "after": 1474 },
+      "toolOutputTokens": { "before": 1009, "after": 1009 }
+    },
+    {
+      "id": "coding/python-trace",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1052, "after": 1052 },
+      "serializedTokens": { "before": 1237, "after": 1237 },
+      "toolOutputTokens": { "before": 757, "after": 757 }
+    },
+    {
+      "id": "coding/rustc-output",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1433, "after": 1433 },
+      "serializedTokens": { "before": 1668, "after": 1668 },
+      "toolOutputTokens": { "before": 1137, "after": 1137 }
+    },
+    {
+      "id": "coding/review-findings",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1066, "after": 1066 },
+      "serializedTokens": { "before": 1257, "after": 1257 },
+      "toolOutputTokens": { "before": 770, "after": 770 }
+    },
+    {
+      "id": "coding/small-prose-notes",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 492, "after": 492 },
+      "serializedTokens": { "before": 630, "after": 630 },
+      "toolOutputTokens": { "before": 193, "after": 193 }
+    },
+    {
+      "id": "search/ripgrep-many-files",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2161, "after": 2161 },
+      "serializedTokens": { "before": 2434, "after": 2434 },
+      "toolOutputTokens": { "before": 1865, "after": 1865 }
+    },
+    {
+      "id": "search/ripgrep-many-hits",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2266, "after": 2266 },
+      "serializedTokens": { "before": 2555, "after": 2555 },
+      "toolOutputTokens": { "before": 1969, "after": 1969 }
+    },
+    {
+      "id": "search/ripgrep-windows",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2146, "after": 2146 },
+      "serializedTokens": { "before": 2430, "after": 2430 },
+      "toolOutputTokens": { "before": 1850, "after": 1850 }
+    },
+    {
+      "id": "search/ripgrep-context",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3006, "after": 3006 },
+      "serializedTokens": { "before": 3408, "after": 3408 },
+      "toolOutputTokens": { "before": 2711, "after": 2711 }
+    },
+    {
+      "id": "search/file-list",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1794, "after": 1794 },
+      "serializedTokens": { "before": 1933, "after": 1933 },
+      "toolOutputTokens": { "before": 1501, "after": 1501 }
+    },
+    {
+      "id": "search/long-listing",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2145, "after": 2145 },
+      "serializedTokens": { "before": 2284, "after": 2284 },
+      "toolOutputTokens": { "before": 1849, "after": 1849 }
+    },
+    {
+      "id": "search/structured-hits-pretty",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2388, "after": 2388 },
+      "serializedTokens": { "before": 2829, "after": 2829 },
+      "toolOutputTokens": { "before": 2091, "after": 2091 }
+    },
+    {
+      "id": "search/structured-hits-minified",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2534, "after": 2534 },
+      "serializedTokens": { "before": 2811, "after": 2811 },
+      "toolOutputTokens": { "before": 2237, "after": 2237 }
+    },
+    {
+      "id": "search/web-results",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1337, "after": 1337 },
+      "serializedTokens": { "before": 1496, "after": 1496 },
+      "toolOutputTokens": { "before": 1038, "after": 1038 }
+    },
+    {
+      "id": "search/ripgrep-large",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 12233, "after": 12233 },
+      "serializedTokens": { "before": 13310, "after": 13310 },
+      "toolOutputTokens": { "before": 11938, "after": 11938 }
+    },
+    {
+      "id": "shapes/json-logs-repeats-anthropic",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 13818, "after": 13818 },
+      "serializedTokens": { "before": 15297, "after": 15297 },
+      "toolOutputTokens": { "before": 13449, "after": 13449 }
+    },
+    {
+      "id": "shapes/json-logs-unique-anthropic",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 8657, "after": 8657 },
+      "serializedTokens": { "before": 9597, "after": 9597 },
+      "toolOutputTokens": { "before": 8310, "after": 8310 }
+    },
+    {
+      "id": "shapes/json-logs-repeats-openai",
+      "category": "shapes",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 14034, "after": 14034 },
+      "serializedTokens": { "before": 15431, "after": 15431 },
+      "toolOutputTokens": { "before": 13636, "after": 13636 }
+    },
+    {
+      "id": "shapes/json-logs-unique-openai",
+      "category": "shapes",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 9111, "after": 9111 },
+      "serializedTokens": { "before": 9992, "after": 9992 },
+      "toolOutputTokens": { "before": 8735, "after": 8735 }
+    },
+    {
+      "id": "shapes/json-logs-repeats-gemini",
+      "category": "shapes",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 14017, "after": 14017 },
+      "serializedTokens": { "before": 15220, "after": 15220 },
+      "toolOutputTokens": { "before": 13648, "after": 13648 }
+    },
+    {
+      "id": "shapes/json-logs-unique-gemini",
+      "category": "shapes",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 8869, "after": 8869 },
+      "serializedTokens": { "before": 9608, "after": 9608 },
+      "toolOutputTokens": { "before": 8522, "after": 8522 }
+    },
+    {
+      "id": "shapes/anthropic-multi-block",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4785, "after": 4785 },
+      "serializedTokens": { "before": 5469, "after": 5469 },
+      "toolOutputTokens": { "before": 4480, "after": 4480 }
+    },
+    {
+      "id": "shapes/anthropic-parallel-repeats",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 4220, "after": 4220 },
+      "serializedTokens": { "before": 5227, "after": 5227 },
+      "toolOutputTokens": { "before": 3903, "after": 3903 }
+    },
+    {
+      "id": "shapes/openai-custom-tool",
+      "category": "shapes",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 6641, "after": 6641 },
+      "serializedTokens": { "before": 7666, "after": 7666 },
+      "toolOutputTokens": { "before": 6521, "after": 6521 }
+    },
+    {
+      "id": "shapes/openai-custom-tool-repeats",
+      "category": "shapes",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 5180, "after": 5180 },
+      "serializedTokens": { "before": 6382, "after": 6382 },
+      "toolOutputTokens": { "before": 5059, "after": 5059 }
+    },
+    {
+      "id": "shapes/mcp-list-text",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4235, "after": 4235 },
+      "serializedTokens": { "before": 5002, "after": 5002 },
+      "toolOutputTokens": { "before": 3934, "after": 3934 }
+    },
+    {
+      "id": "shapes/anthropic-mixed-media",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4700, "after": 4700 },
+      "serializedTokens": { "before": 7355, "after": 7355 },
+      "toolOutputTokens": { "before": 4393, "after": 4393 }
+    },
+    {
+      "id": "shapes/openai-mixed-media",
+      "category": "shapes",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3031, "after": 3031 },
+      "serializedTokens": { "before": 5462, "after": 5462 },
+      "toolOutputTokens": { "before": 2695, "after": 2695 }
+    },
+    {
+      "id": "shapes/anthropic-failed-result",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2098, "after": 2098 },
+      "serializedTokens": { "before": 2413, "after": 2413 },
+      "toolOutputTokens": { "before": 1792, "after": 1792 }
+    },
+    {
+      "id": "shapes/gemini-code-and-search",
+      "category": "shapes",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 5314, "after": 5314 },
+      "serializedTokens": { "before": 5971, "after": 5971 },
+      "toolOutputTokens": { "before": 5000, "after": 5000 }
+    },
+    {
+      "id": "sessions/coding-5-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 21359, "after": 21359 },
+      "serializedTokens": { "before": 24953, "after": 24953 },
+      "toolOutputTokens": { "before": 16821, "after": 16821 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 6211,
+          "cacheRead": 15148,
+          "costUsd": 0.018557
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 6211,
+          "cacheRead": 15148,
+          "costUsd": 0.018557
+        },
+        "steps": [
+          [0, 2173, 0, 0.005432],
+          [0, 1129, 2173, 0.003257],
+          [0, 1500, 3302, 0.00441],
+          [0, 69, 4802, 0.001133],
+          [0, 1340, 4871, 0.004324]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-15-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 155986, "after": 155986 },
+      "serializedTokens": { "before": 186267, "after": 186267 },
+      "toolOutputTokens": { "before": 140259, "after": 140259 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 21187,
+          "cacheRead": 134799,
+          "costUsd": 0.079927
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 21187,
+          "cacheRead": 134799,
+          "costUsd": 0.079927
+        },
+        "steps": [
+          [0, 1850, 0, 0.004625],
+          [0, 1032, 1850, 0.00295],
+          [0, 1635, 2882, 0.004664],
+          [0, 73, 4517, 0.001086],
+          [0, 1017, 4590, 0.003461],
+          [0, 3022, 5607, 0.008676],
+          [0, 1446, 8629, 0.005341],
+          [0, 749, 10075, 0.003887],
+          [0, 591, 10824, 0.003642],
+          [0, 65, 11415, 0.002446],
+          [0, 1766, 11480, 0.006711],
+          [0, 1635, 13246, 0.006737],
+          [0, 1017, 14881, 0.005519],
+          [0, 3007, 15898, 0.010697],
+          [0, 2282, 18905, 0.009486]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-5-openai",
+      "category": "sessions",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 20828, "after": 20828 },
+      "serializedTokens": { "before": 24711, "after": 24711 },
+      "toolOutputTokens": { "before": 17240, "after": 17240 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 6206,
+          "cacheRead": 14622,
+          "costUsd": 0.018439
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 6206,
+          "cacheRead": 14622,
+          "costUsd": 0.018439
+        },
+        "steps": [
+          [0, 1961, 0, 0.004902],
+          [0, 1088, 1961, 0.003112],
+          [0, 1712, 3049, 0.00489],
+          [0, 90, 4761, 0.001177],
+          [0, 1355, 4851, 0.004358]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-15-openai",
+      "category": "sessions",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 166962, "after": 166962 },
+      "serializedTokens": { "before": 199206, "after": 199206 },
+      "toolOutputTokens": { "before": 153297, "after": 153297 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 22157,
+          "cacheRead": 144805,
+          "costUsd": 0.084353
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 22157,
+          "cacheRead": 144805,
+          "costUsd": 0.084353
+        },
+        "steps": [
+          [0, 1852, 0, 0.00463],
+          [0, 1120, 1852, 0.00317],
+          [0, 1730, 2972, 0.004919],
+          [0, 92, 4702, 0.00117],
+          [0, 1246, 4794, 0.004074],
+          [0, 3171, 6040, 0.009135],
+          [0, 1420, 9211, 0.005392],
+          [0, 918, 10631, 0.004421],
+          [0, 632, 11549, 0.00389],
+          [0, 82, 12181, 0.002641],
+          [0, 2204, 12263, 0.007963],
+          [0, 1737, 14467, 0.007236],
+          [0, 1246, 16204, 0.006356],
+          [0, 3039, 17450, 0.011088],
+          [0, 1668, 20489, 0.008268]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-5-gemini",
+      "category": "sessions",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 16493, "after": 16493 },
+      "serializedTokens": { "before": 18857, "after": 18857 },
+      "toolOutputTokens": { "before": 11966, "after": 11966 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 4595,
+          "cacheRead": 11898,
+          "costUsd": 0.013867
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 4595,
+          "cacheRead": 11898,
+          "costUsd": 0.013867
+        },
+        "steps": [
+          [0, 1336, 0, 0.00334],
+          [0, 1109, 1336, 0.00304],
+          [0, 1580, 2445, 0.004439],
+          [0, 67, 4025, 0.000972],
+          [0, 503, 4092, 0.002076]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-15-gemini",
+      "category": "sessions",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 136990, "after": 136990 },
+      "serializedTokens": { "before": 156915, "after": 156915 },
+      "toolOutputTokens": { "before": 121338, "after": 121338 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 18656,
+          "cacheRead": 118334,
+          "costUsd": 0.070307
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 18656,
+          "cacheRead": 118334,
+          "costUsd": 0.070307
+        },
+        "steps": [
+          [0, 1359, 0, 0.003397],
+          [0, 1106, 1359, 0.003037],
+          [0, 1466, 2465, 0.004158],
+          [0, 73, 3931, 0.000969],
+          [0, 526, 4004, 0.002116],
+          [0, 2641, 4530, 0.007509],
+          [0, 1496, 7171, 0.005174],
+          [0, 681, 8667, 0.003436],
+          [0, 744, 9348, 0.00373],
+          [0, 61, 10092, 0.002171],
+          [0, 1842, 10153, 0.006636],
+          [0, 1473, 11995, 0.006082],
+          [0, 526, 13468, 0.004009],
+          [0, 3163, 13994, 0.010706],
+          [0, 1499, 17157, 0.007179]
+        ]
+      }
+    },
+    {
+      "id": "sessions/operations-5-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 55975, "after": 55975 },
+      "serializedTokens": { "before": 62266, "after": 62266 },
+      "toolOutputTokens": { "before": 51456, "after": 51456 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 17981,
+          "cacheRead": 37994,
+          "costUsd": 0.052551
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 17981,
+          "cacheRead": 37994,
+          "costUsd": 0.052551
+        },
+        "steps": [
+          [0, 5206, 0, 0.013015],
+          [0, 3394, 5206, 0.009526],
+          [0, 1985, 8600, 0.006683],
+          [0, 3018, 10585, 0.009662],
+          [0, 4378, 13603, 0.013666]
+        ]
+      }
+    },
+    {
+      "id": "sessions/operations-15-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 405019, "after": 405019 },
+      "serializedTokens": { "before": 444482, "after": 444482 },
+      "toolOutputTokens": { "before": 389942, "after": 389942 },
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 48289,
+          "cacheRead": 356730,
+          "costUsd": 0.192069
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 48289,
+          "cacheRead": 356730,
+          "costUsd": 0.192069
+        },
+        "steps": [
+          [0, 5228, 0, 0.01307],
+          [0, 3412, 5228, 0.009576],
+          [0, 2159, 8640, 0.007125],
+          [0, 3024, 10799, 0.00972],
+          [0, 4400, 13823, 0.013765],
+          [0, 3561, 18223, 0.012547],
+          [0, 3079, 21784, 0.012054],
+          [0, 780, 24863, 0.006923],
+          [0, 5396, 25643, 0.018619],
+          [0, 2058, 31039, 0.011353],
+          [0, 3024, 33097, 0.014179],
+          [0, 3016, 36121, 0.014764],
+          [0, 2830, 39137, 0.014902],
+          [0, 4399, 41967, 0.019391],
+          [0, 1923, 46366, 0.014081]
+        ]
+      }
+    },
+    {
+      "id": "terminal/cargo-test@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1659, "after": 1659 },
+      "serializedTokens": { "before": 1890, "after": 1890 },
+      "toolOutputTokens": { "before": 1362, "after": 1362 }
+    },
+    {
+      "id": "terminal/jest-pass@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1809, "after": 1809 },
+      "serializedTokens": { "before": 2025, "after": 2025 },
+      "toolOutputTokens": { "before": 1512, "after": 1512 }
+    },
+    {
+      "id": "terminal/jest-mixed@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1954, "after": 1954 },
+      "serializedTokens": { "before": 2189, "after": 2189 },
+      "toolOutputTokens": { "before": 1656, "after": 1656 }
+    },
+    {
+      "id": "terminal/pytest-quiet@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1066, "after": 1066 },
+      "serializedTokens": { "before": 1261, "after": 1261 },
+      "toolOutputTokens": { "before": 768, "after": 768 }
+    },
+    {
+      "id": "terminal/pytest-verbose-large@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 10974, "after": 10974 },
+      "serializedTokens": { "before": 11604, "after": 11604 },
+      "toolOutputTokens": { "before": 10675, "after": 10675 }
+    },
+    {
+      "id": "coding/read-typescript-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2751, "after": 2751 },
+      "serializedTokens": { "before": 3459, "after": 3459 },
+      "toolOutputTokens": { "before": 2450, "after": 2450 }
+    },
+    {
+      "id": "coding/read-python-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2179, "after": 2179 },
+      "serializedTokens": { "before": 2713, "after": 2713 },
+      "toolOutputTokens": { "before": 1879, "after": 1879 }
+    },
+    {
+      "id": "coding/read-go-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1915, "after": 1915 },
+      "serializedTokens": { "before": 2643, "after": 2643 },
+      "toolOutputTokens": { "before": 1615, "after": 1615 }
+    },
+    {
+      "id": "coding/read-typescript-range-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 850, "after": 850 },
+      "serializedTokens": { "before": 1097, "after": 1097 },
+      "toolOutputTokens": { "before": 548, "after": 548 }
+    }
+  ]
+}

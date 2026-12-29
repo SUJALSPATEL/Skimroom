@@ -1,0 +1,14 @@
+[
+  {"id": 1, "qty": 10, "price": 1.10, "note": "comma, \"quote\" and | pipe"},
+  {"id": 2, "qty": 10.0, "price": 1.1, "note": "tab\tand\nnewline"},
+  {"id": 3, "qty": 1e1, "price": 1.100, "note": ""},
+  {"id": 4, "qty": -0, "price": 0.1e+1, "note": null},
+  {"id": 5, "qty": 12345678901234567890, "price": 1.1, "note": "caf\u00e9 vs café"},
+  {"id": 6, "price": 1.1, "note": "qty is absent here"},
+  {"id": "7", "qty": "10", "price": 1.1, "note": "strings that look like numbers"},
+  {"id": 8, "qty": null, "price": 1.1, "note": "true"},
+  {"id": 9, "qty": true, "price": 1.1, "note": "[1,2,3]"},
+  {"id": 10, "qty": {}, "price": [], "note": "  leading and trailing  "},
+  {"id": 10, "qty": 3, "price": 1.1, "note": "same id twice", "id": 11},
+  {"": "empty key", "id": 12, "qty": 3, "price": 1.1, "note": "—"}
+]

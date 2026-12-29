@@ -19,7 +19,11 @@
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { ProxyRequestRecord, ProxyTransformationRecord } from "../proxy/types.js";
+import type {
+  ProxyRequestRecord,
+  ProxyTransformationRecord,
+  ToolResultTransformationStrategy,
+} from "../proxy/types.js";
 
 /** Journal file name, written as a sibling of the durable store's index.json. */
 export const DASHBOARD_EVENTS_FILE = "dashboard-events.jsonl";
@@ -49,7 +53,7 @@ export interface DashboardEvent {
   readonly responseBytes: number;
   readonly optimizationMode: ProxyRequestRecord["optimizationMode"];
   readonly outcome: DashboardEventOutcome;
-  readonly strategy?: "json-compaction" | "log-compaction";
+  readonly strategy?: ToolResultTransformationStrategy;
   readonly bytesSaved?: number;
   readonly skipReason?: string;
   readonly errorCategory?: string;
@@ -59,7 +63,7 @@ interface TransformationSummary {
   readonly optimized: number;
   readonly skipped: number;
   readonly bytesSaved: number;
-  readonly strategy: "json-compaction" | "log-compaction" | undefined;
+  readonly strategy: ToolResultTransformationStrategy | undefined;
   readonly skipReason: string | undefined;
 }
 
@@ -81,7 +85,7 @@ function summarizeTransformation(
       : record.kind === "function-outputs"
         ? record.optimizedFunctionOutputs + (record.optimizedCustomToolOutputs ?? 0)
         : record.optimizedFunctionResponses;
-  let strategy: "json-compaction" | "log-compaction" | undefined;
+  let strategy: ToolResultTransformationStrategy | undefined;
   let skipReason: string | undefined;
   let skipped = 0;
   for (const outcome of record.outcomes) {

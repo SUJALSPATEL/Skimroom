@@ -1,4 +1,5 @@
 import type { ProviderErrorCategory } from "../providers/provider.js";
+import type { ToolResultStrategyName } from "./transformation-types.js";
 
 /**
  * Proxy operating mode.
@@ -39,7 +40,7 @@ export interface ProxyAddress {
 }
 
 /** Live strategies that can be selected for tool-result content. */
-export type ToolResultTransformationStrategy = "json-compaction" | "log-compaction";
+export type ToolResultTransformationStrategy = ToolResultStrategyName;
 
 /** Why an eligible tool-result block was left unchanged. */
 export type ToolResultSkipReason =
@@ -63,6 +64,8 @@ export type ToolResultSkipReason =
 export interface ToolResultOutcomeRecord {
   readonly messageIndex: number;
   readonly blockIndex: number;
+  /** Position of the text block when the result's `content` is an array. */
+  readonly contentIndex?: number;
   readonly status: "optimized" | "skipped";
   readonly strategy?: ToolResultTransformationStrategy;
   readonly originalBytes: number;
@@ -75,17 +78,23 @@ export interface ToolResultOutcomeRecord {
   readonly retrievalReferenceAvailable?: boolean;
 }
 
-/** Bounded counts of tool-result blocks that were structurally ineligible. */
+/**
+ * Bounded counts of tool results, or of single text blocks inside an array
+ * `content`, that were structurally ineligible.
+ */
 export interface IneligibleToolResultCounts {
   /** Blocks with `is_error: true` (failed tool results). */
   readonly failed: number;
-  /** Blocks whose `content` is an array of content blocks or absent. */
+  /** Results with no text: `content` is absent, empty, or has no text block. */
   readonly nonStringContent: number;
-  /** Blocks with unexpected field types that were left untouched. */
+  /**
+   * Results with an unexpected field type or a content block of unknown shape,
+   * text blocks with citations or unknown fields, and unclassifiable text.
+   */
   readonly unsupported: number;
   /** Eligible strings shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Strings that already contain a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
 }
 
@@ -93,11 +102,11 @@ export interface IneligibleToolResultCounts {
  * Bounded counts of OpenAI Responses `function_call_output` items that were
  * structurally ineligible for optimization. Tracked separately from
  * `IneligibleToolResultCounts` because Responses API items have no `is_error`
- * flag and can carry an array-valued `output` (image/file content), which
- * must always be left unchanged rather than treated as an unsupported shape.
+ * flag and can carry an array-valued `output`, of which only arrays made up
+ * entirely of `input_text` blocks are eligible.
  */
 export interface IneligibleFunctionOutputCounts {
-  /** Items whose `output` is an array of content items (image/file/etc.). */
+  /** Items whose `output` array is empty or has a block other than `input_text`. */
   readonly arrayOutput: number;
   /** Items with no `output` field at all. */
   readonly missingOutput: number;
@@ -107,12 +116,13 @@ export interface IneligibleFunctionOutputCounts {
   readonly unsupported: number;
   /** Eligible strings shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Strings that already contain a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
 }
 
 /**
- * Content-free outcome for one eligible `function_call_output` item.
+ * Content-free outcome for one eligible `function_call_output` string: the
+ * item's `output`, or one block of an array-valued `output`.
  *
  * `itemIndex` identifies the item's position in the request's `input` array
  * without revealing content. `retrievalReferenceAvailable` is true only when
@@ -121,6 +131,8 @@ export interface IneligibleFunctionOutputCounts {
  */
 export interface FunctionOutputOutcomeRecord {
   readonly itemIndex: number;
+  /** Position of the `input_text` block when the item's `output` is an array. */
+  readonly contentIndex?: number;
   readonly status: "optimized" | "skipped";
   readonly strategy?: ToolResultTransformationStrategy;
   readonly originalBytes: number;
@@ -156,7 +168,7 @@ export interface IneligibleCustomToolOutputCounts {
   readonly malformedBlocks: number;
   /** Eligible `input_text` blocks shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Blocks whose text already contains a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
   /** Blocks with text content that is unsupported or unclassifiable. */
   readonly unsupported: number;
@@ -184,21 +196,23 @@ export interface CustomToolOutputOutcomeRecord {
 }
 
 /**
- * Bounded counts of Gemini `functionResponse.response.output` parts that were
- * structurally ineligible for optimization. Tracked separately because Gemini
- * nests the output a level deeper (`parts[].functionResponse.response.output`)
- * and `response` may carry other fields or a non-string `output`.
+ * Bounded counts of Gemini `functionResponse` parts, or of single text blocks
+ * inside them, that were structurally ineligible for optimization. Tracked
+ * separately because Gemini nests the output a level deeper
+ * (`parts[].functionResponse.response`) and `response` has no fixed shape.
  */
 export interface IneligibleFunctionResponseCounts {
-  /** `functionResponse.response` present but with no `output` field. */
+  /** Failed responses (`error` or `isError: true`); present only when any exist. */
+  readonly failed?: number;
+  /** `functionResponse.response` present but with no `output` or `content` list. */
   readonly missingOutput: number;
-  /** `output` present but not a plain string (structured/multimodal data). */
+  /** `output` is not a plain string, or `content` has no text block. */
   readonly nonStringOutput: number;
-  /** String outputs with an unsupported or unclassifiable content shape. */
+  /** Blocks or lists of unknown shape, and unclassifiable text. */
   readonly unsupported: number;
   /** Eligible strings shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Strings that already contain a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
 }
 
@@ -206,11 +220,16 @@ export interface IneligibleFunctionResponseCounts {
  * Content-free outcome for one eligible Gemini `functionResponse` part.
  *
  * `contentIndex`/`partIndex` identify the part's position within the
- * request's `contents` array without revealing content.
+ * request's `contents` array without revealing content. `contentIndex` is the
+ * position in `contents`, not in a response's own `content` list.
  */
 export interface FunctionResponseOutcomeRecord {
   readonly contentIndex: number;
   readonly partIndex: number;
+  /** List holding the text, when it is not the `response.output` string. */
+  readonly blockList?: "content" | "parts";
+  /** Position of the text within `blockList`. */
+  readonly blockIndex?: number;
   readonly status: "optimized" | "skipped";
   readonly strategy?: ToolResultTransformationStrategy;
   readonly originalBytes: number;

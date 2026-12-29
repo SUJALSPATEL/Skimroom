@@ -1,0 +1,16 @@
+make[1]: Entering directory '/work/gate-firmware'
+  CC      build/main.o
+  CC      build/uart.o
+src/uart.c: In function 'uart_flush':
+src/uart.c:118:23: warning: comparison of integer expressions of different signedness: 'int' and 'size_t' {aka 'unsigned int'} [-Wsign-compare]
+  118 |     for (int i = 0; i < pending; i++) {
+      |                       ^
+  CC      build/barrier.o
+src/barrier.c:64:5: error: implicit declaration of function 'barrier_raise' [-Wimplicit-function-declaration]
+   64 |     barrier_raise(gate, TIMEOUT_MS);
+      |     ^~~~~~~~~~~~~
+src/barrier.c:71:12: note: each undeclared identifier is reported only once for each function it appears in
+make[1]: *** [Makefile:42: build/barrier.o] Error 1
+make[1]: Leaving directory '/work/gate-firmware'
+make: *** [Makefile:9: all] Error 2
+Command exited with code 2

@@ -12,9 +12,13 @@ import {
   isToolResultStrategyName,
   transformationStrategyLabel,
 } from "./proxy/transformation.js";
-import type {
-  ResolvedToolResultConfig,
-  ToolResultStrategyName,
+import {
+  DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
+  OPT_IN_TOOL_RESULT_STRATEGY_NAMES,
+  strategyRequiresStorage,
+  TOOL_RESULT_STRATEGY_NAMES,
+  type ResolvedToolResultConfig,
+  type ToolResultStrategyName,
 } from "./proxy/transformation-types.js";
 import type { ProxyStatus } from "./proxy/types.js";
 import { DurableContentStore } from "./storage/durable-content-store.js";
@@ -87,9 +91,10 @@ Options:
   --optimize-tool-results Enable opt-in live optimization of eligible Anthropic
                           tool-result string content before forwarding
   --tool-result-strategies <list>
-                          Comma-separated strategies for live tool-result
-                          optimization: json-compaction,log-compaction
-                          (default both)
+                          Comma-separated strategies to use. Default:
+                          ${DEFAULT_TOOL_RESULT_STRATEGY_NAMES.join(",")}
+                          Opt-in (experimental):
+                          ${OPT_IN_TOOL_RESULT_STRATEGY_NAMES.join(",") || "(none)"}
   --tool-result-min-bytes <n>
                           Minimum tool-result size in bytes to consider
   --tool-result-min-savings-bytes <n>
@@ -98,7 +103,7 @@ Options:
                           Minimum fraction [0,1) of original bytes saved
   --storage-dir <absolute-path>
                           Durable content directory shared with the MCP server;
-                          required for reversible log compaction
+                          required for reversible strategies
   --url <loopback-url>    Proxy origin for status (default http://127.0.0.1:8787)
 
 Environment:
@@ -290,7 +295,7 @@ function parseStrategies(
     if (!isToolResultStrategyName(entry)) {
       return {
         ok: false,
-        error: `Unknown tool-result strategy "${entry}". Supported: json-compaction, log-compaction`,
+        error: `Unknown tool-result strategy "${entry}". Supported: ${TOOL_RESULT_STRATEGY_NAMES.join(", ")}`,
       };
     }
     if (!strategies.includes(entry)) {
@@ -550,9 +555,9 @@ async function runProxyStart(
           "string"
           ? ` at ${(transformationConfig.storage as { directory: string }).directory}`
           : "";
-      if (transformationConfig.strategies.includes("log-compaction")) {
+      if (transformationConfig.strategies.some(strategyRequiresStorage)) {
         io.writeError(
-          `Reversible log compaction retains originals in durable storage${storageDirectory}.\n` +
+          `Reversible optimization retains originals in durable storage${storageDirectory}.\n` +
             "Retrieval requires the Skimroom MCP server to be registered with this same " +
             "storage directory (SKIMROOM_STORAGE_DIR or --storage-dir). The proxy cannot " +
             "verify whether your agent has the MCP server connected; if it is not connected, " +
@@ -564,9 +569,9 @@ async function runProxyStart(
             "server to be registered with the same storage directory.\n",
         );
       }
-    } else if (transformationConfig.strategies.includes("log-compaction")) {
+    } else if (transformationConfig.strategies.some(strategyRequiresStorage)) {
       io.writeError(
-        "No durable storage directory configured: reversible log compaction is skipped. " +
+        "No durable storage directory configured: reversible optimization is skipped. " +
           "Pass --storage-dir <absolute-path> or set SKIMROOM_STORAGE_DIR to the same " +
           "directory used by the Skimroom MCP server.\n",
       );

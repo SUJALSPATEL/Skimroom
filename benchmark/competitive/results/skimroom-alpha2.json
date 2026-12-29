@@ -1,0 +1,1337 @@
+{
+  "mode": "skimroom-alpha2",
+  "corpus": "skimroom-tuning-v1 + skimroom-tuning-v2",
+  "harnessCommit": "fe25edfc2b9b5765d61976c90464e0ee858f838f",
+  "harnessDirty": false,
+  "date": "2026-12-29",
+  "machine": "win32, 13th Gen Intel(R) Core(TM) i5-13420H, Node 24.16.0",
+  "tokenizer": "gpt-tokenizer 4.1.2, o200k_base (ESTIMATED tokens)",
+  "tool": {
+    "name": "skimroom",
+    "version": "0.1.0-alpha.2",
+    "installedBytes": {
+      "dist": 0,
+      "productionDependencies": 24520569,
+      "note": "dist is 0 when this checkout was not built"
+    }
+  },
+  "facts": {
+    "strategies": ["json-compaction", "log-compaction"],
+    "missingStrategies": [],
+    "options": {},
+    "resolvedOptions": [
+      "strategies",
+      "minInputBytes",
+      "minSavingsBytes",
+      "minSavingsRatio"
+    ],
+    "latencyMeasures": "in-process transform() call, without a network hop",
+    "peakRssBytes": 109711360,
+    "rssBeforeFirstRequestBytes": 73736192,
+    "retainedOriginalsBytes": 14935
+  },
+  "excluded": [],
+  "items": [
+    {
+      "id": "json/records-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 5618, "after": 4128 },
+      "serializedTokens": { "before": 6423, "after": 4324 },
+      "toolOutputTokens": { "before": 5317, "after": 3827 },
+      "latencyMs": 4.6547999999999945,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 5317, "after": 3827 } }
+    },
+    {
+      "id": "json/records-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 5633, "after": 5633 },
+      "serializedTokens": { "before": 5855, "after": 5855 },
+      "toolOutputTokens": { "before": 5332, "after": 5332 },
+      "latencyMs": 0.7845999999999549
+    },
+    {
+      "id": "json/repeated-values-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3764, "after": 2390 },
+      "serializedTokens": { "before": 4513, "after": 2589 },
+      "toolOutputTokens": { "before": 3462, "after": 2088 },
+      "latencyMs": 1.2801000000000045,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 3462, "after": 2088 } }
+    },
+    {
+      "id": "json/repeated-values-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3442, "after": 3442 },
+      "serializedTokens": { "before": 3679, "after": 3679 },
+      "toolOutputTokens": { "before": 3140, "after": 3140 },
+      "latencyMs": 0.8224999999999909
+    },
+    {
+      "id": "json/api-wrapper-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3602, "after": 2663 },
+      "serializedTokens": { "before": 4210, "after": 2886 },
+      "toolOutputTokens": { "before": 3301, "after": 2362 },
+      "latencyMs": 1.3188000000000102,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 3301, "after": 2362 } }
+    },
+    {
+      "id": "json/api-wrapper-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4004, "after": 4004 },
+      "serializedTokens": { "before": 4283, "after": 4283 },
+      "toolOutputTokens": { "before": 3703, "after": 3703 },
+      "latencyMs": 0.8023000000000025
+    },
+    {
+      "id": "json/mixed-schemas-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4091, "after": 2919 },
+      "serializedTokens": { "before": 4730, "after": 3164 },
+      "toolOutputTokens": { "before": 3788, "after": 2616 },
+      "latencyMs": 0.6481999999999744,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 3788, "after": 2616 } }
+    },
+    {
+      "id": "json/mixed-schemas-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4202, "after": 4202 },
+      "serializedTokens": { "before": 4529, "after": 4529 },
+      "toolOutputTokens": { "before": 3899, "after": 3899 },
+      "latencyMs": 0.4534999999999627
+    },
+    {
+      "id": "json/nested-config",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2108, "after": 1362 },
+      "serializedTokens": { "before": 2620, "after": 1558 },
+      "toolOutputTokens": { "before": 1812, "after": 1066 },
+      "latencyMs": 0.7058999999999855,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 1812, "after": 1066 } }
+    },
+    {
+      "id": "json/precise-numbers-pretty",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2727, "after": 2032 },
+      "serializedTokens": { "before": 3136, "after": 2200 },
+      "toolOutputTokens": { "before": 2423, "after": 1728 },
+      "latencyMs": 0.44060000000001764,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 2423, "after": 1728 } }
+    },
+    {
+      "id": "json/precise-numbers-minified",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2874, "after": 2874 },
+      "serializedTokens": { "before": 3047, "after": 3047 },
+      "toolOutputTokens": { "before": 2570, "after": 2570 },
+      "latencyMs": 0.2746000000000208
+    },
+    {
+      "id": "json/duplicate-keys",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2356, "after": 1936 },
+      "serializedTokens": { "before": 2671, "after": 2130 },
+      "toolOutputTokens": { "before": 2055, "after": 1635 },
+      "latencyMs": 0.6608999999999696,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 2055, "after": 1635 } }
+    },
+    {
+      "id": "json/ndjson",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4617, "after": 4617 },
+      "serializedTokens": { "before": 4837, "after": 4837 },
+      "toolOutputTokens": { "before": 4322, "after": 4322 },
+      "latencyMs": 1.7515999999999963
+    },
+    {
+      "id": "json/database-rows",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4177, "after": 2847 },
+      "serializedTokens": { "before": 4844, "after": 3068 },
+      "toolOutputTokens": { "before": 3882, "after": 2552 },
+      "latencyMs": 0.6039000000000101,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 3882, "after": 2552 } }
+    },
+    {
+      "id": "json/small-tricky",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 671, "after": 671 },
+      "serializedTokens": { "before": 857, "after": 857 },
+      "toolOutputTokens": { "before": 370, "after": 370 },
+      "latencyMs": 0.11979999999999791
+    },
+    {
+      "id": "json/records-large",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 19419, "after": 19419 },
+      "serializedTokens": { "before": 19873, "after": 19873 },
+      "toolOutputTokens": { "before": 19119, "after": 19119 },
+      "latencyMs": 1.1534999999999513
+    },
+    {
+      "id": "json/database-rows-large",
+      "category": "json",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 17818, "after": 11808 },
+      "serializedTokens": { "before": 20357, "after": 12341 },
+      "toolOutputTokens": { "before": 17522, "after": 11512 },
+      "latencyMs": 2.344799999999964,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 17522, "after": 11512 } }
+    },
+    {
+      "id": "terminal/jest-pass",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1803, "after": 1803 },
+      "serializedTokens": { "before": 2019, "after": 2019 },
+      "toolOutputTokens": { "before": 1508, "after": 1508 },
+      "latencyMs": 0.7509000000000015
+    },
+    {
+      "id": "terminal/jest-mixed",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1948, "after": 1948 },
+      "serializedTokens": { "before": 2183, "after": 2183 },
+      "toolOutputTokens": { "before": 1652, "after": 1652 },
+      "latencyMs": 0.49279999999998836
+    },
+    {
+      "id": "terminal/vitest-ansi",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3339, "after": 3339 },
+      "serializedTokens": { "before": 4340, "after": 4340 },
+      "toolOutputTokens": { "before": 3043, "after": 3043 },
+      "latencyMs": 0.11029999999999518
+    },
+    {
+      "id": "terminal/pytest-quiet",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1060, "after": 1060 },
+      "serializedTokens": { "before": 1255, "after": 1255 },
+      "toolOutputTokens": { "before": 764, "after": 764 },
+      "latencyMs": 0.1852000000000089
+    },
+    {
+      "id": "terminal/pytest-verbose",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3374, "after": 3374 },
+      "serializedTokens": { "before": 3673, "after": 3673 },
+      "toolOutputTokens": { "before": 3078, "after": 3078 },
+      "latencyMs": 0.404200000000003
+    },
+    {
+      "id": "terminal/pytest-verbose-pass",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2519, "after": 2519 },
+      "serializedTokens": { "before": 2748, "after": 2748 },
+      "toolOutputTokens": { "before": 2222, "after": 2222 },
+      "latencyMs": 0.37800000000004275
+    },
+    {
+      "id": "terminal/eslint-unix",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2794, "after": 2794 },
+      "serializedTokens": { "before": 2944, "after": 2944 },
+      "toolOutputTokens": { "before": 2498, "after": 2498 },
+      "latencyMs": 0.5989000000000146
+    },
+    {
+      "id": "terminal/eslint-windows",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2146, "after": 2146 },
+      "serializedTokens": { "before": 2392, "after": 2392 },
+      "toolOutputTokens": { "before": 1850, "after": 1850 },
+      "latencyMs": 0.5749999999999886
+    },
+    {
+      "id": "terminal/tsc-unix",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2089, "after": 2089 },
+      "serializedTokens": { "before": 2339, "after": 2339 },
+      "toolOutputTokens": { "before": 1792, "after": 1792 },
+      "latencyMs": 0.4370000000000118
+    },
+    {
+      "id": "terminal/tsc-windows",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1692, "after": 1692 },
+      "serializedTokens": { "before": 1920, "after": 1920 },
+      "toolOutputTokens": { "before": 1395, "after": 1395 },
+      "latencyMs": 0.33250000000003865
+    },
+    {
+      "id": "terminal/cargo-test",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1657, "after": 1657 },
+      "serializedTokens": { "before": 1888, "after": 1888 },
+      "toolOutputTokens": { "before": 1362, "after": 1362 },
+      "latencyMs": 0.426400000000001
+    },
+    {
+      "id": "terminal/go-test",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3546, "after": 3546 },
+      "serializedTokens": { "before": 3815, "after": 3815 },
+      "toolOutputTokens": { "before": 3252, "after": 3252 },
+      "latencyMs": 0.7995999999999981
+    },
+    {
+      "id": "terminal/vite-build",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1884, "after": 1884 },
+      "serializedTokens": { "before": 2076, "after": 2076 },
+      "toolOutputTokens": { "before": 1589, "after": 1589 },
+      "latencyMs": 0.3472000000000435
+    },
+    {
+      "id": "terminal/npm-install",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2504, "after": 2504 },
+      "serializedTokens": { "before": 2690, "after": 2690 },
+      "toolOutputTokens": { "before": 2210, "after": 2210 },
+      "latencyMs": 0.4849999999999568
+    },
+    {
+      "id": "terminal/pip-install",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2724, "after": 2724 },
+      "serializedTokens": { "before": 2963, "after": 2963 },
+      "toolOutputTokens": { "before": 2429, "after": 2429 },
+      "latencyMs": 0.436999999999955
+    },
+    {
+      "id": "terminal/docker-build",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2266, "after": 2266 },
+      "serializedTokens": { "before": 2522, "after": 2522 },
+      "toolOutputTokens": { "before": 1972, "after": 1972 },
+      "latencyMs": 0.39589999999998327
+    },
+    {
+      "id": "terminal/status-polling",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2351, "after": 1009 },
+      "serializedTokens": { "before": 2546, "after": 1168 },
+      "toolOutputTokens": { "before": 2055, "after": 713 },
+      "noticeTokens": 175,
+      "missingWords": 0.05263157894736842,
+      "diagnosticLines": 2,
+      "diagnosticLinesKept": 2,
+      "latencyMs": 53.66030000000001,
+      "byFidelity": { "reversible": { "outputs": 1, "before": 2055, "after": 713 } }
+    },
+    {
+      "id": "terminal/identical-runs",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2009, "after": 933 },
+      "serializedTokens": { "before": 2138, "after": 1075 },
+      "toolOutputTokens": { "before": 1712, "after": 636 },
+      "noticeTokens": 211,
+      "latencyMs": 26.650800000000004,
+      "byFidelity": { "reversible": { "outputs": 1, "before": 1712, "after": 636 } }
+    },
+    {
+      "id": "terminal/server-log",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4011, "after": 4011 },
+      "serializedTokens": { "before": 4148, "after": 4148 },
+      "toolOutputTokens": { "before": 3717, "after": 3717 },
+      "latencyMs": 0.42840000000001055
+    },
+    {
+      "id": "terminal/server-log-errors",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3271, "after": 3271 },
+      "serializedTokens": { "before": 3438, "after": 3438 },
+      "toolOutputTokens": { "before": 2976, "after": 2976 },
+      "latencyMs": 0.26689999999996417
+    },
+    {
+      "id": "terminal/small-make-error",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 538, "after": 538 },
+      "serializedTokens": { "before": 680, "after": 680 },
+      "toolOutputTokens": { "before": 241, "after": 241 },
+      "latencyMs": 0.021099999999989905
+    },
+    {
+      "id": "terminal/small-git-status",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 473, "after": 473 },
+      "serializedTokens": { "before": 629, "after": 629 },
+      "toolOutputTokens": { "before": 176, "after": 176 },
+      "latencyMs": 0.014499999999998181
+    },
+    {
+      "id": "terminal/small-query-plan",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 671, "after": 671 },
+      "serializedTokens": { "before": 811, "after": 811 },
+      "toolOutputTokens": { "before": 375, "after": 375 },
+      "latencyMs": 0.07290000000000418
+    },
+    {
+      "id": "terminal/pytest-verbose-large",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 10968, "after": 10968 },
+      "serializedTokens": { "before": 11598, "after": 11598 },
+      "toolOutputTokens": { "before": 10671, "after": 10671 },
+      "latencyMs": 0.8959000000000401
+    },
+    {
+      "id": "terminal/server-log-large",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 14593, "after": 14593 },
+      "serializedTokens": { "before": 14726, "after": 14726 },
+      "toolOutputTokens": { "before": 14298, "after": 14298 },
+      "latencyMs": 1.247000000000014
+    },
+    {
+      "id": "coding/read-typescript",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3294, "after": 3294 },
+      "serializedTokens": { "before": 4002, "after": 4002 },
+      "toolOutputTokens": { "before": 2998, "after": 2998 },
+      "latencyMs": 0.41950000000002774
+    },
+    {
+      "id": "coding/read-python",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2586, "after": 2586 },
+      "serializedTokens": { "before": 3120, "after": 3120 },
+      "toolOutputTokens": { "before": 2291, "after": 2291 },
+      "latencyMs": 0.5217000000000098
+    },
+    {
+      "id": "coding/read-go",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2318, "after": 2318 },
+      "serializedTokens": { "before": 3046, "after": 3046 },
+      "toolOutputTokens": { "before": 2023, "after": 2023 },
+      "latencyMs": 0.6272999999999911
+    },
+    {
+      "id": "coding/read-typescript-range",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 965, "after": 965 },
+      "serializedTokens": { "before": 1212, "after": 1212 },
+      "toolOutputTokens": { "before": 668, "after": 668 },
+      "latencyMs": 0.2803000000000111
+    },
+    {
+      "id": "coding/source-plain",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1821, "after": 1821 },
+      "serializedTokens": { "before": 2226, "after": 2226 },
+      "toolOutputTokens": { "before": 1526, "after": 1526 },
+      "latencyMs": 0.6195999999999913
+    },
+    {
+      "id": "coding/git-diff-large",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4294, "after": 4294 },
+      "serializedTokens": { "before": 4934, "after": 4934 },
+      "toolOutputTokens": { "before": 3998, "after": 3998 },
+      "latencyMs": 1.1854000000000156
+    },
+    {
+      "id": "coding/git-diff-python",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2052, "after": 2052 },
+      "serializedTokens": { "before": 2371, "after": 2371 },
+      "toolOutputTokens": { "before": 1756, "after": 1756 },
+      "latencyMs": 0.6514999999999986
+    },
+    {
+      "id": "coding/git-log-stat",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2855, "after": 2855 },
+      "serializedTokens": { "before": 3178, "after": 3178 },
+      "toolOutputTokens": { "before": 2560, "after": 2560 },
+      "latencyMs": 0.4882000000000062
+    },
+    {
+      "id": "coding/node-trace",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1304, "after": 1304 },
+      "serializedTokens": { "before": 1474, "after": 1474 },
+      "toolOutputTokens": { "before": 1009, "after": 1009 },
+      "latencyMs": 0.3813000000000102
+    },
+    {
+      "id": "coding/python-trace",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1052, "after": 1052 },
+      "serializedTokens": { "before": 1237, "after": 1237 },
+      "toolOutputTokens": { "before": 757, "after": 757 },
+      "latencyMs": 0.31399999999996453
+    },
+    {
+      "id": "coding/rustc-output",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1433, "after": 1433 },
+      "serializedTokens": { "before": 1668, "after": 1668 },
+      "toolOutputTokens": { "before": 1137, "after": 1137 },
+      "latencyMs": 0.37590000000000146
+    },
+    {
+      "id": "coding/review-findings",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1066, "after": 1066 },
+      "serializedTokens": { "before": 1257, "after": 1257 },
+      "toolOutputTokens": { "before": 770, "after": 770 },
+      "latencyMs": 0.22239999999999327
+    },
+    {
+      "id": "coding/small-prose-notes",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 492, "after": 492 },
+      "serializedTokens": { "before": 630, "after": 630 },
+      "toolOutputTokens": { "before": 193, "after": 193 },
+      "latencyMs": 0.04400000000003956
+    },
+    {
+      "id": "search/ripgrep-many-files",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2161, "after": 2161 },
+      "serializedTokens": { "before": 2434, "after": 2434 },
+      "toolOutputTokens": { "before": 1865, "after": 1865 },
+      "latencyMs": 0.34080000000000155
+    },
+    {
+      "id": "search/ripgrep-many-hits",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2266, "after": 2266 },
+      "serializedTokens": { "before": 2555, "after": 2555 },
+      "toolOutputTokens": { "before": 1969, "after": 1969 },
+      "latencyMs": 0.36489999999997735
+    },
+    {
+      "id": "search/ripgrep-windows",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2146, "after": 2146 },
+      "serializedTokens": { "before": 2430, "after": 2430 },
+      "toolOutputTokens": { "before": 1850, "after": 1850 },
+      "latencyMs": 0.4270999999999958
+    },
+    {
+      "id": "search/ripgrep-context",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3006, "after": 3006 },
+      "serializedTokens": { "before": 3408, "after": 3408 },
+      "toolOutputTokens": { "before": 2711, "after": 2711 },
+      "latencyMs": 0.5031000000000176
+    },
+    {
+      "id": "search/file-list",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1794, "after": 1794 },
+      "serializedTokens": { "before": 1933, "after": 1933 },
+      "toolOutputTokens": { "before": 1501, "after": 1501 },
+      "latencyMs": 0.28460000000001173
+    },
+    {
+      "id": "search/long-listing",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2145, "after": 2145 },
+      "serializedTokens": { "before": 2284, "after": 2284 },
+      "toolOutputTokens": { "before": 1849, "after": 1849 },
+      "latencyMs": 0.2810999999999808
+    },
+    {
+      "id": "search/structured-hits-pretty",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2388, "after": 1725 },
+      "serializedTokens": { "before": 2829, "after": 1941 },
+      "toolOutputTokens": { "before": 2091, "after": 1428 },
+      "latencyMs": 0.6444999999999936,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 2091, "after": 1428 } }
+    },
+    {
+      "id": "search/structured-hits-minified",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2534, "after": 2534 },
+      "serializedTokens": { "before": 2811, "after": 2811 },
+      "toolOutputTokens": { "before": 2237, "after": 2237 },
+      "latencyMs": 0.39999999999997726
+    },
+    {
+      "id": "search/web-results",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1337, "after": 1337 },
+      "serializedTokens": { "before": 1496, "after": 1496 },
+      "toolOutputTokens": { "before": 1038, "after": 1038 },
+      "latencyMs": 0.4519999999999982
+    },
+    {
+      "id": "search/ripgrep-large",
+      "category": "search",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 12233, "after": 12233 },
+      "serializedTokens": { "before": 13310, "after": 13310 },
+      "toolOutputTokens": { "before": 11938, "after": 11938 },
+      "latencyMs": 1.712500000000034
+    },
+    {
+      "id": "shapes/json-logs-repeats-anthropic",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 13818, "after": 12144 },
+      "serializedTokens": { "before": 15297, "after": 12937 },
+      "toolOutputTokens": { "before": 13449, "after": 11775 },
+      "latencyMs": 1.032100000000014,
+      "byFidelity": { "lossless": { "outputs": 2, "before": 5958, "after": 4284 } }
+    },
+    {
+      "id": "shapes/json-logs-unique-anthropic",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 8657, "after": 7820 },
+      "serializedTokens": { "before": 9597, "after": 8417 },
+      "toolOutputTokens": { "before": 8310, "after": 7473 },
+      "latencyMs": 0.9707000000000221,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 2973, "after": 2136 } }
+    },
+    {
+      "id": "shapes/json-logs-repeats-openai",
+      "category": "shapes",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 14034, "after": 12356 },
+      "serializedTokens": { "before": 15431, "after": 13067 },
+      "toolOutputTokens": { "before": 13636, "after": 11958 },
+      "latencyMs": 2.252900000000011,
+      "byFidelity": { "lossless": { "outputs": 2, "before": 6048, "after": 4370 } }
+    },
+    {
+      "id": "shapes/json-logs-unique-openai",
+      "category": "shapes",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 9111, "after": 8271 },
+      "serializedTokens": { "before": 9992, "after": 8809 },
+      "toolOutputTokens": { "before": 8735, "after": 7895 },
+      "latencyMs": 2.1218999999999824,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 3012, "after": 2172 } }
+    },
+    {
+      "id": "shapes/json-logs-repeats-gemini",
+      "category": "shapes",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 14017, "after": 12349 },
+      "serializedTokens": { "before": 15220, "after": 12868 },
+      "toolOutputTokens": { "before": 13648, "after": 11980 },
+      "latencyMs": 2.1504999999999654,
+      "byFidelity": { "lossless": { "outputs": 2, "before": 5900, "after": 4232 } }
+    },
+    {
+      "id": "shapes/json-logs-unique-gemini",
+      "category": "shapes",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 8869, "after": 8032 },
+      "serializedTokens": { "before": 9608, "after": 8429 },
+      "toolOutputTokens": { "before": 8522, "after": 7685 },
+      "latencyMs": 1.5127999999999702,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 2994, "after": 2157 } }
+    },
+    {
+      "id": "shapes/anthropic-multi-block",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4785, "after": 4785 },
+      "serializedTokens": { "before": 5469, "after": 5469 },
+      "toolOutputTokens": { "before": 4480, "after": 4480 },
+      "latencyMs": 0.07530000000002701
+    },
+    {
+      "id": "shapes/anthropic-parallel-repeats",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 4220, "after": 4220 },
+      "serializedTokens": { "before": 5227, "after": 5227 },
+      "toolOutputTokens": { "before": 3903, "after": 3903 },
+      "latencyMs": 0.05189999999998918
+    },
+    {
+      "id": "shapes/openai-custom-tool",
+      "category": "shapes",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 6641, "after": 5525 },
+      "serializedTokens": { "before": 7666, "after": 6093 },
+      "toolOutputTokens": { "before": 6521, "after": 5405 },
+      "latencyMs": 0.7072000000000003,
+      "byFidelity": { "lossless": { "outputs": 1, "before": 3978, "after": 2862 } }
+    },
+    {
+      "id": "shapes/openai-custom-tool-repeats",
+      "category": "shapes",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "visibleTokens": { "before": 5180, "after": 5180 },
+      "serializedTokens": { "before": 6382, "after": 6382 },
+      "toolOutputTokens": { "before": 5059, "after": 5059 },
+      "latencyMs": 0.46989999999999554
+    },
+    {
+      "id": "shapes/mcp-list-text",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4235, "after": 4235 },
+      "serializedTokens": { "before": 5002, "after": 5002 },
+      "toolOutputTokens": { "before": 3934, "after": 3934 },
+      "latencyMs": 0.06409999999999627
+    },
+    {
+      "id": "shapes/anthropic-mixed-media",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 4700, "after": 4700 },
+      "serializedTokens": { "before": 7355, "after": 7355 },
+      "toolOutputTokens": { "before": 4393, "after": 4393 },
+      "latencyMs": 0.07650000000001
+    },
+    {
+      "id": "shapes/openai-mixed-media",
+      "category": "shapes",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 3031, "after": 3031 },
+      "serializedTokens": { "before": 5462, "after": 5462 },
+      "toolOutputTokens": { "before": 2695, "after": 2695 },
+      "latencyMs": 0.03460000000001173
+    },
+    {
+      "id": "shapes/anthropic-failed-result",
+      "category": "shapes",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2098, "after": 2098 },
+      "serializedTokens": { "before": 2413, "after": 2413 },
+      "toolOutputTokens": { "before": 1792, "after": 1792 },
+      "latencyMs": 0.03220000000004575
+    },
+    {
+      "id": "shapes/gemini-code-and-search",
+      "category": "shapes",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 5314, "after": 5314 },
+      "serializedTokens": { "before": 5971, "after": 5971 },
+      "toolOutputTokens": { "before": 5000, "after": 5000 },
+      "latencyMs": 0.718400000000031
+    },
+    {
+      "id": "sessions/coding-5-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 21359, "after": 21359 },
+      "serializedTokens": { "before": 24953, "after": 24953 },
+      "toolOutputTokens": { "before": 16821, "after": 16821 },
+      "latencyMs": 0.64,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 6211,
+          "cacheRead": 15148,
+          "costUsd": 0.018557
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 6211,
+          "cacheRead": 15148,
+          "costUsd": 0.018557
+        },
+        "steps": [
+          [0, 2173, 0, 0.005432],
+          [0, 1129, 2173, 0.003257],
+          [0, 1500, 3302, 0.00441],
+          [0, 69, 4802, 0.001133],
+          [0, 1340, 4871, 0.004324]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-15-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 155986, "after": 155986 },
+      "serializedTokens": { "before": 186267, "after": 186267 },
+      "toolOutputTokens": { "before": 140259, "after": 140259 },
+      "latencyMs": 1.74,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 21187,
+          "cacheRead": 134799,
+          "costUsd": 0.079927
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 21187,
+          "cacheRead": 134799,
+          "costUsd": 0.079927
+        },
+        "steps": [
+          [0, 1850, 0, 0.004625],
+          [0, 1032, 1850, 0.00295],
+          [0, 1635, 2882, 0.004664],
+          [0, 73, 4517, 0.001086],
+          [0, 1017, 4590, 0.003461],
+          [0, 3022, 5607, 0.008676],
+          [0, 1446, 8629, 0.005341],
+          [0, 749, 10075, 0.003887],
+          [0, 591, 10824, 0.003642],
+          [0, 65, 11415, 0.002446],
+          [0, 1766, 11480, 0.006711],
+          [0, 1635, 13246, 0.006737],
+          [0, 1017, 14881, 0.005519],
+          [0, 3007, 15898, 0.010697],
+          [0, 2282, 18905, 0.009486]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-5-openai",
+      "category": "sessions",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 20828, "after": 20828 },
+      "serializedTokens": { "before": 24711, "after": 24711 },
+      "toolOutputTokens": { "before": 17240, "after": 17240 },
+      "latencyMs": 0.71,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 6206,
+          "cacheRead": 14622,
+          "costUsd": 0.018439
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 6206,
+          "cacheRead": 14622,
+          "costUsd": 0.018439
+        },
+        "steps": [
+          [0, 1961, 0, 0.004902],
+          [0, 1088, 1961, 0.003112],
+          [0, 1712, 3049, 0.00489],
+          [0, 90, 4761, 0.001177],
+          [0, 1355, 4851, 0.004358]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-15-openai",
+      "category": "sessions",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 166962, "after": 166962 },
+      "serializedTokens": { "before": 199206, "after": 199206 },
+      "toolOutputTokens": { "before": 153297, "after": 153297 },
+      "latencyMs": 2.9,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 22157,
+          "cacheRead": 144805,
+          "costUsd": 0.084353
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 22157,
+          "cacheRead": 144805,
+          "costUsd": 0.084353
+        },
+        "steps": [
+          [0, 1852, 0, 0.00463],
+          [0, 1120, 1852, 0.00317],
+          [0, 1730, 2972, 0.004919],
+          [0, 92, 4702, 0.00117],
+          [0, 1246, 4794, 0.004074],
+          [0, 3171, 6040, 0.009135],
+          [0, 1420, 9211, 0.005392],
+          [0, 918, 10631, 0.004421],
+          [0, 632, 11549, 0.00389],
+          [0, 82, 12181, 0.002641],
+          [0, 2204, 12263, 0.007963],
+          [0, 1737, 14467, 0.007236],
+          [0, 1246, 16204, 0.006356],
+          [0, 3039, 17450, 0.011088],
+          [0, 1668, 20489, 0.008268]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-5-gemini",
+      "category": "sessions",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 16493, "after": 16493 },
+      "serializedTokens": { "before": 18857, "after": 18857 },
+      "toolOutputTokens": { "before": 11966, "after": 11966 },
+      "latencyMs": 0.65,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 4595,
+          "cacheRead": 11898,
+          "costUsd": 0.013867
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 4595,
+          "cacheRead": 11898,
+          "costUsd": 0.013867
+        },
+        "steps": [
+          [0, 1336, 0, 0.00334],
+          [0, 1109, 1336, 0.00304],
+          [0, 1580, 2445, 0.004439],
+          [0, 67, 4025, 0.000972],
+          [0, 503, 4092, 0.002076]
+        ]
+      }
+    },
+    {
+      "id": "sessions/coding-15-gemini",
+      "category": "sessions",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 136990, "after": 136990 },
+      "serializedTokens": { "before": 156915, "after": 156915 },
+      "toolOutputTokens": { "before": 121338, "after": 121338 },
+      "latencyMs": 2,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 18656,
+          "cacheRead": 118334,
+          "costUsd": 0.070307
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 18656,
+          "cacheRead": 118334,
+          "costUsd": 0.070307
+        },
+        "steps": [
+          [0, 1359, 0, 0.003397],
+          [0, 1106, 1359, 0.003037],
+          [0, 1466, 2465, 0.004158],
+          [0, 73, 3931, 0.000969],
+          [0, 526, 4004, 0.002116],
+          [0, 2641, 4530, 0.007509],
+          [0, 1496, 7171, 0.005174],
+          [0, 681, 8667, 0.003436],
+          [0, 744, 9348, 0.00373],
+          [0, 61, 10092, 0.002171],
+          [0, 1842, 10153, 0.006636],
+          [0, 1473, 11995, 0.006082],
+          [0, 526, 13468, 0.004009],
+          [0, 3163, 13994, 0.010706],
+          [0, 1499, 17157, 0.007179]
+        ]
+      }
+    },
+    {
+      "id": "sessions/operations-5-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "visibleTokens": { "before": 55975, "after": 46649 },
+      "serializedTokens": { "before": 62266, "after": 49278 },
+      "toolOutputTokens": { "before": 51456, "after": 42130 },
+      "latencyMs": 1.84,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 14529,
+          "cacheRead": 32120,
+          "costUsd": 0.042746
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 14529,
+          "cacheRead": 32120,
+          "costUsd": 0.042746
+        },
+        "steps": [
+          [0, 3995, 0, 0.009987],
+          [0, 3394, 3995, 0.009284],
+          [0, 1985, 7389, 0.00644],
+          [0, 1988, 9374, 0.006845],
+          [0, 3167, 11362, 0.01019]
+        ]
+      },
+      "byFidelity": { "lossless": { "outputs": 8, "before": 32076, "after": 22750 } }
+    },
+    {
+      "id": "sessions/operations-15-anthropic",
+      "category": "sessions",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "visibleTokens": { "before": 405019, "after": 350225 },
+      "serializedTokens": { "before": 444482, "after": 368574 },
+      "toolOutputTokens": { "before": 389942, "after": 335148 },
+      "latencyMs": 4.89,
+      "simulatedCache": {
+        "prefix": {
+          "uncached": 0,
+          "cacheWrite": 41756,
+          "cacheRead": 308469,
+          "costUsd": 0.166084
+        },
+        "breakpoint": {
+          "uncached": 0,
+          "cacheWrite": 41756,
+          "cacheRead": 308469,
+          "costUsd": 0.166084
+        },
+        "steps": [
+          [0, 4016, 0, 0.01004],
+          [0, 3412, 4016, 0.009333],
+          [0, 2159, 7428, 0.006883],
+          [0, 1994, 9587, 0.006902],
+          [0, 3188, 11581, 0.010286],
+          [0, 3561, 14769, 0.011856],
+          [0, 3079, 18330, 0.011364],
+          [0, 780, 21409, 0.006232],
+          [0, 5396, 22189, 0.017928],
+          [0, 2058, 27585, 0.010662],
+          [0, 1994, 29643, 0.010914],
+          [0, 2179, 31637, 0.011775],
+          [0, 2830, 33816, 0.013838],
+          [0, 3187, 36646, 0.015297],
+          [0, 1923, 39833, 0.012774]
+        ]
+      },
+      "byFidelity": { "lossless": { "outputs": 49, "before": 185371, "after": 130577 } }
+    },
+    {
+      "id": "terminal/cargo-test@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1659, "after": 1659 },
+      "serializedTokens": { "before": 1890, "after": 1890 },
+      "toolOutputTokens": { "before": 1362, "after": 1362 },
+      "latencyMs": 0.519800000000032
+    },
+    {
+      "id": "terminal/jest-pass@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1809, "after": 1809 },
+      "serializedTokens": { "before": 2025, "after": 2025 },
+      "toolOutputTokens": { "before": 1512, "after": 1512 },
+      "latencyMs": 0.49260000000003856
+    },
+    {
+      "id": "terminal/jest-mixed@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1954, "after": 1954 },
+      "serializedTokens": { "before": 2189, "after": 2189 },
+      "toolOutputTokens": { "before": 1656, "after": 1656 },
+      "latencyMs": 0.5516000000000076
+    },
+    {
+      "id": "terminal/pytest-quiet@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1066, "after": 1066 },
+      "serializedTokens": { "before": 1261, "after": 1261 },
+      "toolOutputTokens": { "before": 768, "after": 768 },
+      "latencyMs": 0.23869999999999436
+    },
+    {
+      "id": "terminal/pytest-verbose-large@2",
+      "category": "terminal",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 10974, "after": 10974 },
+      "serializedTokens": { "before": 11604, "after": 11604 },
+      "toolOutputTokens": { "before": 10675, "after": 10675 },
+      "latencyMs": 1.3078999999999041
+    },
+    {
+      "id": "coding/read-typescript-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2751, "after": 2751 },
+      "serializedTokens": { "before": 3459, "after": 3459 },
+      "toolOutputTokens": { "before": 2450, "after": 2450 },
+      "latencyMs": 0.7784000000000333
+    },
+    {
+      "id": "coding/read-python-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 2179, "after": 2179 },
+      "serializedTokens": { "before": 2713, "after": 2713 },
+      "toolOutputTokens": { "before": 1879, "after": 1879 },
+      "latencyMs": 0.627399999999966
+    },
+    {
+      "id": "coding/read-go-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 1915, "after": 1915 },
+      "serializedTokens": { "before": 2643, "after": 2643 },
+      "toolOutputTokens": { "before": 1615, "after": 1615 },
+      "latencyMs": 0.5490999999999531
+    },
+    {
+      "id": "coding/read-typescript-range-unpadded@2",
+      "category": "coding",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "visibleTokens": { "before": 850, "after": 850 },
+      "serializedTokens": { "before": 1097, "after": 1097 },
+      "toolOutputTokens": { "before": 548, "after": 548 },
+      "latencyMs": 0.28899999999998727
+    }
+  ]
+}

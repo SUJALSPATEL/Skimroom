@@ -9,14 +9,53 @@
  * request-bytes decision.
  */
 import type { ContentStore } from "../storage/content-store.js";
+import {
+  isTextStrategyName,
+  TEXT_STRATEGY_NAMES,
+  textStrategy,
+  type TextStrategyName,
+} from "../strategies/registry.js";
 import type { ProxyOptimizationMiddleware } from "./optimization.js";
 import type { ProxyTransformationRecord } from "./types.js";
 
 /** Supported live transformation strategy names. */
-export const TOOL_RESULT_STRATEGY_NAMES = ["json-compaction", "log-compaction"] as const;
+export const TOOL_RESULT_STRATEGY_NAMES: readonly ToolResultStrategyName[] = [
+  ...TEXT_STRATEGY_NAMES,
+  "repeat-reference",
+];
 
-/** A strategy name accepted by tool-result optimization configuration. */
-export type ToolResultStrategyName = (typeof TOOL_RESULT_STRATEGY_NAMES)[number];
+/**
+ * A strategy name accepted by tool-result optimization configuration.
+ * `repeat-reference` compares outputs within one request, so it is not a text
+ * strategy of the registry (see `./repeat-reference.ts`).
+ */
+export type ToolResultStrategyName = TextStrategyName | "repeat-reference";
+
+/**
+ * Strategies used when tool-result optimization is enabled without an explicit
+ * list. Newer strategies stay opt-in by name until quality evidence supports
+ * making them a default.
+ */
+export const DEFAULT_TOOL_RESULT_STRATEGY_NAMES = [
+  "json-compaction",
+  "log-compaction",
+] as const satisfies readonly ToolResultStrategyName[];
+
+/** Strategies that run only when they are named explicitly. */
+export const OPT_IN_TOOL_RESULT_STRATEGY_NAMES: readonly ToolResultStrategyName[] =
+  TOOL_RESULT_STRATEGY_NAMES.filter(
+    (name) => !(DEFAULT_TOOL_RESULT_STRATEGY_NAMES as readonly string[]).includes(name),
+  );
+
+/**
+ * Whether a strategy omits or re-represents content and therefore needs a
+ * content store to keep the original retrievable.
+ */
+export function strategyRequiresStorage(name: ToolResultStrategyName): boolean {
+  return (
+    !isTextStrategyName(name) || textStrategy(name).metadata.requiresStorage === true
+  );
+}
 
 /**
  * Per-request input passed to a provider request transformer.
@@ -94,8 +133,9 @@ export interface ToolResultTransformationOptions {
   /** Defaults to `false`; tool-result optimization is opt-in. */
   readonly enabled?: boolean;
   /**
-   * Strategies allowed for live tool-result content. Defaults to both
-   * `"json-compaction"` and `"log-compaction"`. An empty list disables
+   * Strategies allowed for live tool-result content. Defaults to
+   * `DEFAULT_TOOL_RESULT_STRATEGY_NAMES`. When several apply to one piece of
+   * content, the one that delivers the smallest result is used. An empty list disables
    * optimization even when `enabled` is `true`.
    */
   readonly strategies?: readonly ToolResultStrategyName[];
