@@ -15,7 +15,8 @@
  * - For a full repeat, original texts are compared, so an earlier output still
  *   counts when another strategy shortened it, and the notice is worded to stay
  *   true in that case. For repeated lines, the earlier output must have been
- *   delivered unmodified: the model can read every omitted line further up.
+ *   delivered with every line in place: the model can read all that is omitted
+ *   further up. Only unmodified output and thinned line numbers qualify.
  * - The original is retained first; if that fails, nothing is replaced.
  * - It competes with the text strategies: the smaller delivered result is used.
  *
@@ -28,7 +29,13 @@ import {
   parseContentReference,
   type ContentReference,
 } from "../storage/content-store.js";
-import { RepeatedLineIndex, type RepeatedRun } from "./repeated-lines.js";
+import {
+  findNumberedListing,
+  MIN_RUN_LINES,
+  RepeatedLineIndex,
+  type NumberedListing,
+  type RepeatedRun,
+} from "./repeated-lines.js";
 import { retainingStore } from "./retention.js";
 import {
   classifyToolResult,
@@ -113,90 +120,138 @@ function formatFullRepeat(call: EarlierCall, reference: string): string {
 
 const LINE_MARKER_PREFIX = "[skimroom:";
 const REPEATED_LINES_EXPLANATION = `Lines of this tool output that already stand in an earlier tool output above are omitted. Each \`${LINE_MARKER_PREFIX} ... lines omitted\` line says where they are; the lines around it are the ones around them there. Everything else is verbatim.`;
+const REPEATED_CODE_EXPLANATION = `Lines of this file listing whose code already stands in an earlier tool output above are omitted. Each \`${LINE_MARKER_PREFIX} lines ... omitted\` line gives their numbers here, then the numbers of the same code there. Everything else is verbatim.`;
 
-/**
- * Stands for the inside of a repeated run. The run's own first and last line stay
- * in place around the marker, so both ends can be found in the earlier output.
- */
-function formatLineMarker(run: RepeatedRun<EarlierCall>): string {
-  const omitted = run.length - 2;
-  // One-based numbers of the first and last omitted line in the earlier output.
-  const first = run.sourceStart + 2;
-  return `${LINE_MARKER_PREFIX} ${String(omitted)} lines omitted, same as output lines ${String(first)}-${String(first + omitted - 1)} of the earlier call ${formatCall(run.source)}]`;
+/** A listing the model can read further up, and the call that returned it. */
+interface VisibleListing {
+  readonly call: EarlierCall;
+  readonly firstNumber: number;
 }
 
-/** A line of a file listing: `cat -n` and the agents' own file readers. */
-const NUMBERED_LINE = /^\s*(\d+)(?:\t|\u2192)/;
+/** Lines `start` to `end` (exclusive) of a text that `marker` stands for. */
+interface Omission {
+  readonly start: number;
+  readonly end: number;
+  readonly marker: string;
+}
+
+function formatRange(first: number, count: number): string {
+  return `${String(first)}-${String(first + count - 1)}`;
+}
+
+/**
+ * Omits the inside of a repeated run. The run's own first and last line stay in
+ * place around the marker, so both ends can be found in the earlier output.
+ */
+function omitLines(run: RepeatedRun<EarlierCall>): Omission {
+  const count = run.length - 2;
+  return {
+    start: run.start + 1,
+    end: run.start + run.length - 1,
+    // One-based positions in the earlier output.
+    marker: `${LINE_MARKER_PREFIX} ${String(count)} lines omitted, same as output lines ${formatRange(run.sourceStart + 2, count)} of the earlier call ${formatCall(run.source)}]`,
+  };
+}
+
+/**
+ * The same for a run of code lines in two file listings. An edit further up shifts
+ * the numbers, so the marker gives both ranges; the earlier one uses the numbers
+ * printed there, which can also be found when only every tenth is.
+ */
+function omitListingLines(
+  run: RepeatedRun<VisibleListing>,
+  listing: NumberedListing,
+): Omission {
+  const count = run.length - 2;
+  const start = listing.start + run.start + 1;
+  const here = formatRange(listing.firstNumber + run.start + 1, count);
+  const there = formatRange(run.source.firstNumber + run.sourceStart + 1, count);
+  return {
+    start,
+    end: start + count,
+    marker: `${LINE_MARKER_PREFIX} lines ${here} omitted, same code as lines ${there} in the earlier call ${formatCall(run.source.call)}]`,
+  };
+}
+
 /** Deliberately broad: a false match only keeps lines that could be omitted. */
 const DIAGNOSTIC =
   /error|warn|fail|exception|panic|fatal|critical|traceback|assert|caused by|\bexit|\bnot ok\b|[\u2715-\u2718\u00d7\u274c]|^\s*at\s|^\s*File "|status\w*["']?\s*[:=]\s*["']?[45]\d\d/i;
-
-/** Whether lines are a file listing: numbered one after the other, or blank. */
-function isFileListing(lines: readonly string[]): boolean {
-  let previous: number | undefined;
-  for (const line of lines) {
-    const digits = NUMBERED_LINE.exec(line)?.[1];
-    if (digits === undefined) {
-      if (line.trim() !== "") {
-        return false;
-      }
-      continue;
-    }
-    const number = Number(digits);
-    if (previous !== undefined && number !== previous + 1) {
-      return false;
-    }
-    previous = number;
-  }
-  return previous !== undefined;
-}
+/** Lines kept on both sides of a diagnostic. */
+const DIAGNOSTIC_CONTEXT = 3;
 
 /**
- * Whether a run may be omitted although the model sees the same lines above.
+ * Cuts runs around diagnostics, which stay in place with a few lines of context.
  *
- * In command output, a diagnostic that appears again is news: it says that the
- * problem is still there. Such a run is kept whole, because the lines around a
- * diagnostic (stack frames, expected and received values) belong to it. A numbered
- * file listing reports no outcome. Words like `error` are then part of the file,
- * which reads the same above, so they do not matter. Unnumbered source code cannot
- * be told from command output reliably and gets the strict treatment.
+ * Every omitted line can be read in the earlier output in any case, so nothing is
+ * hidden by omitting one. But in command output, a diagnostic that appears again
+ * is news: it says that the problem is still there, and the model should not have
+ * to follow a reference to notice. This also keeps some lines of unnumbered source
+ * code that merely contain such a word. A numbered file listing reports no outcome,
+ * so its runs are not cut.
  */
-function isOmittable(lines: readonly string[]): boolean {
-  return isFileListing(lines) || !lines.some((line) => DIAGNOSTIC.test(line));
+function cutAtDiagnostics(
+  lines: readonly string[],
+  runs: readonly RepeatedRun<EarlierCall>[],
+): RepeatedRun<EarlierCall>[] {
+  const parts: RepeatedRun<EarlierCall>[] = [];
+  // The whole text counts: context can reach into a run from outside.
+  const diagnostics = lines.flatMap((line, index) =>
+    DIAGNOSTIC.test(line) ? [index] : [],
+  );
+  let next = 0;
+  for (const run of runs) {
+    const runEnd = run.start + run.length;
+    let start = run.start;
+    const addPart = (end: number): void => {
+      if (end - start >= MIN_RUN_LINES) {
+        const sourceStart = run.sourceStart + start - run.start;
+        parts.push({ ...run, start, length: end - start, sourceStart });
+      }
+    };
+    while ((diagnostics[next] ?? Infinity) + DIAGNOSTIC_CONTEXT < run.start) {
+      next += 1;
+    }
+    for (let at = next; at < diagnostics.length; at += 1) {
+      const diagnostic = diagnostics[at] ?? 0;
+      if (diagnostic - DIAGNOSTIC_CONTEXT >= runEnd) {
+        break;
+      }
+      addPart(diagnostic - DIAGNOSTIC_CONTEXT);
+      start = Math.max(start, diagnostic + DIAGNOSTIC_CONTEXT + 1);
+    }
+    addPart(runEnd);
+  }
+  return parts;
 }
 
 /** Builds the delivered text once the original has a reference. */
 type Rendering = (reference: string) => string;
 
-/** Replaces the inside of every run that is safe and worthwhile to omit. */
-function renderRepeatedLines(
+/** Puts markers in place of every omission that is longer than its marker. */
+function renderOmissions(
   lines: readonly string[],
-  runs: readonly RepeatedRun<EarlierCall>[],
+  omissions: readonly Omission[],
+  explanation: string,
 ): Rendering | undefined {
   const kept: string[] = [];
   let copiedTo = 0;
-  for (const run of runs) {
-    const end = run.start + run.length;
-    const omitted = lines.slice(run.start + 1, end - 1);
-    const marker = formatLineMarker(run);
-    if (
-      !isOmittable(lines.slice(run.start, end)) ||
-      Buffer.byteLength(omitted.join("\n"), "utf8") <= marker.length
-    ) {
+  for (const { start, end, marker } of omissions) {
+    const omitted = lines.slice(start, end).join("\n");
+    if (Buffer.byteLength(omitted, "utf8") <= marker.length) {
       continue;
     }
-    for (const line of lines.slice(copiedTo, run.start + 1)) {
+    for (const line of lines.slice(copiedTo, start)) {
       kept.push(line);
     }
     kept.push(marker);
-    copiedTo = end - 1;
+    copiedTo = end;
   }
   if (copiedTo === 0) {
     return undefined;
   }
   const content = [...kept, ...lines.slice(copiedTo)].join("\n");
   return (reference) =>
-    composeOptimizedContent(formatNotice(REPEATED_LINES_EXPLANATION, reference), content);
+    composeOptimizedContent(formatNotice(explanation, reference), content);
 }
 
 /** Evaluates the eligible tool-output texts of one request, in request order. */
@@ -207,6 +262,8 @@ export class RepeatTracker {
   readonly #firstCalls = new Map<string, EarlierCall | undefined>();
   /** Lines of the texts that were delivered unmodified. */
   readonly #visibleLines = new RepeatedLineIndex<EarlierCall>();
+  /** Code lines of the file listings that were delivered in full. */
+  readonly #visibleListings = new RepeatedLineIndex<VisibleListing>();
 
   /**
    * `historyIsKept` is false when the request lets the provider drop earlier
@@ -222,6 +279,7 @@ export class RepeatTracker {
   reset(): void {
     this.#firstCalls.clear();
     this.#visibleLines.clear();
+    this.#visibleListings.clear();
   }
 
   /**
@@ -246,7 +304,8 @@ export class RepeatTracker {
     const lines = text.split("\n");
     const isJson =
       "contentType" in classification && classification.contentType === "json";
-    const rendering = this.#findRepeat(text, isJson ? [] : lines, call);
+    const listing = isJson ? undefined : findNumberedListing(lines);
+    const rendering = this.#findRepeat(text, isJson ? [] : lines, listing, call);
     const repeat =
       rendering === undefined
         ? undefined
@@ -256,12 +315,18 @@ export class RepeatTracker {
       repeat?.status === "optimized" || own?.status !== "optimized"
         ? (repeat ?? own)
         : own;
-    if (
-      result?.status !== "optimized" &&
-      this.#config.storage !== undefined &&
-      quotable(call.id)
-    ) {
-      this.#visibleLines.add(lines, nameCall(call.id, call.name));
+    if (this.#config.storage !== undefined && quotable(call.id)) {
+      const source = nameCall(call.id, call.name);
+      const isUnmodified = result?.status !== "optimized";
+      if (listing === undefined) {
+        if (isUnmodified) {
+          this.#visibleLines.add(lines, source);
+        }
+      } else if (isUnmodified || result.strategy === "line-numbers") {
+        // Thinned line numbers leave every code line in place.
+        const { code, firstNumber } = listing;
+        this.#visibleListings.add(code, { call: source, firstNumber });
+      }
     }
     return result;
   }
@@ -270,6 +335,7 @@ export class RepeatTracker {
   #findRepeat(
     text: string,
     lines: readonly string[],
+    listing: NumberedListing | undefined,
     call: ToolCallIdentity,
   ): Rendering | undefined {
     const earlier = this.#firstCalls.get(text);
@@ -287,8 +353,23 @@ export class RepeatTracker {
     if (text.includes(LINE_MARKER_PREFIX)) {
       return undefined;
     }
+    if (listing !== undefined) {
+      const runs = this.#visibleListings.find(
+        listing.code,
+        (source) => source.call.id !== call.id,
+      );
+      return renderOmissions(
+        lines,
+        runs.map((run) => omitListingLines(run, listing)),
+        REPEATED_CODE_EXPLANATION,
+      );
+    }
     const runs = this.#visibleLines.find(lines, (source) => source.id !== call.id);
-    return renderRepeatedLines(lines, runs);
+    return renderOmissions(
+      lines,
+      cutAtDiagnostics(lines, runs).map(omitLines),
+      REPEATED_LINES_EXPLANATION,
+    );
   }
 
   /** Retains the original and builds the replacement, if it is worth it. */
