@@ -397,21 +397,11 @@ export const RETRIEVAL_TOOL_NAME = "retrieve_original";
  */
 export function formatContextNotice(options: NoticeOptions): string {
   const toolName = options.toolName ?? RETRIEVAL_TOOL_NAME;
-  const lines = [
-    SKIMROOM_NOTICE_MARKER,
-    "This tool output was optimized to reduce context size. The original output is preserved.",
-  ];
-  if (options.referenceEmbedded) {
-    lines.push(
-      `Use the Skimroom MCP tool \`${toolName}\` with the reference embedded below if details are required.`,
-    );
-  } else {
-    lines.push(
-      `Original content is preserved. Reference: ${options.reference}`,
-      `Use the Skimroom MCP tool \`${toolName}\` if additional details are required.`,
-    );
-  }
-  return lines.join("\n");
+  // One line: every shortened output pays for this text on every request.
+  const target = options.referenceEmbedded
+    ? "the reference embedded below"
+    : options.reference;
+  return `${SKIMROOM_NOTICE_MARKER} Shortened tool output. The original is preserved: call the MCP tool \`${toolName}\` with ${target}`;
 }
 
 /** Joins a notice and optimized content into the delivered tool-result string. */

@@ -255,7 +255,8 @@ describe("context notice formatting", () => {
     expect(notice).toContain(SKIMROOM_NOTICE_MARKER);
     expect(notice).toContain(reference);
     expect(notice).toContain(`\`${RETRIEVAL_TOOL_NAME}\``);
-    expect(notice).toContain("Original content is preserved");
+    expect(notice).toContain("original is preserved");
+    expect(notice).not.toContain("\n");
     expect(parseContentReference(reference)).toBeDefined();
     expect(composeOptimizedContent(notice, "optimized")).toBe(`${notice}\n\noptimized`);
   });

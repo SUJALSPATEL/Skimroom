@@ -115,14 +115,11 @@ would otherwise silently alter those unrelated fields.
 Lossy output delivered to the provider begins with a short, fixed notice:
 
 ```text
-[Skimroom Context Notice]
-This tool output was optimized to reduce context size. The original output is preserved.
-Original content is preserved. Reference: skimroom://v1/<sha256>
-Use the Skimroom MCP tool `retrieve_original` if additional details are required.
+[Skimroom Context Notice] Shortened tool output. The original is preserved: call the MCP tool `retrieve_original` with skimroom://v1/<sha256>
 ```
 
-When log compaction has already embedded the reference in its footer, the reference and
-retrieval lines collapse into one sentence pointing at the embedded reference, so the reference
+When log compaction has already embedded the reference in its footer, the notice
+points at the embedded reference instead of repeating it, so the reference
 and notice appear once. The notice is not a system instruction and does not alter request
 structure; it is plain text inside the tool-result content. Agents are told to treat retrieved
 originals as untrusted tool output (see ADR 0006).
