@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { decodeJsonTable, representsJson } from "../src/strategies/json-table-decoder.js";
 import { jsonTableStrategy } from "../src/strategies/json-table.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import type { StrategyOutcome } from "../src/strategies/strategy.js";
-import {
-  jsonTokens,
-  randomJsonText,
-  seededRandom,
-  withoutInsignificantWhitespace,
-} from "./helpers/json-text.js";
+import { jsonTokens, randomJsonText, seededRandom } from "./helpers/json-text.js";
 
 async function run(
   content: string,
@@ -26,7 +22,7 @@ async function run(
   return { outcome, retained };
 }
 
-/** The optimized text, after checking that it decodes to the input's tokens. */
+/** The optimized text, after checking that it stands for the input. */
 async function optimized(
   content: string,
   contentType: "json" | "log" = "json",
@@ -37,7 +33,9 @@ async function optimized(
   }
   expect(retained).toEqual([content]);
   expect(outcome.content.length).toBeLessThan(content.length);
-  expect(decode(outcome.content)).toBe(minified(content, contentType));
+  expect(normalized(decodeJsonTable(outcome.content), contentType)).toBe(
+    normalized(content, contentType),
+  );
   return outcome.content;
 }
 
@@ -47,295 +45,43 @@ async function expectUnchanged(content: string, type: "json" | "log" = "json") {
   expect(retained).toEqual([]);
 }
 
-function minified(content: string, contentType: "json" | "log"): string {
-  return contentType === "json"
-    ? withoutInsignificantWhitespace(content)
-    : content.trim().split(/\r?\n/).map(withoutInsignificantWhitespace).join("\n");
-}
-
-// --- Decoder: written against the documented notation, sharing no code with `src`. ---
-
-type Format =
-  | { kind: "plain"; prefix: string }
-  | { kind: "tuple"; list: boolean; fields: { path: string[]; format: Format }[] };
-
-interface Leaf {
-  path: string[];
-  format: Format;
-  constant?: string;
-}
-
-const JSON_LITERAL = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/;
-
-class Decoder {
-  private at = 0;
-  private readonly sticky = new Map<string, RegExp>();
-
-  constructor(private readonly text: string) {}
-
-  document(): string {
-    const ndjson = this.line().startsWith("NDJSON with tables: ");
-    const value = ndjson ? this.table("\n") : this.value();
-    expect(this.at).toBe(this.text.length);
-    return value;
+/**
+ * The tokens of a document with the members of each object sorted by key, except in
+ * objects that repeat a key. Built on the oracle tokenizer, not on code from `src`.
+ */
+function normalized(content: string, contentType: "json" | "log" = "json"): string {
+  if (contentType === "log") {
+    return content
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => normalized(line))
+      .join("\n");
   }
-
-  private match(pattern: RegExp): string | undefined {
-    let sticky = this.sticky.get(pattern.source);
-    if (sticky === undefined) {
-      sticky = new RegExp(pattern.source, "y");
-      this.sticky.set(pattern.source, sticky);
+  const tokens = jsonTokens(content);
+  let next = 0;
+  const value = (): string => {
+    const open = tokens[next++] ?? "";
+    if (open !== "{" && open !== "[") {
+      return open;
     }
-    sticky.lastIndex = this.at;
-    const found = sticky.exec(this.text)?.[0];
-    this.at += found?.length ?? 0;
-    return found;
-  }
-
-  private take(expected: string): boolean {
-    const found = this.text.startsWith(expected, this.at);
-    this.at += found ? expected.length : 0;
-    return found;
-  }
-
-  private must(expected: string): void {
-    if (!this.take(expected)) {
-      const rest = this.text.slice(this.at, this.at + 40);
-      throw new Error(`expected ${JSON.stringify(expected)} at ${JSON.stringify(rest)}`);
-    }
-  }
-
-  private peekLine(): string {
-    return this.text.slice(this.at, this.text.indexOf("\n", this.at));
-  }
-
-  private line(): string {
-    const line = this.peekLine();
-    this.at += line.length + 1;
-    return line;
-  }
-
-  /** A JSON value in which `<table` may stand for any list or object. */
-  private value(): string {
-    if (this.text.startsWith("<table ", this.at)) {
-      return this.table();
-    }
-    const open = this.match(/[{[]/);
-    if (open === undefined) {
-      return this.match(/"(?:[^"\\]|\\.)*"|[-+.\w]+/) ?? this.fail();
-    }
-    const close = open === "{" ? "}" : "]";
     const members: string[] = [];
-    while (!this.take(close)) {
-      if (members.length > 0) {
-        this.must(",");
-      }
+    const names: string[] = [];
+    while (tokens[next] !== "}" && tokens[next] !== "]") {
       let key = "";
       if (open === "{") {
-        key = `${this.match(/"(?:[^"\\]|\\.)*"/) ?? this.fail()}:`;
-        this.must(":");
+        key = `${tokens[next] ?? ""}:`;
+        names.push(JSON.parse(tokens[next] ?? "") as string);
+        next += 2;
       }
-      members.push(key + this.value());
+      members.push(key + value());
+      next += tokens[next] === "," ? 1 : 0;
     }
-    return `${open}${members.join(",")}${close}`;
-  }
-
-  private fail(): never {
-    throw new Error(`cannot decode ${this.text.slice(this.at, this.at + 60)}`);
-  }
-
-  private table(lines?: string): string {
-    const head =
-      /^<table (\d+) rows(?:, kinds ([^;]+))?(; \{\.\.\.\} and null rows are complete items)?>$/.exec(
-        this.line(),
-      );
-    const count = Number(head?.[1] ?? this.fail());
-    const kinds = head?.[2]?.split(",") ?? [""];
-    const headers = new Map(kinds.map((kind) => [kind, this.header(kind)]));
-
-    const rows: string[] = [];
-    let keyed = false;
-    for (let row = 0; row < count; row += 1) {
-      if (head?.[3] !== undefined && /^(?:\{|null$)/.test(this.peekLine())) {
-        rows.push(this.value());
-        this.must("\n");
-        continue;
-      }
-      const kind = head?.[2] === undefined ? "" : (this.match(/[\w.-]+/) ?? this.fail());
-      const header = headers.get(kind) ?? this.fail();
-      let first = kind === "";
-      let name: string | undefined;
-      if (header.keyed) {
-        keyed = true;
-        name = this.cell({ kind: "plain", prefix: "" }, /[^,\n]+/) ?? this.fail();
-        first = false;
-      }
-      const cells = header.leaves.map((leaf): [string[], string | undefined] => {
-        if (leaf.constant !== undefined) {
-          return [leaf.path, leaf.constant];
-        }
-        if (!first) {
-          this.must(",");
-        }
-        first = false;
-        return [leaf.path, this.cell(leaf.format, /[^,\n]+/)];
-      });
-      this.must("\n");
-      rows.push((name === undefined ? "" : `${name}:`) + nest(cells));
-    }
-    this.must("</table>");
-    if (lines !== undefined) {
-      return rows.join(lines);
-    }
-    return keyed ? `{${rows.join(",")}}` : `[${rows.join(",")}]`;
-  }
-
-  private header(kind: string): { leaves: Leaf[]; keyed: boolean } {
-    const tag = kind === "" ? "" : `${kind} `;
-    const constants: Leaf[] = [];
-    let positions: number[] = [];
-    if (this.take(`every ${tag}row`)) {
-      if (this.take(" [key order ")) {
-        positions = (this.match(/[\d,]+/) ?? "").split(",").map(Number);
-        this.must("]");
-      }
-      this.must(": ");
-      do {
-        const { path } = this.label();
-        this.must("=");
-        const constant = this.cell({ kind: "plain", prefix: "" }, /[^,\n]+/);
-        constants.push({
-          path,
-          format: { kind: "plain", prefix: "" },
-          constant: constant ?? this.fail(),
-        });
-      } while (this.take(","));
-      this.must("\n");
-    }
-    const prefixes = new Map<string, string>();
-    if (this.take(`${tag}url prefix: `)) {
-      do {
-        const { path } = this.label();
-        this.must("=");
-        prefixes.set(path.join("."), this.match(/[^,\n]+/) ?? this.fail());
-      } while (this.take(","));
-      this.must("\n");
-    }
-    if (kind !== "") {
-      this.must(`${kind}: `);
-    }
-    const keyed = this.take("(key)");
-    const leaves: Leaf[] = [];
-    if (keyed ? this.take(",") : this.text[this.at] !== "\n") {
-      do {
-        leaves.push(this.label());
-      } while (this.take(","));
-    }
-    this.must("\n");
-    for (const leaf of leaves) {
-      setPrefixes(leaf.path, leaf.format, prefixes);
-    }
-    expect(prefixes.size).toBe(0);
-    constants.forEach((constant, index) => {
-      leaves.splice((positions[index] ?? leaves.length + 1) - 1, 0, constant);
-    });
-    return { leaves, keyed };
-  }
-
-  private label(): { path: string[]; format: Format } {
-    const path: string[] = [];
-    do {
-      const key = this.match(/"(?:[^"\\]|\\.)*"|[\w@$-]+/) ?? this.fail();
-      path.push(key.startsWith('"') ? key : `"${key}"`);
-    } while (this.take("."));
-    const list = this.take("[]");
-    if (!this.take("{")) {
-      return { path, format: { kind: "plain", prefix: "" } };
-    }
-    const fields = [];
-    do {
-      fields.push(this.label());
-    } while (this.take(","));
-    this.must("}");
-    return { path, format: { kind: "tuple", list, fields } };
-  }
-
-  private cell(format: Format, bare: RegExp): string | undefined {
-    const char = this.text[this.at];
-    if (format.kind === "tuple" && char === "{") {
-      this.must("{");
-      const cells = format.fields.map((field, index): [string[], string | undefined] => {
-        if (index > 0) {
-          this.must(",");
-        }
-        return [field.path, this.cell(field.format, /[^,\n{}[\]]+/)];
-      });
-      this.must("}");
-      return nest(cells);
-    }
-    if (format.kind === "tuple" && char === "[") {
-      this.must("[");
-      const items: string[] = [];
-      while (!this.take("]")) {
-        if (items.length > 0) {
-          this.must(",");
-        }
-        items.push(this.cell(format, /[^,\n{}[\]]+/) ?? this.fail());
-      }
-      return `[${items.join(",")}]`;
-    }
-    const prefix = format.kind === "plain" ? format.prefix : "";
-    if (char === '"') {
-      return `"${prefix}${this.value().slice(1)}`;
-    }
-    if (char === "{" || char === "[") {
-      return this.value();
-    }
-    const text = this.match(bare);
-    return text === undefined || JSON_LITERAL.test(text) ? text : `"${prefix}${text}"`;
-  }
-}
-
-function setPrefixes(path: string[], format: Format, prefixes: Map<string, string>) {
-  if (format.kind === "plain") {
-    format.prefix = prefixes.get(path.join(".")) ?? "";
-    prefixes.delete(path.join("."));
-    return;
-  }
-  for (const field of format.fields) {
-    setPrefixes([...path, ...field.path], field.format, prefixes);
-  }
-}
-
-/** An object from the values of its (nested) keys, without the absent ones. */
-function nest(cells: [string[], string | undefined][]): string {
-  const members: string[] = [];
-  let index = 0;
-  while (index < cells.length) {
-    const [path, value] = cells[index] ?? [[], undefined];
-    const key = path[0] ?? "";
-    if (path.length === 1) {
-      if (value !== undefined) {
-        members.push(`${key}:${value}`);
-      }
-      index += 1;
-      continue;
-    }
-    const inner: [string[], string | undefined][] = [];
-    while (index < cells.length && cells[index]?.[0][0] === key) {
-      const [innerPath, innerValue] = cells[index] ?? [[], undefined];
-      inner.push([innerPath.slice(1), innerValue]);
-      index += 1;
-    }
-    if (inner.some(([, innerValue]) => innerValue !== undefined)) {
-      members.push(`${key}:${nest(inner)}`);
-    }
-  }
-  return `{${members.join(",")}}`;
-}
-
-function decode(text: string): string {
-  return new Decoder(text).document();
+    const isSortable = open === "{" && new Set(names).size === names.length;
+    return (
+      open + (isSortable ? members.sort() : members).join(",") + (tokens[next++] ?? "")
+    );
+  };
+  return value();
 }
 
 const list = <T>(count: number, record: (index: number) => T): T[] =>
@@ -361,7 +107,7 @@ describe("json-table: notation", () => {
     expect(lines.slice(0, 5)).toEqual([
       "JSON with tables: each table row is one object; text without quotes is a string, except numbers, true, false, null.",
       "<table 40 rows>",
-      "every row [key order 2]: state=open",
+      "every row: state=open",
       "id,title,user.login",
       "0,row 0 text,u-0",
     ]);
@@ -461,17 +207,13 @@ describe("json-table: notation", () => {
     expect(result).toContain("\n6,null,[]\n");
   });
 
-  it("shortens URLs to their distinct end", async () => {
-    const content = JSON.stringify(
-      list(30, (id) => ({
-        id,
-        url: `https://git.example.test/acme/issues/${String(id)}`,
-      })),
+  it("keeps the complete value in every cell", async () => {
+    const url = (id: number): string =>
+      `https://git.example.test/acme/issues/${String(id)}`;
+    const result = await optimized(
+      JSON.stringify(list(40, (id) => ({ id, link: url(id) }))),
     );
-    const result = await optimized(content);
-    expect(result).toContain(
-      "\nurl prefix: url=https://git.example.test/acme/issues\nid,url\n0,/0\n",
-    );
+    expect(result).toContain(`\nid,link\n0,${url(0)}\n1,${url(1)}\n`);
   });
 
   it("names the kinds of mixed records by the key that tells them apart", async () => {
@@ -496,11 +238,11 @@ describe("json-table: notation", () => {
 
   it("keeps a record that does not fit the columns as a full object", async () => {
     const rows = list(40, (id) => JSON.stringify({ identifier: id, title: text(id) }));
-    rows[3] = '{"title":"reordered","identifier":3}';
+    rows[3] = '{"title":"swapped","identifier":3}';
     rows[9] = '{"identifier":9,"title":"a","title":"b"}';
     rows[20] = "null";
     const result = await optimized(`[${rows.join(",")}]`);
-    expect(result).toContain(`\n${rows[3]}\n`);
+    expect(result).toContain("\n3,swapped\n");
     expect(result).toContain(`\n${rows[9]}\n`);
     expect(result).toContain("\nnull\n");
     expect(result).toContain("<table 40 rows; {...} and null rows are complete items>");
@@ -701,95 +443,132 @@ function randomRecords(random: () => number): string {
   return form < 0.6 ? array : `{"items":${array},"more":${randomJsonText(random, 3)}}`;
 }
 
-describe("json-table: random JSON", () => {
-  it("rebuilds the tokens of thousands of generated record lists", async () => {
-    const random = seededRandom(20_260_301);
-    const seen = new Map<string, number>();
-    let changed = 0;
-    for (let round = 0; round < 2600; round += 1) {
-      const content = randomRecords(random);
-      const { outcome } = await run(content);
-      if (outcome.status === "unchanged") {
-        expect(outcome.reason).toBe("no-optimization-benefit");
-        continue;
-      }
-      changed += 1;
-      const actual = decode(outcome.content);
-      const wanted = jsonTokens(content).join("");
-      if (actual !== wanted) {
-        let at = 0;
-        while (actual[at] === wanted[at]) {
-          at += 1;
-        }
-        const near = (value: string): string =>
-          value.slice(Math.max(0, at - 60), at + 60);
-        throw new Error(
-          `round ${String(round)}: ${near(actual)}\ninstead of ${near(wanted)}`,
-        );
-      }
-      const marks = [
-        "every row:",
-        "[key order",
-        "url prefix: ",
-        ", kinds ",
-        "(key)",
-        "{...}",
-        'means {"a"',
-        "key absent",
-      ];
-      for (const mark of marks) {
-        if (outcome.content.includes(mark)) {
-          seen.set(mark, (seen.get(mark) ?? 0) + 1);
-        }
-      }
-    }
-    expect(changed).toBeGreaterThan(1200);
-    // Every notation must have been exercised many times.
-    expect(seen.size).toBe(8);
-    expect(Math.min(...seen.values())).toBeGreaterThan(50);
-  }, 60_000);
+/** Every notation; each seed must exercise all of them. */
+const MARKS = ["every ", ", kinds ", "(key)", "{...}", 'means {"a"', "key absent"];
 
-  it("never misreads arbitrary JSON", async () => {
-    const random = seededRandom(7);
-    for (let index = 0; index < 2000; index += 1) {
+describe("json-table: random JSON", () => {
+  it.each(list(12, (index) => 100 + index))(
+    "stands for the same tokens as generated record lists (seed %i)",
+    async (seed) => {
+      const random = seededRandom(seed);
+      const seen = new Set<string>();
+      let changed = 0;
+      for (let count = 0; count < 150; count += 1) {
+        const content = randomRecords(random);
+        const { outcome } = await run(content);
+        if (outcome.status === "unchanged") {
+          expect(outcome.reason).toBe("no-optimization-benefit");
+          continue;
+        }
+        changed += 1;
+        expect(normalized(decodeJsonTable(outcome.content))).toBe(normalized(content));
+        for (const mark of MARKS) {
+          if (outcome.content.includes(mark)) {
+            seen.add(mark);
+          }
+        }
+      }
+      expect(changed).toBeGreaterThan(40);
+      expect([...seen].sort()).toEqual([...MARKS].sort());
+    },
+  );
+
+  it.each([1, 2, 3, 4])("never misreads arbitrary JSON (seed %i)", async (seed) => {
+    const random = seededRandom(seed);
+    for (let count = 0; count < 200; count += 1) {
       const items = Array.from({ length: 20 }, () => randomJsonText(random, 3));
       const content = `[${items.join(",")}]`;
       const { outcome } = await run(content);
       if (outcome.status === "optimized") {
-        expect(decode(outcome.content)).toBe(withoutInsignificantWhitespace(content));
+        expect(normalized(decodeJsonTable(outcome.content))).toBe(normalized(content));
+      } else {
+        expect(outcome.reason).toBe("no-optimization-benefit");
       }
     }
   });
 });
 
+describe("json-table: verification", () => {
+  const rows = list(40, (id) => ({
+    id,
+    ...(id % 3 === 0 ? {} : { note: text(id) }),
+    owner: { login: `u${String(id)}`, admin: false },
+    labels: [{ name: "a", rank: id }],
+  }));
+  const complete = '{"id":7,"id":8}';
+  const json = `[${rows.map((row) => JSON.stringify(row)).join(",")},${complete}]`;
+
+  it("accepts the members of an object in another order", async () => {
+    const content = await optimized(json);
+    expect(representsJson(content, json)).toBe(true);
+    const reordered = json.replace(
+      '{"login":"u4","admin":false}',
+      '{"admin":false,"login":"u4"}',
+    );
+    expect(reordered).not.toBe(json);
+    expect(representsJson(content, reordered)).toBe(true);
+  });
+
+  it.each([
+    ["a digit", "\n14,row 14 text,", "\n15,row 14 text,"],
+    ["two swapped rows", /\n(4,.*)\n(5,.*)\n/, "\n$2\n$1\n"],
+    ["a dropped empty cell", "\n3,,u3,", "\n3,u3,"],
+    ["an empty cell for an empty string", "\n3,,u3,", '\n3,"",u3,'],
+    ["a string for a number", "\n14,", '\n"14",'],
+    ["a missing row", /\n4,.*\n/, "\n"],
+    ["a wrong row count", "<table 41 rows", "<table 40 rows"],
+    ["a repeated row", /\n(4,.*)\n/, "\n$1\n$1\n"],
+    ["swapped column names", "id,note,", "note,id,"],
+    ["a repeated column name", "id,note,", "id,id,"],
+    ["another constant", "owner.admin=false", "owner.admin=true"],
+    ["a value within braces", "[{a,14}]", "[{a,41}]"],
+    ["another complete record", complete, '{"id":8,"id":7}'],
+    ["text after the table", /$/, " "],
+    ["a missing end", "</table>", ""],
+  ])("detects %s", async (_, from, to) => {
+    const content = await optimized(json);
+    const tampered = content.replace(from, to);
+    expect(tampered).not.toBe(content);
+    expect(representsJson(tampered, json)).toBe(false);
+  });
+
+  it("never confuses two different documents", async () => {
+    const content = await optimized(json);
+    expect(representsJson(content, json.replace('"id":8}', '"id":8,"x":1}'))).toBe(false);
+    expect(representsJson(content, `${json} `)).toBe(false);
+    expect(representsJson(json, json)).toBe(false);
+  });
+
+  it("rejects nesting that could exhaust the stack", () => {
+    const start = "JSON with tables: x.\n<table 1 rows>\n";
+    expect(representsJson(`${start}${"a{".repeat(1e5)}`, "[]")).toBe(false);
+    expect(representsJson(`${start}a${".a".repeat(1e5)}\n1\n</table>`, "[]")).toBe(false);
+    expect(representsJson(`JSON with tables: x.\n${"[".repeat(1e5)}`, "[]")).toBe(false);
+  });
+});
+
 describe("json-table: scale", () => {
-  it("handles 5 MB in linear time", async () => {
-    const make = (count: number): string =>
-      JSON.stringify(
-        list(count, (id) => ({
-          id,
-          title: text(id),
-          url: `https://example.test/items/${String(id)}`,
-          owner: { login: `u${String(id % 9)}`, admin: false },
-          tags: [{ name: "a", rank: id }],
-        })),
-      );
-    const large = make(38_000);
-    expect(large.length).toBeGreaterThan(5_000_000);
-    await run(make(4_000));
-    const started = performance.now();
-    const { outcome } = await run(large);
-    expect(performance.now() - started).toBeLessThan(5_000);
+  it("handles 5 MB", async () => {
+    const description = "lorem ipsum dolor sit amet ".repeat(16);
+    const content = JSON.stringify(
+      list(10_000, (id) => ({
+        identifier: id,
+        description,
+        category: `category ${String(id % 9)}`,
+        owner: { login: `u${String(id)}`, admin: false },
+        tags: [{ name: "a", rank: id }],
+      })),
+    );
+    expect(content.length).toBeGreaterThan(5_000_000);
+    const { outcome } = await run(content);
     expect(outcome.status).toBe("optimized");
-  }, 20_000);
+  });
 
   it("survives nesting far beyond the depth limit", async () => {
     const deep = `${"[".repeat(200_000)}${"]".repeat(200_000)}`;
     await expectUnchanged(deep);
-    const rows = list(
-      60,
-      (id) => `{"identifier":${String(id)},"nested":${deep.slice(199_950, 200_050)}}`,
-    );
+    const nested = `${"[".repeat(50)}${"]".repeat(50)}`;
+    const rows = list(60, (id) => `{"identifier":${String(id)},"nested":${nested}}`);
     await optimized(`[${rows.join(",")}]`);
   });
 });

@@ -1,4 +1,5 @@
 import { jsonCompactionStrategy } from "./json-compaction.js";
+import { MAX_DEPTH, representsJson } from "./json-table-decoder.js";
 import {
   defineStrategy,
   type OptimizationStrategy,
@@ -27,23 +28,21 @@ import {
  *   cannot be read as anything else; an empty cell means that the key is absent.
  * - `a.b` is a key of a nested object that every row having `a` has as an object.
  * - `a{b,c}` and `a[]{b,c}` hold an object, or a list of objects, as `{1,2}`.
- * - `every row:` has the columns with one value. `[key order 2,3]` are their positions
- *   among all columns, given when they are not the last ones.
- * - `url prefix:` has the common start of all URLs of a column.
+ * - `every row:` has the keys with one value, which the rows then leave out.
  * - Records of a few different kinds get one header per kind (`click:`, or `A:` if
  *   no key names the kinds), and the first cell of a row names its kind.
  * - A record that fits no header stays a complete JSON object on its own line, and
  *   so does a `null` in the list; the first line of the table announces them.
  * - An object whose values are similar records has its own keys in column `(key)`.
  *
- * What this guarantees: the minified original can be rebuilt token for token from
- * the output, including number spellings, escapes, record order, and key order.
- * `JSON.parse` only validates and compares keys; no value passes through it. The
- * form is still a new representation, so the exact input is retained first.
+ * What this guarantees: the text stands for the same tokens, including the spelling of
+ * numbers and strings, the same order of records, and the same keys in each object.
+ * Only the order of members within an object may differ. The strategy decodes each
+ * result and compares it with the input; when they differ, nothing changes.
+ * `JSON.parse` only validates and compares keys; no value passes through it. The form
+ * is still a new representation, so the exact input is retained first.
  */
 
-/** Containers nested deeper than this are copied verbatim. */
-const MAX_DEPTH = 32;
 const MIN_ROWS = 3;
 const MAX_COLUMNS = 256;
 /** Share of non-empty cells below which counting commas gets error-prone. */
@@ -74,6 +73,10 @@ interface Shape {
   readonly keys: readonly string[];
   /** False when keys repeat or include `__proto__`. */
   readonly regular: boolean;
+  /** Index of each key token. */
+  readonly positions: ReadonlyMap<string, number>;
+  /** The same for all shapes with the same keys in any order. */
+  readonly keySet: string;
 }
 
 interface JsonNode {
@@ -120,7 +123,12 @@ function describeShape(keys: readonly string[]): Shape {
       key.includes("\\") ? (JSON.parse(key) as string) : key.slice(1, -1),
     ),
   );
-  return { keys, regular: names.size === keys.length && !names.has("__proto__") };
+  return {
+    keys,
+    regular: names.size === keys.length && !names.has("__proto__"),
+    positions: new Map(keys.map((key, index) => [key, index])),
+    keySet: keys.toSorted().join(","),
+  };
 }
 
 /** Parses minified JSON that is known to be valid. */
@@ -223,7 +231,6 @@ function characterClass(code: number): "letter" | "digit" | "space" | "other" | 
 
 type CellFormat =
   | { readonly kind: "plain" }
-  | { readonly kind: "url"; readonly prefix: string }
   | {
       readonly kind: "tuple";
       readonly list: boolean;
@@ -241,7 +248,6 @@ const NUMBER_LIKE = /^[-+]?(?:0x[\da-f]*|[\d_]*(?:\.\d*)?(?:e[-+]?\d*)?)$/i;
 const LITERAL_LIKE = /^(?:null|true|false|none|nil|undefined|nan|[-+]?infinity)$/i;
 const NEEDS_QUOTES = /^[\s{[(<]|[\\,\u2028\u2029]|\s$/;
 const BRACKETS = /[{}[\]]/;
-const URL_PREFIX = /^[a-z][a-z\d+.-]*:\/\/[^\s"\\,/][^\s"\\,]*$/i;
 
 function label(key: string): string {
   return PLAIN_KEY.test(key) ? key.slice(1, -1) : key;
@@ -274,65 +280,35 @@ type Notation = "absent" | "tuple" | "key" | "kinds" | "table";
 
 const NO_NOTATIONS: ReadonlySet<Notation> = new Set();
 
-interface MergedKeys {
-  readonly keys: readonly string[];
-  /** Shapes whose key order contradicts `keys`, or with irregular keys. */
-  readonly unfit: ReadonlySet<Shape>;
-}
-
-/** One key order that as many records as possible follow; frequent shapes go first. */
-function mergeKeys(records: readonly JsonNode[]): MergedKeys | undefined {
+/**
+ * All keys of `records` in one order, led by the most frequent shapes. Undefined when
+ * an object is irregular, there are too many keys, or one key has two spellings.
+ */
+function mergeKeys(records: readonly JsonNode[]): readonly string[] | undefined {
   const counts = new Map<Shape, number>();
   for (const { shape } of records) {
-    if (shape !== undefined) {
-      counts.set(shape, (counts.get(shape) ?? 0) + 1);
-    }
-  }
-  const shapes = [...counts].sort((a, b) => b[1] - a[1]).map(([shape]) => shape);
-
-  let keys: string[] = [];
-  let positions = new Map<string, number>();
-  const unfit = new Set<Shape>();
-  for (const shape of shapes) {
-    let last = -1;
-    const fits =
-      shape.regular &&
-      shape.keys.every((key) => {
-        const position = positions.get(key);
-        if (position === undefined) {
-          return true;
-        }
-        const ascending = position > last;
-        last = position;
-        return ascending;
-      });
-    if (!fits) {
-      unfit.add(shape);
-      continue;
-    }
-    if (shape.keys.every((key) => positions.has(key))) {
-      continue;
-    }
-    // Insert each new key right after the key that precedes it in this shape.
-    const merged: string[] = [];
-    let copied = 0;
-    for (const key of shape.keys) {
-      const position = positions.get(key);
-      if (position === undefined) {
-        merged.push(key);
-      } else {
-        merged.push(...keys.slice(copied, position + 1));
-        copied = position + 1;
-      }
-    }
-    keys = [...merged, ...keys.slice(copied)];
-    if (keys.length > MAX_COLUMNS) {
+    if (shape?.regular !== true) {
       return undefined;
     }
-    positions = new Map(keys.map((key, position) => [key, position]));
+    counts.set(shape, (counts.get(shape) ?? 0) + 1);
   }
-  // The same name in two spellings would look like two columns.
-  return describeShape(keys).regular ? { keys, unfit } : undefined;
+  const keys: string[] = [];
+  const known = new Set<string>();
+  for (const [shape] of [...counts].sort((a, b) => b[1] - a[1])) {
+    let previous: string | undefined;
+    for (const key of shape.keys) {
+      if (!known.has(key)) {
+        // A new key goes right after the key that precedes it in this shape.
+        known.add(key);
+        keys.splice(previous === undefined ? 0 : keys.indexOf(previous) + 1, 0, key);
+        if (keys.length > MAX_COLUMNS) {
+          return undefined;
+        }
+      }
+      previous = key;
+    }
+  }
+  return describeShape(keys).regular ? keys : undefined;
 }
 
 /** Values of `records` per key, or undefined when too many cells would be empty. */
@@ -421,20 +397,19 @@ class TableWriter {
     records: readonly JsonNode[],
     names?: readonly string[],
   ): Rendered | undefined {
-    const merged = mergeKeys(records);
-    if (merged === undefined || (names !== undefined && merged.unfit.size > 0)) {
+    const fitting = records.filter(({ shape }) => shape?.regular === true);
+    const isComplete = fitting.length === records.length;
+    const keys = mergeKeys(fitting);
+    if (keys === undefined || (names !== undefined && !isComplete)) {
       return undefined;
     }
-    const fitting = records.filter(
-      ({ shape }) => shape !== undefined && !merged.unfit.has(shape),
-    );
     const notations = new Set<Notation>(["table"]);
-    const group = this.group(fitting, merged.keys, "", notations, names);
+    const group = this.group(fitting, keys, "", notations, names);
     if (group === undefined) {
       return undefined;
     }
 
-    if (fitting.length === records.length) {
+    if (isComplete) {
       return table(group.rows, group.header, "", notations);
     }
     // Rows that start with "{" or consist of "null" must have no other meaning.
@@ -443,51 +418,52 @@ class TableWriter {
     }
     const next = group.rows.values();
     const rows = records.map((record) =>
-      record.shape === undefined || merged.unfit.has(record.shape)
-        ? this.raw(record)
-        : (next.next().value ?? ""),
+      record.shape?.regular === true ? (next.next().value ?? "") : this.raw(record),
     );
     return table(rows, group.header, FULL_RECORDS, notations);
   }
 
-  /** One header per kind of record, where a kind is a list of keys. */
+  /** One header per kind of record, where a kind is a set of keys. */
   private manyKinds(records: readonly JsonNode[]): Rendered | undefined {
-    const byShape = new Map<Shape | undefined, JsonNode[]>();
+    const byKeys = new Map<string | undefined, JsonNode[]>();
     for (const record of records) {
-      const members = byShape.get(record.shape);
+      const keySet = record.shape?.keySet;
+      const members = byKeys.get(keySet);
       if (members === undefined) {
-        byShape.set(record.shape, [record]);
+        byKeys.set(keySet, [record]);
       } else {
         members.push(record);
       }
     }
-    const kinds = [...byShape].filter(
-      ([shape, members]) =>
+    const kinds = [...byKeys.values()].filter((members) => {
+      const shape = members[0]?.shape;
+      return (
         shape?.regular === true &&
         shape.keys.length <= MAX_COLUMNS &&
-        members.length >= MIN_ROWS,
-    );
+        members.length >= MIN_ROWS
+      );
+    });
     if (kinds.length < 2 || kinds.length > KIND_LETTERS.length) {
       return undefined;
     }
 
     const notations = new Set<Notation>(["table", "kinds"]);
     const header: string[] = [];
-    const rowsOf = new Map<Shape | undefined, Iterator<string, undefined>>();
-    const names = this.kindNames(kinds.map(([, members]) => members));
-    for (const [index, [shape, members]] of kinds.entries()) {
-      const name = names[index] ?? "";
-      const group = this.group(members, shape?.keys ?? [], name, notations);
+    const rowsOf = new Map<string | undefined, Iterator<string, undefined>>();
+    const names = this.kindNames(kinds);
+    for (const [index, members] of kinds.entries()) {
+      const shape = members[0]?.shape;
+      const group = this.group(members, shape?.keys ?? [], names[index] ?? "", notations);
       if (group === undefined) {
         return undefined;
       }
       header.push(...group.header);
-      rowsOf.set(shape, group.rows.values());
+      rowsOf.set(shape?.keySet, group.rows.values());
     }
     const rows = records.map(
-      (record) => rowsOf.get(record.shape)?.next().value ?? this.raw(record),
+      (record) => rowsOf.get(record.shape?.keySet)?.next().value ?? this.raw(record),
     );
-    const details = `, kinds ${names.join(",")}${kinds.length < byShape.size ? FULL_RECORDS : ""}`;
+    const details = `, kinds ${names.join(",")}${kinds.length < byKeys.size ? FULL_RECORDS : ""}`;
     return table(rows, header, details, notations);
   }
 
@@ -495,11 +471,12 @@ class TableWriter {
   private kindNames(kinds: readonly (readonly JsonNode[])[]): readonly string[] {
     for (const key of kinds[0]?.[0]?.shape?.keys ?? []) {
       const names = kinds.map((records) => {
-        const index = records[0]?.shape?.keys.indexOf(key) ?? -1;
-        if (index === -1) {
+        if (records[0]?.shape?.positions.has(key) !== true) {
           return "";
         }
-        const values = records.map((record) => this.raw(record.items[index]));
+        const values = records.map((record) =>
+          this.raw(record.items[record.shape?.positions.get(key) ?? -1]),
+        );
         return values.every((value) => value === values[0]) ? (values[0] ?? "") : "";
       });
       if (
@@ -535,32 +512,16 @@ class TableWriter {
     const keepConstants = firstVaries && all.every((column) => column.constant);
     const columns: Column[] = [];
     const constants: Column[] = [];
-    const positions: number[] = [];
-    all.forEach((column, index) => {
-      if (column.constant && !keepConstants) {
-        constants.push(column);
-        positions.push(index + 1);
-      } else {
-        columns.push(column);
-      }
-    });
+    for (const column of all) {
+      (column.constant && !keepConstants ? constants : columns).push(column);
+    }
 
-    const tag = kind === "" ? "" : `${kind} `;
     const header: string[] = [];
     if (constants.length > 0) {
-      // Positions are needed to rebuild the key order, except at the end.
-      const trailing = positions[0] === columns.length + 1;
-      const where = trailing ? "" : ` [key order ${positions.join(",")}]`;
       const cells = constants.map(
         (column) => `${column.label}=${this.cell(column.values[0], PLAIN, false)}`,
       );
-      header.push(`every ${tag}row${where}: ${cells.join(",")}`);
-    }
-    const prefixes = columns.flatMap((column) =>
-      urlPrefixes(column.label, column.format),
-    );
-    if (prefixes.length > 0) {
-      header.push(`${tag}url prefix: ${prefixes.join(",")}`);
+      header.push(`every ${kind === "" ? "" : `${kind} `}row: ${cells.join(",")}`);
     }
     const labels = columns.map((column) => column.label + formatLabel(column.format));
     if (names !== undefined) {
@@ -611,11 +572,10 @@ class TableWriter {
     }
     // Empty objects would be indistinguishable from an absent key.
     if (present.every((value) => value.kind === "object" && value.items.length > 0)) {
-      const merged = mergeKeys(present);
-      const byKey =
-        merged?.unfit.size === 0 ? valuesByKey(values, merged.keys) : undefined;
-      if (merged !== undefined && byKey !== undefined) {
-        merged.keys.forEach((key, index) => {
+      const keys = mergeKeys(present);
+      const byKey = keys === undefined ? undefined : valuesByKey(values, keys);
+      if (keys !== undefined && byKey !== undefined) {
+        keys.forEach((key, index) => {
           this.addColumns(`${name}.${label(key)}`, byKey[index] ?? [], columns);
         });
         return;
@@ -632,7 +592,7 @@ class TableWriter {
       (value) => value.kind === (list ? "array" : "object"),
     );
     if (!isContainer) {
-      return this.urlFormat(present);
+      return PLAIN;
     }
     if (present.some((value) => list && value.items.length > MAX_LIST_IN_CELL)) {
       return PLAIN;
@@ -641,42 +601,14 @@ class TableWriter {
     if (records.length < MIN_ROWS || records.some((record) => record.kind !== "object")) {
       return PLAIN;
     }
-    const merged = mergeKeys(records);
-    const byKey =
-      merged?.unfit.size === 0 ? valuesByKey(records, merged.keys) : undefined;
-    if (merged === undefined || byKey === undefined) {
+    const keys = mergeKeys(records);
+    const byKey = keys === undefined ? undefined : valuesByKey(records, keys);
+    if (keys === undefined || byKey === undefined) {
       return PLAIN;
     }
     const fields = byKey.map((column) => this.format(column.filter(isDefined)));
     const sparse = byKey.some((column) => column.includes(undefined));
-    return { kind: "tuple", list, keys: merged.keys, fields, sparse };
-  }
-
-  private urlFormat(values: readonly JsonNode[]): CellFormat {
-    const first = values[0];
-    if (first === undefined || values.length < MIN_ROWS || !this.isString(first)) {
-      return PLAIN;
-    }
-    let common = this.raw(first).slice(1, -1);
-    for (const value of values) {
-      if (!this.isString(value)) {
-        return PLAIN;
-      }
-      let length = 0;
-      while (
-        length < common.length &&
-        common.charCodeAt(length) === this.json.charCodeAt(value.start + 1 + length)
-      ) {
-        length += 1;
-      }
-      common = common.slice(0, length);
-      if (length === 0) {
-        return PLAIN;
-      }
-    }
-    // Cells keep the "/" so that they still look like the end of a URL.
-    const prefix = common.slice(0, Math.max(0, common.lastIndexOf("/")));
-    return URL_PREFIX.test(prefix) ? { kind: "url", prefix } : PLAIN;
+    return { kind: "tuple", list, keys, fields, sparse };
   }
 
   private cell(node: JsonNode | undefined, format: CellFormat, inTuple: boolean): string {
@@ -684,13 +616,9 @@ class TableWriter {
       return "";
     }
     if (format.kind === "tuple" && node.kind === "object") {
-      let index = 0;
       const cells = format.keys.map((key, field) => {
-        if (node.shape?.keys[index] !== key) {
-          return "";
-        }
-        index += 1;
-        return this.cell(node.items[index - 1], format.fields[field] ?? PLAIN, true);
+        const item = node.items[node.shape?.positions.get(key) ?? -1];
+        return this.cell(item, format.fields[field] ?? PLAIN, true);
       });
       return `{${cells.join(",")}}`;
     }
@@ -698,8 +626,7 @@ class TableWriter {
       return `[${node.items.map((item) => this.cell(item, format, true)).join(",")}]`;
     }
     if (this.isString(node)) {
-      const skipped = format.kind === "url" ? format.prefix.length : 0;
-      return stringCell(this.json.slice(node.start + 1 + skipped, node.end - 1), inTuple);
+      return stringCell(this.raw(node).slice(1, -1), inTuple);
     }
     return this.raw(node);
   }
@@ -725,17 +652,6 @@ function formatLabel(format: CellFormat): string {
 
 function hasAbsentKeys(format: CellFormat): boolean {
   return format.kind === "tuple" && (format.sparse || format.fields.some(hasAbsentKeys));
-}
-
-function urlPrefixes(name: string, format: CellFormat): string[] {
-  if (format.kind === "url") {
-    return [`${name}=${format.prefix}`];
-  }
-  return format.kind === "tuple"
-    ? format.fields.flatMap((field, index) =>
-        urlPrefixes(`${name}.${label(format.keys[index] ?? "")}`, field),
-      )
-    : [];
 }
 
 function table(
@@ -830,6 +746,14 @@ async function apply(
     optimized.length >= json.length
   ) {
     return unchanged("Tables would save too little over minified JSON");
+  }
+
+  if (!representsJson(optimized, json)) {
+    return {
+      status: "unchanged",
+      reason: "no-change",
+      message: "The tables could not be verified against the input",
+    };
   }
 
   await context.retain(content);
