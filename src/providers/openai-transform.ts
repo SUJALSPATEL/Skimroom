@@ -6,16 +6,17 @@
  *
  * - Only requests whose top-level `input` is an *array* of typed items are
  *   inspected. A string `input` is left completely unchanged.
- * - Items with `type === "function_call_output"` are candidates whose plain
- *   string `output` may be optimized. A `function_call` (the model's own
- *   tool invocation) is never confused with the output returned by
- *   executing that call. An array-valued `output` (image/file/other content
- *   items), a missing `output`, or any other shape is never modified.
+ * - Items with `type === "function_call_output"` are candidates whose `output`
+ *   is a plain string or an array of `input_text` blocks. A `function_call`
+ *   (the model's own tool invocation) is never confused with the output
+ *   returned by executing that call. A missing `output` or any other shape is
+ *   never modified.
  * - Items with `type === "custom_tool_call_output"` -- real Codex's default
- *   Code-Mode shell/MCP execution path (see ADR 0011) -- are candidates
- *   whose `output` is always an array of typed blocks. Only well-formed
- *   `{ type: "input_text", text: string }` blocks are eligible; if the array
- *   contains any other block shape (multimodal, malformed, or an unknown
+ *   Code-Mode shell/MCP execution path (see ADR 0011) -- are candidates whose
+ *   `output` is an array of `input_text` blocks.
+ * - Both item types treat arrays the same way: only well-formed
+ *   `{ type: "input_text", text: string }` blocks are eligible, and if the
+ *   array contains any other block shape (multimodal, malformed, or an unknown
  *   type), the entire item is left unchanged rather than guessing at partial
  *   semantics. Eligible blocks are optimized independently: block count,
  *   order, and every other block's content are always preserved exactly.
@@ -40,6 +41,7 @@
 import {
   parseRequestBody,
   replaceJsonStrings,
+  type JsonPath,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
 import {
@@ -220,15 +222,34 @@ interface AnalysisResult {
   readonly customOptimizedCount: number;
 }
 
-/** Whether `block` is a well-formed `{ type: "input_text", text: string }` block. */
-function isWellFormedInputTextBlock(
-  block: unknown,
-): block is { readonly type: "input_text"; readonly text: string } {
-  return (
-    isPlainObject(block) &&
-    block["type"] === "input_text" &&
-    typeof block["text"] === "string"
+interface InputTextBlock {
+  readonly type: "input_text";
+  readonly text: string;
+}
+
+/** Whether every block is a well-formed `{ type: "input_text", text: string }`. */
+function isInputTextArray(blocks: readonly unknown[]): blocks is InputTextBlock[] {
+  return blocks.every(
+    (block) =>
+      isPlainObject(block) &&
+      block["type"] === "input_text" &&
+      typeof block["text"] === "string",
   );
+}
+
+/**
+ * Position of one output string. `blockIndex` marks a custom tool output and
+ * `contentIndex` a block of an array-valued function-call output.
+ */
+type OutcomePosition =
+  | { readonly itemIndex: number; readonly contentIndex?: number }
+  | { readonly itemIndex: number; readonly blockIndex: number };
+
+/** Text-level counters shared by both item families. */
+interface TextIneligibleCounts {
+  unsupported: number;
+  belowMinInputBytes: number;
+  alreadyOptimized: number;
 }
 
 async function analyzeAndTransform(
@@ -246,6 +267,54 @@ async function analyzeAndTransform(
   const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
 
+  /** Judges one string; returns whether it was replaced. */
+  const optimizeText = async (
+    text: string,
+    path: JsonPath,
+    position: OutcomePosition,
+    counts: TextIneligibleCounts,
+  ): Promise<boolean> => {
+    if (containsSkimroomMarker(text)) {
+      counts.alreadyOptimized += 1;
+      return false;
+    }
+    if (utf8Bytes(text) < config.minInputBytes) {
+      counts.belowMinInputBytes += 1;
+      return false;
+    }
+    const classification = classifyToolResult(text);
+    if ("kind" in classification) {
+      counts.unsupported += 1;
+      return false;
+    }
+    const evaluation = await evaluateToolResult(text, classification, config, signal);
+    if (evaluation.status === "skipped") {
+      outcomes.push({
+        ...position,
+        status: "skipped",
+        strategy: evaluation.strategy,
+        originalBytes: evaluation.originalBytes,
+        skipReason: evaluation.skipReason,
+      });
+      return false;
+    }
+    // Only this string is replaced. `call_id`, `id`, `type`, `status`, unknown
+    // fields, and every other block keep their original bytes.
+    edits.push({ path, value: evaluation.deliveredContent });
+    bytesSaved += evaluation.bytesSaved;
+    outcomes.push({
+      ...position,
+      status: "optimized",
+      strategy: evaluation.strategy,
+      originalBytes: evaluation.originalBytes,
+      optimizedBytes: evaluation.deliveredBytes,
+      bytesSaved: evaluation.bytesSaved,
+      originalRetained: evaluation.originalRetained,
+      retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
+    });
+    return true;
+  };
+
   for (let itemIndex = 0; itemIndex < input.length; itemIndex += 1) {
     if (isAborted(signal)) {
       break;
@@ -256,7 +325,7 @@ async function analyzeAndTransform(
     }
     if (item["type"] === "custom_tool_call_output") {
       customExamined += 1;
-      const rawOutput = item["output"];
+      const rawOutput: unknown = item["output"];
       if (rawOutput === undefined) {
         customIneligible.missingOutput += 1;
         continue;
@@ -265,67 +334,24 @@ async function analyzeAndTransform(
         customIneligible.nonArrayOutput += 1;
         continue;
       }
-      if (!rawOutput.every((block) => isWellFormedInputTextBlock(block))) {
+      if (!isInputTextArray(rawOutput)) {
         // At least one block is not a well-formed input_text block (for
         // example a multimodal/image block, or malformed JSON): the entire
         // item is left unchanged rather than guessing at partial semantics.
         customIneligible.malformedBlocks += 1;
         continue;
       }
-      const blocks = rawOutput as {
-        readonly type: "input_text";
-        readonly text: string;
-      }[];
-      for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+      for (const [blockIndex, block] of rawOutput.entries()) {
         if (isAborted(signal)) {
           break;
         }
-        const text = blocks[blockIndex]?.text ?? "";
-        if (containsSkimroomMarker(text)) {
-          customIneligible.alreadyOptimized += 1;
-          continue;
-        }
-        const originalBytes = utf8Bytes(text);
-        if (originalBytes < config.minInputBytes) {
-          customIneligible.belowMinInputBytes += 1;
-          continue;
-        }
-        const classification = classifyToolResult(text);
-        if ("kind" in classification) {
-          customIneligible.unsupported += 1;
-          continue;
-        }
-        const evaluation = await evaluateToolResult(text, classification, config, signal);
-        if (evaluation.status === "skipped") {
-          outcomes.push({
-            itemIndex,
-            blockIndex,
-            status: "skipped",
-            strategy: evaluation.strategy,
-            originalBytes: evaluation.originalBytes,
-            skipReason: evaluation.skipReason,
-          });
-          continue;
-        }
-        // Only this block's `text` string is replaced; the item's other fields
-        // and every other block keep their original bytes.
-        edits.push({
-          path: ["input", itemIndex, "output", blockIndex, "text"],
-          value: evaluation.deliveredContent,
-        });
-        customOptimizedCount += 1;
-        bytesSaved += evaluation.bytesSaved;
-        outcomes.push({
-          itemIndex,
-          blockIndex,
-          status: "optimized",
-          strategy: evaluation.strategy,
-          originalBytes: evaluation.originalBytes,
-          optimizedBytes: evaluation.deliveredBytes,
-          bytesSaved: evaluation.bytesSaved,
-          originalRetained: evaluation.originalRetained,
-          retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
-        });
+        const replaced = await optimizeText(
+          block.text,
+          ["input", itemIndex, "output", blockIndex, "text"],
+          { itemIndex, blockIndex },
+          customIneligible,
+        );
+        customOptimizedCount += replaced ? 1 : 0;
       }
       continue;
     }
@@ -337,74 +363,40 @@ async function analyzeAndTransform(
     }
     examined += 1;
 
-    const rawOutput = item["output"];
+    const rawOutput: unknown = item["output"];
     if (rawOutput === undefined) {
       ineligible.missingOutput += 1;
       continue;
     }
     if (Array.isArray(rawOutput)) {
-      // Image/file/multimodal function-call output: never modified.
-      ineligible.arrayOutput += 1;
+      if (rawOutput.length === 0 || !isInputTextArray(rawOutput)) {
+        // Same rule as for custom tool outputs above.
+        ineligible.arrayOutput += 1;
+        continue;
+      }
+      for (const [contentIndex, block] of rawOutput.entries()) {
+        if (isAborted(signal)) {
+          break;
+        }
+        await optimizeText(
+          block.text,
+          ["input", itemIndex, "output", contentIndex, "text"],
+          { itemIndex, contentIndex },
+          ineligible,
+        );
+      }
       continue;
     }
-    if (typeof rawOutput !== "string") {
+    if (typeof rawOutput !== "string" || rawOutput.length === 0) {
       ineligible.nonStringOutput += 1;
       continue;
     }
-    if (rawOutput.length === 0) {
-      ineligible.nonStringOutput += 1;
-      continue;
-    }
-    if (containsSkimroomMarker(rawOutput)) {
-      ineligible.alreadyOptimized += 1;
-      continue;
-    }
-    const originalBytes = utf8Bytes(rawOutput);
-    if (originalBytes < config.minInputBytes) {
-      ineligible.belowMinInputBytes += 1;
-      continue;
-    }
-
-    const classification = classifyToolResult(rawOutput);
-    if ("kind" in classification) {
-      ineligible.unsupported += 1;
-      continue;
-    }
-
-    const evaluation = await evaluateToolResult(
+    await optimizeText(
       rawOutput,
-      classification,
-      config,
-      signal,
+      ["input", itemIndex, "output"],
+      { itemIndex },
+      ineligible,
     );
-    if (evaluation.status === "skipped") {
-      outcomes.push({
-        itemIndex,
-        status: "skipped",
-        strategy: evaluation.strategy,
-        originalBytes: evaluation.originalBytes,
-        skipReason: evaluation.skipReason,
-      });
-      continue;
-    }
-
-    // Replace only the `output` string of this item. `call_id`, `id`, `type`,
-    // `status`, and every unknown field keep their original bytes.
-    edits.push({
-      path: ["input", itemIndex, "output"],
-      value: evaluation.deliveredContent,
-    });
-    bytesSaved += evaluation.bytesSaved;
-    outcomes.push({
-      itemIndex,
-      status: "optimized",
-      strategy: evaluation.strategy,
-      originalBytes: evaluation.originalBytes,
-      optimizedBytes: evaluation.deliveredBytes,
-      bytesSaved: evaluation.bytesSaved,
-      originalRetained: evaluation.originalRetained,
-      retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
-    });
   }
 
   const mutated = edits.length > 0;
