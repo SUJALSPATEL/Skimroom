@@ -32,9 +32,13 @@ import { SKIMROOM_STORAGE_DIR_ENV } from "../mcp/config.js";
 import { ProxyConfigurationError, ProxyStartupError } from "../proxy/errors.js";
 import { LocalProxy } from "../proxy/local-proxy.js";
 import { isToolResultStrategyName } from "../proxy/transformation.js";
-import type {
-  ProxyTransformationOptions,
-  ToolResultStrategyName,
+import {
+  DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
+  OPT_IN_TOOL_RESULT_STRATEGY_NAMES,
+  strategyRequiresStorage,
+  TOOL_RESULT_STRATEGY_NAMES,
+  type ProxyTransformationOptions,
+  type ToolResultStrategyName,
 } from "../proxy/transformation-types.js";
 import { DurableContentStore } from "../storage/durable-content-store.js";
 
@@ -188,8 +192,10 @@ Options:
                           compaction (relative paths resolve from the current
                           directory)
   --tool-result-strategies <list>
-                          Comma-separated: json-compaction,log-compaction
-                          (default both)
+                          Comma-separated strategies to use. Default:
+                          ${DEFAULT_TOOL_RESULT_STRATEGY_NAMES.join(",")}
+                          Opt-in (experimental):
+                          ${OPT_IN_TOOL_RESULT_STRATEGY_NAMES.join(",") || "(none)"}
   --tool-result-min-bytes <n>
                           Minimum tool-result size in bytes to consider
   --tool-result-min-savings-bytes <n>
@@ -377,7 +383,7 @@ export function parseWrapArguments(args: readonly string[]): ParseOk | ParseErro
         if (!isToolResultStrategyName(entry)) {
           return {
             ok: false,
-            error: `Unknown tool-result strategy "${entry}". Supported: json-compaction, log-compaction`,
+            error: `Unknown tool-result strategy "${entry}". Supported: ${TOOL_RESULT_STRATEGY_NAMES.join(", ")}`,
           };
         }
         if (!parsedStrategies.includes(entry)) {
@@ -535,7 +541,7 @@ export function parseCodexWrapArguments(args: readonly string[]): ParseOk | Pars
         if (!isToolResultStrategyName(entry)) {
           return {
             ok: false,
-            error: `Unknown tool-result strategy "${entry}". Supported: json-compaction, log-compaction`,
+            error: `Unknown tool-result strategy "${entry}". Supported: ${TOOL_RESULT_STRATEGY_NAMES.join(", ")}`,
           };
         }
         if (!parsedStrategies.includes(entry)) {
@@ -769,10 +775,10 @@ export async function runWrapSession(
   if (optimizeToolResults) {
     const strategies = options.strategies;
     const includesReversible =
-      strategies === undefined || strategies.includes("log-compaction");
+      strategies === undefined || strategies.some(strategyRequiresStorage);
     if (includesReversible && storageDirectory === undefined) {
       io.writeError(
-        "skimroom: reversible log compaction requires durable storage. Pass --storage-dir <directory> (or set " +
+        "skimroom: reversible optimization requires durable storage. Pass --storage-dir <directory> (or set " +
           `${SKIMROOM_STORAGE_DIR_ENV}) so the proxy and the Skimroom MCP server share one store. ` +
           "To run without reversible references, pass --tool-result-strategies json-compaction.\n",
       );

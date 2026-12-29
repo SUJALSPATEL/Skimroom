@@ -20,17 +20,23 @@
  */
 import { createOptimizer } from "../engine/engine.js";
 import {
+  CONTENT_REFERENCE_PREFIX,
+  contentReferenceFromDigest,
   parseContentReference,
   type ContentReference,
   type ContentStore,
 } from "../storage/content-store.js";
-import { jsonCompactionStrategy } from "../strategies/json-compaction.js";
-import { logCompactionStrategy } from "../strategies/log-compaction.js";
-import type { OptimizationStrategy } from "../strategies/strategy.js";
+import { sha256Hex, utf8ByteLength } from "../storage/encoding.js";
+import {
+  TEXT_STRATEGY_NAMES,
+  textStrategy,
+  type TextStrategyName,
+} from "../strategies/registry.js";
 import { OptimizationInputError, type ContentType } from "../types.js";
 import { ProxyConfigurationError } from "./errors.js";
 import type { ProxyOptimizationMiddleware } from "./optimization.js";
 import {
+  DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
   TOOL_RESULT_STRATEGY_NAMES,
   type ProxyTransformationOptions,
   type ResolvedToolResultConfig,
@@ -58,6 +64,11 @@ const SKIMROOM_REFERENCE_PATTERN = /skimroom:\/\/v1\/[0-9a-f]{64}/;
  * delivered content, so checking both ends is sufficient and bounded.
  */
 const MARKER_SCAN_WINDOW = 4_096;
+/**
+ * How much smaller a reversible result must be than a lossless one to be
+ * preferred. Lossless output never needs a retrieval call.
+ */
+const REVERSIBLE_ADVANTAGE = 0.05;
 
 /**
  * Returns true when `content` already carries a Skimroom optimization marker
@@ -111,7 +122,7 @@ function readStrategies(
   value: readonly ToolResultStrategyName[] | undefined,
 ): readonly ToolResultStrategyName[] {
   if (value === undefined) {
-    return [...TOOL_RESULT_STRATEGY_NAMES];
+    return [...DEFAULT_TOOL_RESULT_STRATEGY_NAMES];
   }
   if (!Array.isArray(value)) {
     throw new ProxyConfigurationError(
@@ -436,30 +447,56 @@ function isContentReference(value: unknown): value is ContentReference {
   return typeof value === "string" && parseContentReference(value) !== undefined;
 }
 
-/** Creates a strategy list with only the strategies needed for one evaluation. */
-function selectStrategy(
-  strategyName: ToolResultTransformationStrategy,
-): OptimizationStrategy | undefined {
-  switch (strategyName) {
-    case "json-compaction":
-      return jsonCompactionStrategy;
-    case "log-compaction":
-      return logCompactionStrategy;
-    default:
-      return undefined;
-  }
+/** Enabled strategies that support a content type, in registry order. */
+function candidateStrategies(
+  contentType: ContentType,
+  config: ResolvedToolResultConfig,
+): readonly TextStrategyName[] {
+  return TEXT_STRATEGY_NAMES.filter(
+    (name) =>
+      config.strategies.includes(name) &&
+      textStrategy(name).metadata.supportedContentTypes.includes(contentType),
+  );
+}
+
+/**
+ * A store that keeps nothing: it only computes the reference the real store
+ * would assign. Candidates are compared against it, so content is written to
+ * durable storage for the chosen result only.
+ */
+function createDryRunStore(): ContentStore {
+  const references = new Set<string>();
+  const unavailable = (): never => {
+    throw new Error("The dry-run store holds no content");
+  };
+  return {
+    put(content) {
+      const reference = contentReferenceFromDigest(sha256Hex(content));
+      references.add(reference);
+      return {
+        reference,
+        bytes: utf8ByteLength(content),
+        digest: reference.slice(CONTENT_REFERENCE_PREFIX.length),
+        deduplicated: false,
+      };
+    },
+    get: unavailable,
+    has: (reference) => references.has(reference),
+    delete: unavailable,
+    clear: unavailable,
+  };
 }
 
 /**
  * Evaluates one tool-result string that has already been classified and
- * passed the size, marker, and strategy-enablement checks.
+ * passed the size and marker checks.
  *
- * The existing optimization engine and strategies perform the actual work.
- * Savings thresholds are applied to the *delivered* content (including the
- * notice) so a transformation is applied only when the bytes the provider
- * receives actually shrink enough. Lossy strategies require a configured
- * content store and a successful retention before any replacement is
- * returned.
+ * With one enabled strategy for the content type, that strategy decides. With
+ * several, each is tried without writing to storage and the smallest delivered
+ * result wins; a reversible result must beat the best lossless one by
+ * `REVERSIBLE_ADVANTAGE`, because reading it may cost a retrieval. The winner is
+ * then produced again against the real store. If its original cannot be
+ * retained, the best remaining strategy that needs no storage is used instead.
  */
 export async function evaluateToolResult(
   content: string,
@@ -467,27 +504,103 @@ export async function evaluateToolResult(
   config: ResolvedToolResultConfig,
   signal?: AbortSignal,
 ): Promise<ToolResultEvaluation> {
-  const strategyName = classification.strategy;
+  const { contentType } = classification;
+  const enabled = candidateStrategies(contentType, config);
+  const usable = enabled.filter(
+    (name) =>
+      config.storage !== undefined ||
+      textStrategy(name).metadata.requiresStorage !== true,
+  );
+  const only = usable.length === 0 ? enabled[0] : usable[0];
+  if (only === undefined) {
+    return {
+      status: "skipped",
+      strategy: classification.strategy,
+      skipReason: "strategy-disabled",
+      originalBytes: utf8Bytes(content),
+    };
+  }
+  if (usable.length <= 1) {
+    return evaluateWithStrategy(content, contentType, only, config, signal);
+  }
+
+  const { storage, ...withoutStorage } = config;
+  const dryRunConfig: ResolvedToolResultConfig =
+    storage === undefined
+      ? withoutStorage
+      : { ...withoutStorage, storage: createDryRunStore() };
+  const ranked: { readonly name: TextStrategyName; readonly cost: number }[] = [];
+  let firstSkip: ToolResultEvaluation | undefined;
+  for (const name of usable) {
+    const trial = await evaluateWithStrategy(
+      content,
+      contentType,
+      name,
+      dryRunConfig,
+      signal,
+    );
+    if (trial.status === "optimized") {
+      const reversible = textStrategy(name).metadata.requiresStorage === true;
+      ranked.push({
+        name,
+        cost: trial.deliveredBytes / (reversible ? 1 - REVERSIBLE_ADVANTAGE : 1),
+      });
+    } else {
+      firstSkip ??= trial;
+    }
+  }
+  // Stable sort: equal costs keep registry order.
+  ranked.sort((left, right) => left.cost - right.cost);
+
+  let retentionFailure: ToolResultEvaluation | undefined;
+  for (const { name } of ranked) {
+    if (
+      retentionFailure !== undefined &&
+      textStrategy(name).metadata.requiresStorage === true
+    ) {
+      continue;
+    }
+    const evaluation = await evaluateWithStrategy(
+      content,
+      contentType,
+      name,
+      config,
+      signal,
+    );
+    if (evaluation.status === "optimized" || evaluation.skipReason === "cancelled") {
+      return evaluation;
+    }
+    retentionFailure ??= evaluation;
+  }
+  return (
+    retentionFailure ??
+    firstSkip ?? {
+      status: "skipped",
+      strategy: only,
+      skipReason: "no-optimization-benefit",
+      originalBytes: utf8Bytes(content),
+    }
+  );
+}
+
+/**
+ * Runs one strategy through the optimization engine.
+ *
+ * Savings thresholds are applied to the *delivered* content (including the
+ * notice) so a transformation is applied only when the bytes the provider
+ * receives actually shrink enough. Lossy strategies require a configured
+ * content store and a successful retention before any replacement is
+ * returned.
+ */
+async function evaluateWithStrategy(
+  content: string,
+  contentType: ContentType,
+  strategyName: TextStrategyName,
+  config: ResolvedToolResultConfig,
+  signal: AbortSignal | undefined,
+): Promise<ToolResultEvaluation> {
+  const strategy = textStrategy(strategyName);
   const originalBytes = utf8Bytes(content);
-
-  if (!config.strategies.includes(strategyName)) {
-    return {
-      status: "skipped",
-      strategy: strategyName,
-      skipReason: "strategy-disabled",
-      originalBytes,
-    };
-  }
-
-  const strategy = selectStrategy(strategyName);
-  if (strategy === undefined) {
-    return {
-      status: "skipped",
-      strategy: strategyName,
-      skipReason: "strategy-disabled",
-      originalBytes,
-    };
-  }
 
   if (strategy.metadata.requiresStorage === true && config.storage === undefined) {
     return {
@@ -514,7 +627,7 @@ export async function evaluateToolResult(
   let result: Awaited<ReturnType<typeof optimizer>>;
   try {
     result = await optimizer(
-      { content, contentType: classification.contentType },
+      { content, contentType: contentType },
       { strategies: [strategyName] },
     );
   } catch (error) {
@@ -522,8 +635,7 @@ export async function evaluateToolResult(
       return {
         status: "skipped",
         strategy: strategyName,
-        skipReason:
-          classification.contentType === "json" ? "invalid-json" : "strategy-error",
+        skipReason: contentType === "json" ? "invalid-json" : "strategy-error",
         originalBytes,
       };
     }
@@ -550,10 +662,7 @@ export async function evaluateToolResult(
       warningCodes.includes("strategy-error")
     ) {
       skipReason = "retention-failed";
-    } else if (
-      classification.contentType === "json" &&
-      skipped?.reason === "invalid-content"
-    ) {
+    } else if (contentType === "json" && skipped?.reason === "invalid-content") {
       skipReason = "invalid-json";
     } else if (
       skipped?.reason === "no-optimization-benefit" ||
@@ -619,7 +728,7 @@ export async function evaluateToolResult(
   return {
     status: "optimized",
     strategy: strategyName,
-    contentType: classification.contentType,
+    contentType: contentType,
     deliveredContent,
     optimizedContent: optimized,
     originalBytes,

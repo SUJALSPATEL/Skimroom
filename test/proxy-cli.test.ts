@@ -422,7 +422,7 @@ describe("skimroom CLI: tool-result optimization options", () => {
     await waitFor(() => stdout.join("").includes("Status: Running"));
     expect(stdout.join("")).toContain("Mode: Tool-result optimization");
     expect(stderr.join("")).toContain("No durable storage directory configured");
-    expect(stderr.join("")).toContain("reversible log compaction is skipped");
+    expect(stderr.join("")).toContain("reversible optimization is skipped");
     expect(stderr.join("")).toContain("SKIMROOM_STORAGE_DIR");
     triggerSignal?.();
     expect(await outcome).toBe(0);
