@@ -22,8 +22,8 @@
  * - When nothing is transformed, the exact original body bytes are returned.
  *
  * The generic optimization strategies are never reimplemented here; this
- * module classifies and evaluates eligible strings through
- * `../proxy/transformation.js`.
+ * module passes eligible strings to `../proxy/repeat-reference.js`, which
+ * evaluates them through `../proxy/transformation.js`.
  *
  * `POST /v1/messages/count_tokens` accepts the same message structure and is
  * transformed through this same transformer, so a token count describes the
@@ -34,11 +34,8 @@ import {
   replaceJsonStrings,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
-import {
-  classifyToolResult,
-  containsSkimroomMarker,
-  evaluateToolResult,
-} from "../proxy/transformation.js";
+import { RepeatTracker, type ToolCallIdentity } from "../proxy/repeat-reference.js";
+import { containsSkimroomMarker } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
   TransformationOutcome,
@@ -210,6 +207,25 @@ function isKnownContentArray(
   );
 }
 
+/**
+ * Whether the provider shows the model all of `messages`. Context management can
+ * clear earlier tool results or compact them; clearing thinking does not.
+ */
+function isHistoryKept(request: Record<string, unknown>): boolean {
+  const management = request["context_management"];
+  if (management === undefined || management === null) {
+    return true;
+  }
+  const edits = isPlainObject(management) ? management["edits"] : undefined;
+  return (
+    Array.isArray(edits) &&
+    edits.every((edit: unknown) => {
+      const type = isPlainObject(edit) ? edit["type"] : undefined;
+      return typeof type === "string" && type.startsWith("clear_thinking");
+    })
+  );
+}
+
 /** Position of one tool-result string; `contentIndex` only for array content. */
 interface TextPosition {
   readonly messageIndex: number;
@@ -221,6 +237,7 @@ async function analyzeAndTransform(
   rawBody: Buffer,
   messages: readonly unknown[],
   config: ResolvedToolResultConfig,
+  repeats: RepeatTracker,
   signal: AbortSignal,
 ): Promise<AnalysisResult> {
   const ineligible = emptyIneligible();
@@ -228,8 +245,13 @@ async function analyzeAndTransform(
   let examined = 0;
   const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
+  const toolNames = new Map<unknown, unknown>();
 
-  const optimizeText = async (text: string, position: TextPosition): Promise<void> => {
+  const optimizeText = async (
+    text: string,
+    call: ToolCallIdentity,
+    position: TextPosition,
+  ): Promise<void> => {
     if (containsSkimroomMarker(text)) {
       ineligible.alreadyOptimized += 1;
       return;
@@ -238,12 +260,11 @@ async function analyzeAndTransform(
       ineligible.belowMinInputBytes += 1;
       return;
     }
-    const classification = classifyToolResult(text);
-    if ("kind" in classification) {
+    const evaluation = await repeats.evaluate(text, call, signal);
+    if (evaluation === undefined) {
       ineligible.unsupported += 1;
       return;
     }
-    const evaluation = await evaluateToolResult(text, classification, config, signal);
     if (evaluation.status === "skipped") {
       outcomes.push({
         ...position,
@@ -287,11 +308,25 @@ async function analyzeAndTransform(
       break;
     }
     const message = messages[messageIndex];
-    if (!isPlainObject(message) || message["role"] !== "user") {
+    if (!isPlainObject(message)) {
       continue;
     }
     const content = message["content"];
     if (!Array.isArray(content)) {
+      continue;
+    }
+    if (message["role"] === "assistant") {
+      for (const block of content as readonly unknown[]) {
+        if (isPlainObject(block) && block["type"] === "tool_use") {
+          toolNames.set(block["id"], block["name"]);
+        } else if (isPlainObject(block) && block["type"] === "compaction") {
+          // The API ignores everything before a compaction block.
+          repeats.reset();
+        }
+      }
+      continue;
+    }
+    if (message["role"] !== "user") {
       continue;
     }
     for (let blockIndex = 0; blockIndex < content.length; blockIndex += 1) {
@@ -312,9 +347,11 @@ async function analyzeAndTransform(
         ineligible.unsupported += 1;
         continue;
       }
+      const callId = block["tool_use_id"];
+      const call = { id: callId, name: toolNames.get(callId) };
       const rawContent: unknown = block["content"];
       if (typeof rawContent === "string" && rawContent.length > 0) {
-        await optimizeText(rawContent, { messageIndex, blockIndex });
+        await optimizeText(rawContent, call, { messageIndex, blockIndex });
         continue;
       }
       if (rawContent === undefined || rawContent === "") {
@@ -342,7 +379,7 @@ async function analyzeAndTransform(
           ineligible.unsupported += 1;
           continue;
         }
-        await optimizeText(text, { messageIndex, blockIndex, contentIndex });
+        await optimizeText(text, call, { messageIndex, blockIndex, contentIndex });
       }
     }
   }
@@ -400,6 +437,7 @@ export function createAnthropicToolResultTransformer(
           body,
           parsed["messages"],
           config,
+          new RepeatTracker(config, isHistoryKept(parsed)),
           request.signal,
         );
       } catch {

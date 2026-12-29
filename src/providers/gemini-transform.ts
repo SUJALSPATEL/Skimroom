@@ -26,9 +26,9 @@
  * - When nothing is transformed, the exact original body bytes are returned.
  *
  * The generic optimization strategies, classification, and the Skimroom
- * Context Notice are never reimplemented here; this module classifies and
- * evaluates eligible strings through `../proxy/transformation.js`, exactly as
- * the Anthropic and OpenAI transformers do.
+ * Context Notice are never reimplemented here; this module passes eligible
+ * strings to `../proxy/repeat-reference.js`, exactly as the Anthropic and OpenAI
+ * transformers do.
  */
 import {
   parseRequestBody,
@@ -36,11 +36,8 @@ import {
   type JsonPath,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
-import {
-  classifyToolResult,
-  containsSkimroomMarker,
-  evaluateToolResult,
-} from "../proxy/transformation.js";
+import { RepeatTracker, type ToolCallIdentity } from "../proxy/repeat-reference.js";
+import { containsSkimroomMarker } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
   TransformationOutcome,
@@ -285,9 +282,12 @@ async function analyzeAndTransform(
   let examined = 0;
   const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
+  // Gemini has no request option that drops earlier contents.
+  const repeats = new RepeatTracker(config, true);
 
   const optimizeText = async (
     candidate: CandidateText,
+    call: ToolCallIdentity,
     contentIndex: number,
     partIndex: number,
   ): Promise<void> => {
@@ -300,8 +300,8 @@ async function analyzeAndTransform(
       ineligible.belowMinInputBytes += 1;
       return;
     }
-    const classification = classifyToolResult(text);
-    if ("kind" in classification) {
+    const evaluation = await repeats.evaluate(text, call, signal);
+    if (evaluation === undefined) {
       ineligible.unsupported += 1;
       return;
     }
@@ -311,7 +311,6 @@ async function analyzeAndTransform(
       ...(blockList === undefined ? {} : { blockList }),
       ...(blockIndex === undefined ? {} : { blockIndex }),
     };
-    const evaluation = await evaluateToolResult(text, classification, config, signal);
     if (evaluation.status === "skipped") {
       outcomes.push({
         ...position,
@@ -386,11 +385,12 @@ async function analyzeAndTransform(
         continue;
       }
       ineligible.unsupported += search.skippedBlocks;
+      const call = { id: functionResponse["id"], name: functionResponse["name"] };
       for (const candidate of search.texts) {
         if (isAborted(signal)) {
           break;
         }
-        await optimizeText(candidate, contentIndex, partIndex);
+        await optimizeText(candidate, call, contentIndex, partIndex);
       }
     }
   }

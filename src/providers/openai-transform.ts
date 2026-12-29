@@ -31,9 +31,9 @@
  * - When nothing is transformed, the exact original body bytes are returned.
  *
  * The generic optimization strategies, classification, and the Skimroom
- * Context Notice are never reimplemented here; this module classifies and
- * evaluates eligible strings through `../proxy/transformation.js`, exactly as
- * the Anthropic tool-result transformer does. Only items present in the
+ * Context Notice are never reimplemented here; this module passes eligible
+ * strings to `../proxy/repeat-reference.js`, exactly as the Anthropic
+ * tool-result transformer does. Only items present in the
  * current request body are considered; provider-managed conversation state
  * referenced by `previous_response_id` or `conversation` is never read or
  * altered, because it is not present in the request.
@@ -44,11 +44,8 @@ import {
   type JsonPath,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
-import {
-  classifyToolResult,
-  containsSkimroomMarker,
-  evaluateToolResult,
-} from "../proxy/transformation.js";
+import { RepeatTracker, type ToolCallIdentity } from "../proxy/repeat-reference.js";
+import { containsSkimroomMarker } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
   TransformationOutcome,
@@ -252,10 +249,25 @@ interface TextIneligibleCounts {
   alreadyOptimized: number;
 }
 
+/**
+ * Whether the provider shows the model all of `input`: automatic truncation and
+ * server-side context management can both drop earlier items.
+ */
+function isHistoryKept(request: Record<string, unknown>): boolean {
+  const management = request["context_management"];
+  return (
+    request["truncation"] !== "auto" &&
+    (management === undefined ||
+      management === null ||
+      (Array.isArray(management) && management.length === 0))
+  );
+}
+
 async function analyzeAndTransform(
   rawBody: Buffer,
   input: readonly unknown[],
   config: ResolvedToolResultConfig,
+  repeats: RepeatTracker,
   signal: AbortSignal,
 ): Promise<AnalysisResult> {
   const ineligible = emptyIneligible();
@@ -267,9 +279,12 @@ async function analyzeAndTransform(
   const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
 
+  const toolNames = new Map<unknown, unknown>();
+
   /** Judges one string; returns whether it was replaced. */
   const optimizeText = async (
     text: string,
+    call: ToolCallIdentity,
     path: JsonPath,
     position: OutcomePosition,
     counts: TextIneligibleCounts,
@@ -282,12 +297,11 @@ async function analyzeAndTransform(
       counts.belowMinInputBytes += 1;
       return false;
     }
-    const classification = classifyToolResult(text);
-    if ("kind" in classification) {
+    const evaluation = await repeats.evaluate(text, call, signal);
+    if (evaluation === undefined) {
       counts.unsupported += 1;
       return false;
     }
-    const evaluation = await evaluateToolResult(text, classification, config, signal);
     if (evaluation.status === "skipped") {
       outcomes.push({
         ...position,
@@ -323,6 +337,8 @@ async function analyzeAndTransform(
     if (!isPlainObject(item)) {
       continue;
     }
+    const callId = item["call_id"];
+    const call = { id: callId, name: toolNames.get(callId) };
     if (item["type"] === "custom_tool_call_output") {
       customExamined += 1;
       const rawOutput: unknown = item["output"];
@@ -347,6 +363,7 @@ async function analyzeAndTransform(
         }
         const replaced = await optimizeText(
           block.text,
+          call,
           ["input", itemIndex, "output", blockIndex, "text"],
           { itemIndex, blockIndex },
           customIneligible,
@@ -358,7 +375,16 @@ async function analyzeAndTransform(
     if (item["type"] !== "function_call_output") {
       // Not a function-call output: includes `function_call` items (the
       // model's own tool invocation), messages, reasoning items, and every
-      // other item type. None of those are ever examined or modified here.
+      // other item type. None of those are ever modified here.
+      if (item["type"] === "function_call" || item["type"] === "custom_tool_call") {
+        toolNames.set(callId, item["name"]);
+      } else if (
+        typeof item["type"] === "string" &&
+        item["type"].includes("compaction")
+      ) {
+        // A compaction item stands in for everything before it.
+        repeats.reset();
+      }
       continue;
     }
     examined += 1;
@@ -380,6 +406,7 @@ async function analyzeAndTransform(
         }
         await optimizeText(
           block.text,
+          call,
           ["input", itemIndex, "output", contentIndex, "text"],
           { itemIndex, contentIndex },
           ineligible,
@@ -393,6 +420,7 @@ async function analyzeAndTransform(
     }
     await optimizeText(
       rawOutput,
+      call,
       ["input", itemIndex, "output"],
       { itemIndex },
       ineligible,
@@ -457,7 +485,13 @@ export function createOpenAiFunctionOutputTransformer(
 
       let result: AnalysisResult;
       try {
-        result = await analyzeAndTransform(body, input, config, request.signal);
+        result = await analyzeAndTransform(
+          body,
+          input,
+          config,
+          new RepeatTracker(config, isHistoryKept(parsed)),
+          request.signal,
+        );
       } catch {
         // Fail open: any unexpected error preserves the original bytes.
         return unchangedOutcome(Math.max(0, performance.now() - started));
