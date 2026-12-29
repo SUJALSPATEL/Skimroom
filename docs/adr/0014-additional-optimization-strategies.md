@@ -73,11 +73,38 @@ switched on.
 - Text that was already sent stays the same while its original can be read, even if new writes fail. It
   changes once if an original is lost and cannot be saved again, if one that could not be saved at first
   is saved later, or if strategies are switched on in the middle of a session. Each change invalidates
-  the provider's cache from that point on.
+  the provider's cache from that point on. "When storage fails" below has the details.
 - No live model has been tested with these formats. The evaluation shows that information is present or
   can be retrieved, not that a model answers equally well.
 
+### When storage fails
+
+An output is only shortened with a reference if its original can be retrieved at that moment.
+Otherwise it is sent in full. Neither case changes what the text says, only its form.
+
+| Situation                                                | What the next requests contain                                 |
+| -------------------------------------------------------- | -------------------------------------------------------------- |
+| Writes fail, the original can still be read              | The same text as before. The write is tried again after 60 s   |
+| Writes fail for a new output                             | Full text, then the short form once writes work: one change    |
+| Writes fail and the original is lost, damaged or expired | Full text (one change), then the short form again (second one) |
+| Writes work and the original is lost                     | The same text. The original is saved again from the request    |
+
+- **Each output can change once per recovery.** Storage that fails again and again can therefore cause
+  a change in many requests. Every change costs one cache write for the messages after it.
+- **A damaged original** goes unnoticed until someone reads it or it is written again, which happens 5
+  to 10 minutes after its last full write if the agent still sends it. A retrieval in that time fails
+  with `integrity`, never with wrong content. It also removes the damaged copy, so the agent's next
+  request saves the original again (if at least a second has passed) and the retrieval then works. If
+  the agent no longer sends the output, the original stays lost.
+- **A full store** that another process writes to can evict an original whose own rewrites fail. Its
+  reference then fails until the next request, which contains the full text.
+- **A lock that stays busy** costs up to 5 s for each original that is due, one after the other. Large
+  sessions can wait for minutes. This was already so before originals were read back.
+
 ## Alternatives considered
+
+- **Never shortening an output that was once sent in full:** avoids the change after a recovery, but
+  cost more in simulated sessions with short outages.
 
 - **Summaries by a local model:** rejected for now, because of its size and because a summary can lose
   facts silently.
