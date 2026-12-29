@@ -3,6 +3,7 @@ import { lineNumbersStrategy } from "./line-numbers.js";
 import { logCompactionStrategy } from "./log-compaction.js";
 import { searchGroupingStrategy } from "./search-grouping.js";
 import type { OptimizationStrategy } from "./strategy.js";
+import { terminalOutputStrategy } from "./terminal-output.js";
 
 /**
  * The strategies that can rewrite one piece of live tool output.
@@ -18,6 +19,7 @@ const TEXT_STRATEGIES = {
   "log-compaction": logCompactionStrategy,
   "search-grouping": searchGroupingStrategy,
   "line-numbers": lineNumbersStrategy,
+  "terminal-output": terminalOutputStrategy,
 } as const satisfies Readonly<Record<string, OptimizationStrategy>>;
 
 /** Name of a strategy that rewrites one piece of tool output. */
