@@ -2,7 +2,8 @@
  * Experiment 1: which regrouping layout of search hits and path lists saves most?
  * Every layout is decoded again, a layout that does not restore the input is not counted.
  */
-import { describe, latency, reduction, row } from "./lib.js";
+import { describe, latency, readTree, reduction, row } from "./lib.js";
+import { searchGroupingStrategy } from "../../src/strategies/search-grouping.js";
 import { pathListSamples, searchSamples, type Sample } from "./search-fixtures.js";
 
 const HIT = /^((?:[A-Za-z]:)?[^:]+?)([:-])(\d+)\2(.*)$/;
@@ -152,10 +153,64 @@ for (const order of ["sorted", "shuffled"] as const) {
   }
 }
 
+/** Reads hits the way a person does: the last file name printed above an entry applies. */
+function answers(text: string): string[] {
+  let heading = "";
+  return text.split("\n").flatMap((line) => {
+    const full = HIT.exec(line);
+    const entry = /^(\d+)([:-])(.*)$/.exec(line);
+    if (entry) return [[heading, entry[1], entry[2], entry[3]].join("|")];
+    if (full) return [[full[1], full[3], full[2], full[4]].join("|")];
+    if (line !== "--") heading = line;
+    return [];
+  });
+}
+
+/** The same for path lists: an indented name belongs to the directory above it. */
+function listedPaths(text: string): string[] {
+  let directory = "";
+  return text.split("\n").flatMap((line) => {
+    if (/[\\/]$/.test(line)) directory = line;
+    else return [line.startsWith(" ") ? directory + line.slice(1) : line];
+    return [];
+  });
+}
+
+function strategyOutput(text: string): string {
+  const outcome = searchGroupingStrategy.apply(text, {
+    contentType: "log",
+    canRetain: false,
+    retain: () => Promise.reject(new Error("not available")),
+  });
+  if (outcome instanceof Promise) throw new Error("expected a synchronous outcome");
+  return outcome.status === "optimized" ? outcome.content : text;
+}
+
+console.log("Production strategy (unchanged results count as 0%)");
+for (const [name, samples, read] of [
+  ["search hits, no context", searchSamples(0), answers],
+  ["search hits, 2 context lines", searchSamples(2), answers],
+  ["path lists, sorted", pathListSamples("sorted"), listedPaths],
+  ["path lists, shuffled", pathListSamples("shuffled"), listedPaths],
+] as const) {
+  const results = samples.map(({ text }) => ({ text, result: strategyOutput(text) }));
+  const correct = results.filter(
+    ({ text, result }) => read(text).join("\n") === read(result).join("\n"),
+  ).length;
+  row(name, describe(results.map(({ text, result }) => reduction(text, result))));
+  row("", `path, line and text read back ${String(correct)}/${String(samples.length)}`);
+}
+const others = [
+  ...readTree("src", [".ts"]),
+  ...readTree("docs", [".md"]),
+  ...readTree("test", [".ts"]),
+];
+const touched = others.filter(({ text }) => strategyOutput(text) !== text).length;
+row("source and Markdown files changed", `${String(touched)}/${String(others.length)}`);
+
 const largest = searchSamples(2).sort((a, b) => b.text.length - a.text.length)[0];
-const plain = HIT_LAYOUTS[0];
-if (largest && plain) {
-  const elapsed = latency(() => groupHits(largest.text, plain));
+if (largest) {
+  const elapsed = latency(() => strategyOutput(largest.text));
   row(
     "latency",
     `${elapsed.toFixed(2)} ms for ${String(largest.text.length)} characters`,
