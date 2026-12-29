@@ -1,5 +1,6 @@
 import { jsonCompactionStrategy } from "./json-compaction.js";
 import { logCompactionStrategy } from "./log-compaction.js";
+import { searchGroupingStrategy } from "./search-grouping.js";
 import type { OptimizationStrategy } from "./strategy.js";
 
 /**
@@ -14,6 +15,7 @@ import type { OptimizationStrategy } from "./strategy.js";
 const TEXT_STRATEGIES = {
   "json-compaction": jsonCompactionStrategy,
   "log-compaction": logCompactionStrategy,
+  "search-grouping": searchGroupingStrategy,
 } as const satisfies Readonly<Record<string, OptimizationStrategy>>;
 
 /** Name of a strategy that rewrites one piece of tool output. */
