@@ -4,8 +4,13 @@ import { describe, expect, it } from "vitest";
 import { createAnthropicToolResultTransformer } from "../src/providers/anthropic-transform.js";
 import { createOpenAiFunctionOutputTransformer } from "../src/providers/openai-transform.js";
 import { RepeatTracker } from "../src/proxy/repeat-reference.js";
-import { resolveToolResultConfig } from "../src/proxy/transformation.js";
+import {
+  classifyToolResult,
+  evaluateToolResult,
+  resolveToolResultConfig,
+} from "../src/proxy/transformation.js";
 import { TOOL_RESULT_STRATEGY_NAMES } from "../src/proxy/transformation-types.js";
+import type { ContentReference } from "../src/storage/content-store.js";
 import { InMemoryContentStore } from "../src/storage/memory-content-store.js";
 import { lineNumbersStrategy } from "../src/strategies/line-numbers.js";
 import { shortenTerminalOutput } from "../src/strategies/terminal-output.js";
@@ -201,4 +206,34 @@ it("does not take ids of a table with empty names for line numbers", async () =>
     retain: () => Promise.reject(new Error("not used")),
   });
   expect(outcome.status).toBe("unchanged");
+});
+
+it("shortens a coloured test run and keeps the failure and its original", async () => {
+  const esc = String.fromCharCode(27);
+  const green = (text: string): string => `${esc}[32m${text}${esc}[39m`;
+  const run = [
+    " RUN  v3.0.5 /home/me/app",
+    "",
+    ...range(
+      60,
+      (index) => ` ${green("✓")} src/a.test.ts > adds item ${String(index)} 1ms`,
+    ),
+    ` ${esc}[31m×${esc}[39m src/a.test.ts > removes items 4ms`,
+    "",
+    ` Test Files  ${esc}[31m1 failed${esc}[39m (1)`,
+    `      Tests  ${esc}[31m1 failed${esc}[39m | ${green("60 passed")} (61)`,
+    "   Start at  10:11:12",
+    "   Duration  300ms",
+  ].join("\n");
+  const settings = config();
+  const classification = classifyToolResult(run);
+  if ("kind" in classification) throw new Error("Coloured output was refused");
+  const result = await evaluateToolResult(run, classification, settings, signal);
+  if (result.status !== "optimized") throw new Error("Nothing was shortened");
+  expect(result.strategy).toBe("terminal-output");
+  expect(result.deliveredContent).toContain("60 passing tests omitted");
+  expect(result.deliveredContent).toContain("× src/a.test.ts > removes items 4ms");
+  const reference = /skimroom:\/\/v1\/[0-9a-f]{64}/.exec(result.deliveredContent)?.[0];
+  const stored = await settings.storage?.get(reference as ContentReference);
+  expect(stored?.content).toBe(run);
 });

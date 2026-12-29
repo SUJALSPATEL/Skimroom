@@ -214,6 +214,17 @@ describe("tool-result classification and marker detection", () => {
     expect(classifyToolResult("a single line of prose without breaks")).toEqual({
       kind: "unsupported",
     });
+    const esc = String.fromCharCode(27);
+    expect(classifyToolResult(`${esc}[1;32mok${esc}[0m\nnext`)).toMatchObject({
+      contentType: "log",
+    });
+    for (const sequence of ["[2K", "[1A", "]0;title", "", "[32"]) {
+      expect(classifyToolResult(`${esc}[32mok${esc}[0m ${esc}${sequence}\nnext`)).toEqual(
+        {
+          kind: "unsupported",
+        },
+      );
+    }
     expect(classifyToolResult(`binary${String.fromCharCode(0)}content\nnext`)).toEqual({
       kind: "unsupported",
     });

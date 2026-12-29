@@ -329,9 +329,14 @@ export type ToolResultClassification =
 
 /** Text-like content must contain actual line breaks to be treated as logs. */
 const LOG_LINE_BREAK = /\r?\n/;
-/** Control characters other than common whitespace make binary output unsupported. */
-// eslint-disable-next-line no-control-regex
-const BINARY_CONTROL = new RegExp("[\u0000-\u0008\u000b\u000c\u000e-\u001f]");
+/**
+ * Control characters other than common whitespace make binary output unsupported.
+ * Colour codes (`ESC [ ... m`) only decorate text, so they are allowed; any other
+ * escape sequence, such as one that moves the cursor, is not.
+ */
+const BINARY_CONTROL =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f]|\u001b(?!\[[0-9;:]{0,40}m)/;
 /** Longest single-line prefix inspected when sniffing JSON. */
 const JSON_SNIFF_LIMIT = 1_000_000;
 
