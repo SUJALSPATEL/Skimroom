@@ -82,10 +82,10 @@ interface Session {
 export interface CacheScenario {
   readonly name: string;
   /**
-   * Requests that may differ from what was sent before. One is allowed when an
-   * original was sent in full and can be shortened now, or was shortened and is lost.
+   * Requests that differ from what was sent before. That happens when an original was
+   * sent in full and can be saved now, and when a shortened one is lost for good.
    */
-  readonly allowedChanges: 0 | 1;
+  readonly allowedChanges: number;
   readonly event?: (session: Session, turn: number) => void | Promise<void>;
 }
 
@@ -160,6 +160,26 @@ export const SCENARIOS: readonly CacheScenario[] = [
       }
     },
   },
+  {
+    name: "storage is deleted before turn 4, writes work again from turn 7",
+    allowedChanges: 2,
+    event(session, turn) {
+      if (turn === 4) {
+        rmSync(session.directory, { recursive: true, force: true });
+        session.failWrites = true;
+        session.wait(2_000);
+      }
+      if (turn === 7) session.failWrites = false;
+    },
+  },
+  {
+    // The output of each failing turn is sent in full and shortened one turn later.
+    name: "writes fail in every second turn",
+    allowedChanges: 4,
+    event(session, turn) {
+      session.failWrites = turn % 2 === 1;
+    },
+  },
 ];
 
 export function blobFiles(directory: string): string[] {
@@ -185,7 +205,7 @@ export interface CacheResult {
   readonly simulatedCost: number;
 }
 
-async function play(
+export async function playScenario(
   scenario: CacheScenario,
 ): Promise<Omit<CacheResult, "simulatedCostRatio">> {
   const folder = temporaryDirectory();
@@ -254,7 +274,7 @@ export async function runCacheScenarios(): Promise<CacheResult[]> {
   const results: CacheResult[] = [];
   let baseline = 0;
   for (const scenario of SCENARIOS) {
-    const result = await play(scenario);
+    const result = await playScenario(scenario);
     baseline ||= result.simulatedCost;
     results.push({ ...result, simulatedCostRatio: result.simulatedCost / baseline });
   }
