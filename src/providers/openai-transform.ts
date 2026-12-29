@@ -20,6 +20,7 @@
  *   type), the entire item is left unchanged rather than guessing at partial
  *   semantics. Eligible blocks are optimized independently: block count,
  *   order, and every other block's content are always preserved exactly.
+ * - An item that Skimroom itself produced or retrieved is skipped entirely.
  * - Only the eligible `output` field (or block's `text` field) is replaced.
  *   `call_id`, `id`, `type`, `status`, every other known or unknown field,
  *   item ordering, and every unrelated top-level request property
@@ -44,8 +45,12 @@ import {
   type JsonPath,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
-import { RepeatTracker, type ToolCallIdentity } from "../proxy/repeat-reference.js";
-import { containsSkimroomMarker } from "../proxy/transformation.js";
+import {
+  isSkimroomOutput,
+  RepeatTracker,
+  type ToolCallIdentity,
+} from "../proxy/repeat-reference.js";
+import { RETRIEVAL_TOOL_NAME } from "../proxy/transformation.js";
 import type {
   ProviderRequestTransformer,
   TransformationOutcome,
@@ -280,6 +285,8 @@ async function analyzeAndTransform(
   let bytesSaved = 0;
 
   const toolNames = new Map<unknown, unknown>();
+  /** Code-Mode calls, named `exec`, whose script calls the retrieval tool. */
+  const retrievalScripts = new Set<unknown>();
 
   /** Judges one string; returns whether it was replaced. */
   const optimizeText = async (
@@ -289,10 +296,6 @@ async function analyzeAndTransform(
     position: OutcomePosition,
     counts: TextIneligibleCounts,
   ): Promise<boolean> => {
-    if (containsSkimroomMarker(text)) {
-      counts.alreadyOptimized += 1;
-      return false;
-    }
     if (utf8Bytes(text) < config.minInputBytes) {
       counts.belowMinInputBytes += 1;
       return false;
@@ -339,9 +342,23 @@ async function analyzeAndTransform(
     }
     const callId = item["call_id"];
     const call = { id: callId, name: toolNames.get(callId) };
+    const isSkimroomItem = (output: unknown): boolean =>
+      retrievalScripts.has(callId) ||
+      isSkimroomOutput(
+        call.name,
+        Array.isArray(output)
+          ? output.map((block: unknown) =>
+              isPlainObject(block) ? block["text"] : undefined,
+            )
+          : [output],
+      );
     if (item["type"] === "custom_tool_call_output") {
       customExamined += 1;
       const rawOutput: unknown = item["output"];
+      if (isSkimroomItem(rawOutput)) {
+        customIneligible.alreadyOptimized += 1;
+        continue;
+      }
       if (rawOutput === undefined) {
         customIneligible.missingOutput += 1;
         continue;
@@ -378,6 +395,10 @@ async function analyzeAndTransform(
       // other item type. None of those are ever modified here.
       if (item["type"] === "function_call" || item["type"] === "custom_tool_call") {
         toolNames.set(callId, item["name"]);
+        const script = item["type"] === "custom_tool_call" ? item["input"] : undefined;
+        if (typeof script === "string" && script.includes(RETRIEVAL_TOOL_NAME)) {
+          retrievalScripts.add(callId);
+        }
       } else if (
         typeof item["type"] === "string" &&
         item["type"].includes("compaction")
@@ -390,6 +411,10 @@ async function analyzeAndTransform(
     examined += 1;
 
     const rawOutput: unknown = item["output"];
+    if (isSkimroomItem(rawOutput)) {
+      ineligible.alreadyOptimized += 1;
+      continue;
+    }
     if (rawOutput === undefined) {
       ineligible.missingOutput += 1;
       continue;

@@ -16,7 +16,8 @@
  *   - `functionResponse.parts[]`, for parts that are exactly `{ text }`.
  * - A failed response (`response.error`, or MCP's `isError: true`), a
  *   structured `output`, a list with an entry this module cannot interpret, or
- *   any other `response` shape is never modified.
+ *   any other `response` shape is never modified. Neither is a response that
+ *   Skimroom itself produced or retrieved.
  * - Only the eligible string is replaced. `functionResponse.name`,
  *   `functionResponse.id`, every other field of `response`, part/content
  *   ordering, and every unrelated top-level request property are preserved
@@ -36,8 +37,11 @@ import {
   type JsonPath,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
-import { RepeatTracker, type ToolCallIdentity } from "../proxy/repeat-reference.js";
-import { containsSkimroomMarker } from "../proxy/transformation.js";
+import {
+  isSkimroomOutput,
+  RepeatTracker,
+  type ToolCallIdentity,
+} from "../proxy/repeat-reference.js";
 import type {
   ProviderRequestTransformer,
   TransformationOutcome,
@@ -192,6 +196,20 @@ type CandidateSearch =
   | { readonly texts: readonly CandidateText[]; readonly skippedBlocks: number }
   | { readonly reason: "failed" | "missingOutput" | "nonStringOutput" | "unsupported" };
 
+/** Every text a function response carries, whether or not it is replaceable. */
+function allTexts(
+  functionResponse: Record<string, unknown>,
+  response: Record<string, unknown>,
+): readonly unknown[] {
+  const inLists = [response["content"], functionResponse["parts"]].flatMap(
+    (list: unknown) =>
+      Array.isArray(list)
+        ? list.map((block: unknown) => (isPlainObject(block) ? block["text"] : undefined))
+        : [],
+  );
+  return [response["output"], ...inLists];
+}
+
 /** Finds the replaceable text of one function response without changing it. */
 function findCandidates(
   functionResponse: Record<string, unknown>,
@@ -292,10 +310,6 @@ async function analyzeAndTransform(
     partIndex: number,
   ): Promise<void> => {
     const { text, blockList, blockIndex } = candidate;
-    if (containsSkimroomMarker(text)) {
-      ineligible.alreadyOptimized += 1;
-      return;
-    }
     if (utf8Bytes(text) < config.minInputBytes) {
       ineligible.belowMinInputBytes += 1;
       return;
@@ -379,13 +393,17 @@ async function analyzeAndTransform(
       }
       examined += 1;
 
+      const call = { id: functionResponse["id"], name: functionResponse["name"] };
+      if (isSkimroomOutput(call.name, allTexts(functionResponse, response))) {
+        ineligible.alreadyOptimized += 1;
+        continue;
+      }
       const search = findCandidates(functionResponse, response);
       if ("reason" in search) {
         ineligible[search.reason] += 1;
         continue;
       }
       ineligible.unsupported += search.skippedBlocks;
-      const call = { id: functionResponse["id"], name: functionResponse["name"] };
       for (const candidate of search.texts) {
         if (isAborted(signal)) {
           break;

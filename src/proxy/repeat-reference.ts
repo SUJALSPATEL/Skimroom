@@ -16,7 +16,7 @@
  * - The original is retained first; if that fails, no notice is delivered.
  *
  * Provider adapters decide which text is eligible (plain text of successful tool
- * results only) and pass every eligible text through one tracker in request order.
+ * results only, and nothing `isSkimroomOutput` recognizes) and pass every eligible text through one tracker in request order.
  */
 import {
   CONTENT_REFERENCE_PREFIX,
@@ -25,6 +25,7 @@ import {
 } from "../storage/content-store.js";
 import {
   classifyToolResult,
+  containsSkimroomMarker,
   evaluateToolResult,
   RETRIEVAL_TOOL_NAME,
   SKIMROOM_NOTICE_MARKER,
@@ -52,6 +53,26 @@ interface EarlierCall {
 const QUOTABLE = /^[\w.:/-]{1,128}$/;
 /** Length of a reference, so the notice can be sized before anything is stored. */
 const REFERENCE_LENGTH = CONTENT_REFERENCE_PREFIX.length + 64;
+
+/** The retrieval tool's own name, or that name behind a client's prefix. */
+const RETRIEVAL_TOOL = new RegExp(`(?:^|[^A-Za-z0-9])${RETRIEVAL_TOOL_NAME}$`);
+
+/**
+ * Whether a tool output is Skimroom's own: already optimized, or an original
+ * that `retrieve_original` returned. Such an item must be left alone as a whole
+ * and never reach a tracker, or the model could not read what it asked for.
+ *
+ * `texts` are all texts of the item, eligible or not. The retrieval tool answers
+ * with a metadata block that has the reference and a second block that is the bare
+ * original, so one marked text speaks for the others. The tool name covers
+ * clients that drop the metadata.
+ */
+export function isSkimroomOutput(toolName: unknown, texts: readonly unknown[]): boolean {
+  return (
+    (typeof toolName === "string" && RETRIEVAL_TOOL.test(toolName)) ||
+    texts.some((text) => typeof text === "string" && containsSkimroomMarker(text))
+  );
+}
 
 function quotable(value: unknown): value is string {
   return typeof value === "string" && QUOTABLE.test(value);

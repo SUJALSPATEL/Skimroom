@@ -94,7 +94,7 @@ export interface IneligibleToolResultCounts {
   readonly unsupported: number;
   /** Eligible strings shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Strings that already contain a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
 }
 
@@ -116,7 +116,7 @@ export interface IneligibleFunctionOutputCounts {
   readonly unsupported: number;
   /** Eligible strings shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Strings that already contain a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
 }
 
@@ -168,7 +168,7 @@ export interface IneligibleCustomToolOutputCounts {
   readonly malformedBlocks: number;
   /** Eligible `input_text` blocks shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Blocks whose text already contains a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
   /** Blocks with text content that is unsupported or unclassifiable. */
   readonly unsupported: number;
@@ -212,7 +212,7 @@ export interface IneligibleFunctionResponseCounts {
   readonly unsupported: number;
   /** Eligible strings shorter than the configured minimum input size. */
   readonly belowMinInputBytes: number;
-  /** Strings that already contain a Skimroom optimization marker/reference. */
+  /** Items Skimroom already optimized, or returned through `retrieve_original`. */
   readonly alreadyOptimized: number;
 }
 

@@ -19,7 +19,7 @@ import {
   transformationStrategyLabel,
 } from "../src/proxy/transformation.js";
 import {
-  TOOL_RESULT_STRATEGY_NAMES,
+  DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
   type ProxyTransformationMiddleware,
 } from "../src/proxy/transformation-types.js";
 import { ProxyConfigurationError } from "../src/proxy/errors.js";
@@ -91,7 +91,9 @@ describe("transformation configuration", () => {
     expect(resolved.mode).toBe("enabled");
     if (resolved.mode !== "enabled") return;
     expect(resolved.recordMode).toBe("tool-results");
-    expect(resolved.toolResults.strategies).toEqual([...TOOL_RESULT_STRATEGY_NAMES]);
+    expect(resolved.toolResults.strategies).toEqual([
+      ...DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
+    ]);
     expect(resolved.toolResults.minInputBytes).toBe(DEFAULT_MIN_TOOL_RESULT_INPUT_BYTES);
     expect(resolved.toolResults.minSavingsBytes).toBe(
       DEFAULT_MIN_TOOL_RESULT_SAVINGS_BYTES,

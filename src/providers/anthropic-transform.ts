@@ -9,7 +9,8 @@
  *   eligible, and so is the `text` of each `text` block of an array `content`.
  *   Every text block is judged on its own; image, document, search-result and
  *   tool-reference blocks are left alone and do not stop the text next to them.
- *   An array with a block this module cannot interpret is skipped entirely.
+ *   An array with a block this module cannot interpret is skipped entirely,
+ *   and so is a result that Skimroom itself produced or retrieved.
  * - Missing content, failed results, user-authored text, assistant messages,
  *   `tool_use` blocks, system instructions, tool definitions, and thinking
  *   blocks are never modified.
@@ -34,8 +35,11 @@ import {
   replaceJsonStrings,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
-import { RepeatTracker, type ToolCallIdentity } from "../proxy/repeat-reference.js";
-import { containsSkimroomMarker } from "../proxy/transformation.js";
+import {
+  isSkimroomOutput,
+  RepeatTracker,
+  type ToolCallIdentity,
+} from "../proxy/repeat-reference.js";
 import type {
   ProviderRequestTransformer,
   TransformationOutcome,
@@ -252,10 +256,6 @@ async function analyzeAndTransform(
     call: ToolCallIdentity,
     position: TextPosition,
   ): Promise<void> => {
-    if (containsSkimroomMarker(text)) {
-      ineligible.alreadyOptimized += 1;
-      return;
-    }
     if (utf8Bytes(text) < config.minInputBytes) {
       ineligible.belowMinInputBytes += 1;
       return;
@@ -350,6 +350,15 @@ async function analyzeAndTransform(
       const callId = block["tool_use_id"];
       const call = { id: callId, name: toolNames.get(callId) };
       const rawContent: unknown = block["content"];
+      const texts = Array.isArray(rawContent)
+        ? rawContent.map((inner: unknown) =>
+            isPlainObject(inner) ? inner["text"] : undefined,
+          )
+        : [rawContent];
+      if (isSkimroomOutput(call.name, texts)) {
+        ineligible.alreadyOptimized += 1;
+        continue;
+      }
       if (typeof rawContent === "string" && rawContent.length > 0) {
         await optimizeText(rawContent, call, { messageIndex, blockIndex });
         continue;
