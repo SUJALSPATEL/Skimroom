@@ -70,8 +70,10 @@ switched on.
 - Trying several strategies costs time: about 0.4 s for a repeated 2 MB request with 150 results,
   against about 0.07 s with the defaults.
 - An original is written again at most every five minutes, not on every request that contains it.
-- If retention starts to fail, or strategies are switched on in the middle of a session, text that was
-  already sent can change. That invalidates the provider's cache from that point on.
+- Text that was already sent stays the same while its original can be read, even if new writes fail. It
+  changes once if an original is lost and cannot be saved again, if one that could not be saved at first
+  is saved later, or if strategies are switched on in the middle of a session. Each change invalidates
+  the provider's cache from that point on.
 - No live model has been tested with these formats. The evaluation shows that information is present or
   can be retrieved, not that a model answers equally well.
 

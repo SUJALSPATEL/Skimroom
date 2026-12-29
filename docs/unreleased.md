@@ -21,3 +21,6 @@ version is published.
 
 - Coloured terminal output was always skipped, because its colour codes counted as binary data.
 - An original that `retrieve_original` returned through a Codex Code Mode script is not shortened again.
+- When storage stopped accepting writes in the middle of a session, outputs that had already been sent in
+  short form were sent in full again although their originals could still be read. That changed earlier
+  messages and invalidated the provider's prompt cache.
