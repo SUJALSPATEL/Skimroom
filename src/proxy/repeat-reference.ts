@@ -57,11 +57,14 @@ export interface ToolCallIdentity {
   /** Provider call id; `unknown` because it comes straight from the request. */
   readonly id: unknown;
   readonly name?: unknown;
+  /** One-based position of the text, when the output has several content blocks. */
+  readonly block?: number;
 }
 
 interface EarlierCall {
   readonly id: string;
   readonly name?: string;
+  readonly block?: number;
 }
 
 /** Ids and names that can be quoted in one line without being misread. */
@@ -93,13 +96,22 @@ function quotable(value: unknown): value is string {
   return typeof value === "string" && QUOTABLE.test(value);
 }
 
-function nameCall(id: string, name: unknown): EarlierCall {
-  return { id, ...(quotable(name) ? { name } : {}) };
+function nameCall(id: string, { name, block }: ToolCallIdentity): EarlierCall {
+  return {
+    id,
+    ...(quotable(name) ? { name } : {}),
+    ...(block === undefined ? {} : { block }),
+  };
 }
 
-/** The call as notices and markers quote it: its id, and its name if known. */
+/**
+ * The call as notices and markers quote it: its id, its name if known, and the
+ * content block if there are several, because line numbers count within one block.
+ */
 function formatCall(call: EarlierCall): string {
-  return `\`${call.id}\`${call.name === undefined ? "" : ` (\`${call.name}\`)`}`;
+  const name = call.name === undefined ? "" : ` (\`${call.name}\`)`;
+  const block = call.block === undefined ? "" : `, content block ${String(call.block)}`;
+  return `\`${call.id}\`${name}${block}`;
 }
 
 function formatNotice(explanation: string, reference: ContentReference): string {
@@ -170,7 +182,7 @@ function omitListingLines(
 
 /** Deliberately broad: a false match only keeps lines that could be omitted. */
 const DIAGNOSTIC =
-  /error|warn|fail|exception|panic|fatal|critical|traceback|assert|caused by|\bexit|\bnot ok\b|[\u2715-\u2718\u00d7\u274c]|^\s*at\s|^\s*File "|status\w*["']?\s*[:=]\s*["']?[45]\d\d/i;
+  /error|warn|fail|exception|panic|fatal|critical|traceback|assert|caused by|\bexit|\bnot ok\b|[\u2715-\u2718\u00d7\u274c]|^\s*at\s|^\s*File "|status\w{0,20}["']?\s{0,3}[:=]\s{0,3}["']?[45]\d\d/i;
 /** Lines kept on both sides of a diagnostic. */
 const DIAGNOSTIC_CONTEXT = 3;
 
@@ -189,6 +201,9 @@ function cutAtDiagnostics(
   runs: readonly RepeatedRun<EarlierCall>[],
 ): RepeatedRun<EarlierCall>[] {
   const parts: RepeatedRun<EarlierCall>[] = [];
+  if (runs.length === 0) {
+    return parts;
+  }
   // The whole text counts: context can reach into a run from outside.
   const diagnostics = lines.flatMap((line, index) =>
     DIAGNOSTIC.test(line) ? [index] : [],
@@ -311,7 +326,7 @@ export class RepeatTracker {
         ? (repeat ?? own)
         : own;
     if (this.#config.storage !== undefined && quotable(call.id)) {
-      const source = nameCall(call.id, call.name);
+      const source = nameCall(call.id, call);
       const isUnmodified = result?.status !== "optimized";
       if (listing === undefined) {
         if (isUnmodified) {
@@ -335,10 +350,7 @@ export class RepeatTracker {
   ): Rendering | undefined {
     const earlier = this.#firstCalls.get(text);
     if (!this.#firstCalls.has(text)) {
-      this.#firstCalls.set(
-        text,
-        quotable(call.id) ? nameCall(call.id, call.name) : undefined,
-      );
+      this.#firstCalls.set(text, quotable(call.id) ? nameCall(call.id, call) : undefined);
     }
     // Another block of the same call is not an "earlier call".
     if (earlier !== undefined && earlier.id !== call.id) {

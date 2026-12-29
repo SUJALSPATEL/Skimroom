@@ -308,7 +308,9 @@ describe.each(Object.keys(PROVIDERS) as ProviderName[])("repeats: %s", (provider
       ...entries({ id: "call_1", name: "a`b\n", text: source }),
       ...entries({ id: "call_2", name: "Read", text: source }),
     ];
-    expect((await run(provider, odd)).body).toContain("earlier tool call `call_1` above");
+    expect((await run(provider, odd)).body).toMatch(
+      /earlier tool call `call_1`(?:, content block \d)? above/,
+    );
   });
 
   it("does not call another block of the same call an earlier call", async () => {

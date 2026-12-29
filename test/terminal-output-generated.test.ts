@@ -241,7 +241,7 @@ const pytest: Format = (random, all) => {
     keep(""),
     ...all.flatMap(({ file, tests }) =>
       tests.flatMap(({ name, status }) => {
-        const text = `${file}.py::test_${name} ${words[status]}   [ 50%]`;
+        const text = `${file}.py::test_${name.replace(/\W+/g, "_")} ${words[status]}   [ 50%]`;
         return [...logs(random), status === "pass" ? pass(text) : keep(text)];
       }),
     ),

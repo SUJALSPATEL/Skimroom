@@ -75,8 +75,8 @@ function looksLikeSource(lines: readonly string[], listing: Listing): boolean {
     .map((line) => line.slice(line.indexOf(listing.separator) + 1));
   const columns = new Set(code.map((line) => line.split("\t").length));
   const isTable = columns.size === 1 && !columns.has(1);
-  // Real files have indented or empty lines; a list of names does not.
-  return !isTable && code.some((line) => line === "" || /^\s/.test(line));
+  // Real files have indented lines; a list of names does not, even with empty names.
+  return !isTable && code.some((line) => /^\s+\S/.test(line));
 }
 
 /** Restores the exact input from a listing written by this strategy. */
