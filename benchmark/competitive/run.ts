@@ -30,6 +30,7 @@ import { format, resolveConfig } from "prettier";
 import { measure } from "./measure.js";
 import { MODES } from "./modes.js";
 import { buildCorpus, describeCorpus, readFrozen } from "./corpus/index.js";
+import { buildVersion2Additions, describeVersion2 } from "./corpus/version-2.js";
 import { replay } from "./request-view.js";
 import {
   headroomSize,
@@ -66,11 +67,19 @@ if (names.length === 0)
   );
 
 const frozen = readFrozen();
-const corpus = buildCorpus();
-if (JSON.stringify(describeCorpus(corpus)) !== JSON.stringify(frozen))
+const firstVersion = buildCorpus();
+const additions = buildVersion2Additions(firstVersion);
+const current = {
+  ...describeCorpus(firstVersion),
+  version2: describeVersion2(additions),
+};
+if (JSON.stringify(current) !== JSON.stringify(frozen)) {
   throw new Error(
     "The corpus differs from FROZEN.json; results would not be comparable.",
   );
+}
+const corpus = [...firstVersion, ...additions];
+const corpusId = `${frozen.corpus} + ${current.version2.corpus}`;
 const filter = values.filter === undefined ? undefined : new RegExp(values.filter);
 const items = corpus.filter((item) => filter?.test(item.id) ?? true);
 
@@ -196,7 +205,7 @@ for (const name of names) {
   }
   const result: ModeResult = {
     mode: name,
-    corpus: frozen.corpus,
+    corpus: corpusId,
     harnessCommit: git("rev-parse", "HEAD"),
     harnessDirty:
       git(
@@ -232,7 +241,7 @@ if (!exploring) {
     return existsSync(path) ? [JSON.parse(readFileSync(path, "utf8")) as ModeResult] : [];
   });
   const scoreboard = await pretty(
-    renderScoreboard(results.filter((result) => result.corpus === frozen.corpus)),
+    renderScoreboard(results.filter((result) => result.corpus === corpusId)),
     "markdown",
   );
   writeFileSync(join(resultsDirectory, "SCOREBOARD.md"), scoreboard);

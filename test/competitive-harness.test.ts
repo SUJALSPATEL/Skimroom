@@ -133,7 +133,7 @@ it("reads through the escapes of a table inside a JSON string", () => {
   ).toBe(0);
 });
 
-it("puts every corpus item in exactly one scoreboard row", () => {
+it("puts every item of version 1 in exactly one main scoreboard row", () => {
   for (const item of buildCorpus()) {
     const rows = WORKLOADS.filter(([, matches]) => matches(item as never));
     expect(rows.length, item.id).toBe(1);
