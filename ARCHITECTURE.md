@@ -231,13 +231,17 @@ provider.
   128, `minSavingsRatio` default 0.05), storage gating, and the context notice.
   `src/proxy/request-body.ts` splices each replaced string into the original bytes, so nothing
   else in the request is re-serialized.
+  - **Strategy selection** (`src/strategies/registry.ts`, ADR 0014): all enabled strategies compete
+    for each text, and the smallest delivered result wins. `repeat-reference`
+    (`src/proxy/repeat-reference.ts`) looks at the whole request. Only `json-compaction` and
+    `log-compaction` are on by default.
   - The **Anthropic transformer** owns Messages API semantics: only `tool_result` blocks in
-    `user` messages with a plain string `content`, not `is_error: true`, not already optimized,
-    and above the size floor are candidates; only the block's `content` changes.
+    `user` messages with a string `content` or `text` blocks, not `is_error: true`, not already optimized,
+    and above the size floor are candidates; only the replaced strings change.
   - The **OpenAI transformer** owns Responses API semantics: only `function_call_output` items in
-    a top-level array `input` (a string `input` is left entirely unchanged) with a plain string
-    `output`, not already optimized, and above the size floor are candidates; a `function_call`
-    item is never confused with its output; an array-valued `output` (image/file content) is
+    a top-level array `input` (a string `input` is left entirely unchanged) with a string `output`
+    or an array of only `input_text` blocks, not already optimized, and above the size floor are candidates; a `function_call`
+    item is never confused with its output; an `output` array with images or files is
     never modified; only the item's `output` changes.
   - For both: all other fields, item/block/message order, roles, and top-level configuration are
     preserved; rebuilt bodies occur only when something changed, otherwise the original `Buffer`

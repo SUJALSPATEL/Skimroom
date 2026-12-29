@@ -348,7 +348,6 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 - The dashboard shows rejected requests (for example 401) as observed instead of failed.
 - An oversized request usually ends in a dropped connection instead of a readable 413.
 - Waiting for a busy storage lock can delay a request by up to five seconds per log.
-- Colored (ANSI) tool output is always skipped, because it is classified as binary.
 - `skimroom dashboard start` can report success when another process already uses the port.
 
 ---
