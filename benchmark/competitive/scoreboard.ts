@@ -274,7 +274,7 @@ Latency is not measured the same way: Skimroom and the library are in-process ca
 
 Configuration (no aggressive Skimroom strategy exists, so there is no such mode):
 
-${shown.map((result) => `- **${result.mode}**: ${result.facts["defines"] === undefined ? `strategies ${JSON.stringify(result.facts["strategies"])}, not available in this checkout: ${JSON.stringify(result.facts["missingStrategies"])}` : describe(result.facts["defines"])}${result.facts["mlInferenceLogLines"] === undefined ? "" : ` ML inferences in its log: ${describe(result.facts["mlInferenceLogLines"])}.`}`).join("\n")}
+${shown.map((result) => `- **${result.mode}**: ${typeof result.tool["commit"] === "string" ? `measured Skimroom commit \`${result.tool["commit"].slice(0, 7)}\`, ` : ""}${result.facts["defines"] === undefined ? `strategies ${JSON.stringify(result.facts["strategies"])}, not available in this checkout: ${JSON.stringify(result.facts["missingStrategies"])}` : describe(result.facts["defines"])}${result.facts["mlInferenceLogLines"] === undefined ? "" : ` ML inferences in its log: ${describe(result.facts["mlInferenceLogLines"])}.`}`).join("\n")}
 
 Failed samples (kept in the numbers as delivered):
 

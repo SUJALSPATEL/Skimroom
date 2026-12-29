@@ -4,6 +4,9 @@
  *   npx tsx benchmark/competitive/run.ts --modes skimroom
  *   npx tsx benchmark/competitive/run.ts --modes all --python <python.exe> --state <scratch directory>
  *
+ * `--skimroom-commit <commit>` names the measured Skimroom code in the results; the run
+ * stops when `src` differs from that commit.
+ *
  * `--modes` takes names or prefixes from modes.ts, separated by commas. Modes that are
  * not run keep their previous result file, so Headroom need not run again after a
  * change in Skimroom. `--filter <regex>` limits the corpus and writes no
@@ -53,6 +56,7 @@ const { values } = parseArgs({
     python: { type: "string" },
     state: { type: "string" },
     filter: { type: "string" },
+    "skimroom-commit": { type: "string" },
     bodies: { type: "string" },
     "claude-tool-names": { type: "boolean", default: false },
   },
@@ -117,6 +121,16 @@ const pretty = async (text: string, parser: "json" | "markdown"): Promise<string
 
 const git = (...args: string[]): string =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+/** The commit whose `src` is measured: the named one if it is identical, else HEAD. */
+function skimroomCommit(): string {
+  const named = values["skimroom-commit"];
+  if (named === undefined) return git("rev-parse", "HEAD");
+  if (git("diff", "--name-only", named, "--", "src") !== "") {
+    throw new Error(`src differs from ${named}`);
+  }
+  return git("rev-parse", named);
+}
+
 const version = (path: string): string =>
   (JSON.parse(readFileSync(join(root, path), "utf8")) as { version: string }).version;
 
@@ -168,6 +182,7 @@ async function run(
       tool: {
         name: "skimroom",
         version: version("package.json"),
+        commit: skimroomCommit(),
         installedBytes: {
           dist: folderBytes(join(root, "dist")),
           productionDependencies: production,
