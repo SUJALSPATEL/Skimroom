@@ -1,4 +1,5 @@
 import type { ProviderErrorCategory } from "../providers/provider.js";
+import type { ToolResultStrategyName } from "./transformation-types.js";
 
 /**
  * Proxy operating mode.
@@ -39,7 +40,7 @@ export interface ProxyAddress {
 }
 
 /** Live strategies that can be selected for tool-result content. */
-export type ToolResultTransformationStrategy = "json-compaction" | "log-compaction";
+export type ToolResultTransformationStrategy = ToolResultStrategyName;
 
 /** Why an eligible tool-result block was left unchanged. */
 export type ToolResultSkipReason =
