@@ -7,10 +7,7 @@
  */
 import { rmSync, writeFileSync } from "node:fs";
 
-import {
-  CONTENT_REFERENCE_PREFIX,
-  type ContentReference,
-} from "../../src/storage/content-store.js";
+import { CONTENT_REFERENCE_PREFIX } from "../../src/storage/content-store.js";
 import { DurableContentStore } from "../../src/storage/durable-content-store.js";
 import { sha256Hex } from "../../src/storage/encoding.js";
 import { requestBlocks } from "../quality/evaluator.js";
