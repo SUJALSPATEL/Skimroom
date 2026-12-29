@@ -16,10 +16,51 @@ none of the benchmarks below report monetary savings or use provider pricing.
 | `benchmark/optimization.bench.ts`        | `npx tsx benchmark/optimization.bench.ts [--model \| --encoding]` | Per-fixture bytes, tokens, latency, retrieval cost, correctness        |
 | `benchmark/tokenizer.bench.ts`           | `npx tsx benchmark/tokenizer.bench.ts [--passes 10]`              | Cold init, warm throughput, large inputs, per-encoding speed, overhead |
 | `benchmark/storage-scalability.bench.ts` | `npx tsx benchmark/storage-scalability.bench.ts`                  | Durable store latency and footprint at 100 / 1,000 / 10,000 entries    |
+| `benchmark/competitive/run.ts`           | See `benchmark/competitive/results/SCOREBOARD.md`                 | Comparison with Headroom on a frozen synthetic corpus                  |
+| `benchmark/quality/evaluate.ts`          | See `benchmark/quality/README.md`                                 | Whether exact questions can still be answered from the output          |
 | `benchmark/tool-result.bench.ts`         | `npx tsx benchmark/tool-result.bench.ts`                          | Live tool-result threshold outcomes on representative tool payloads    |
 
 `npm run check` runs typecheck, lint, format check, tests, and build — not benchmarks. Each
 benchmark is a plain TypeScript script executed with the development-only `tsx` runner.
+
+## Comparison with Headroom 0.46.0
+
+Full tables, versions and settings:
+[`benchmark/competitive/results/SCOREBOARD.md`](../benchmark/competitive/results/SCOREBOARD.md).
+Whole-request reduction in **estimated** tokens (`gpt-tokenizer`, o200k_base) on synthetic data. No
+provider was called. "Skimroom" is all strategies together; that is **not the default**.
+
+| Workload                       | 0.1.0-alpha.2 | Skimroom lossless | Skimroom | Headroom default |
+| ------------------------------ | ------------: | ----------------: | -------: | ---------------: |
+| JSON, pretty                   |         30.2% |             30.2% |    50.3% |            46.1% |
+| JSON, minified and NDJSON      |          0.0% |              0.0% |    30.8% |            23.3% |
+| Terminal output, corpus v1     |          3.2% |              0.0% |    22.5% |            34.0% |
+| Terminal output, corpus v2     |          3.2% |              0.0% |    37.5% |            34.6% |
+| Coding                         |          0.0% |              7.5% |     7.5% |             1.0% |
+| Search results                 |          2.1% |             24.4% |    28.2% |            20.1% |
+| JSON and logs, with repeats    |         12.0% |             12.0% |    42.9% |            40.1% |
+| JSON and logs, without repeats |          9.4% |              9.4% |    26.5% |            26.0% |
+| Coding sessions                |          0.0% |             13.4% |    20.9% |             6.2% |
+| Operations sessions            |         13.9% |             14.3% |    42.8% |            43.6% |
+
+Read these numbers with care:
+
+- **Headroom saves far more on server logs** (74% and 92%, Skimroom 0%), eslint reports, compiler errors
+  and plain source code. It drops lines or function bodies there; Skimroom does not.
+- **Corpus version 2 was made after a strategy had been measured.** Five test runs of version 1 count
+  skipped tests as passed, which real runners do not do.
+- **Coding results are flattered.** Listings in the corpus pad their line numbers. On the unpadded form
+  that current clients send, the saving on listings is 7.6% instead of 20.9%.
+- **Headroom left all Gemini requests unchanged.** On Anthropic and OpenAI requests alone it is ahead on
+  mixed JSON and logs. It also protects some tool names of Claude Code, which was not tested.
+- The strategies were developed on this corpus. The held-out set below was not used for that.
+
+## Information kept after optimization
+
+`benchmark/quality` asks exact questions (values, counts, failures, line numbers) about the delivered
+text. On 622 held-out outputs with 33,097 questions there was no wrong answer and no silent loss. Some
+answers need `retrieve_original`, and every retained original was returned byte for byte. This does not
+show that a model answers equally well; no live model was tested.
 
 ## Optimization benchmark
 

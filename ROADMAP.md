@@ -332,14 +332,12 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 
 ## IN PROGRESS
 
-- **`0.1.0-alpha.2` (not published yet).** Three correctness fixes from the December 26 audit:
-  - `retrieve_original` returns the original where Claude Code and Codex show it to the model
-    (ADR 0006 amendment).
-  - JSON compaction removes only whitespace, and optimizing one field no longer re-serializes the
-    rest of the request (ADR 0007 amendment).
-  - A crashed process that held the storage lock can no longer cause retained originals to be lost.
-- Using the published package in observe-only mode to find real issues before changing the
-  optimizer.
+- **Opt-in strategies (in the repository, not published).** `search-grouping`, `line-numbers`,
+  `json-table`, `terminal-output` and `repeat-reference` (ADR 0014), with a comparison against
+  Headroom 0.46.0 and a held-out evaluation (`docs/benchmarks.md`). They stay off by default until live
+  models have been tested with them.
+- Using the published `0.1.0-alpha.2` in observe-only mode to find real issues before changing the
+  defaults.
 
 ---
 
@@ -354,41 +352,45 @@ storage-summary.test.ts`, `test/dashboard-lifecycle.test.ts`, `test/dashboard-cl
 
 ## NEXT (recommended)
 
-1. **Prove retrieval with a live model.** Opt-in tests exist (`test/mcp-agent-live.test.ts`); they
+1. **Test the new formats with live models.** Needs approval, because it uses a real account. Only this
+   can justify changing a default.
+2. **Close the safe gaps to Headroom:** group eslint and compiler findings by file, fold log lines that
+   differ only in timestamps or ids, and join lists of small text blocks. Every warning must stay.
+3. **Prove retrieval with a live model.** Opt-in tests exist (`test/mcp-agent-live.test.ts`); they
    use the developer's own subscription, so they never run in CI.
-2. **Evaluate a Claude Code hook** that shortens large shell output without a proxy. Experimental,
+4. **Evaluate a Claude Code hook** that shortens large shell output without a proxy. Experimental,
    and not part of the published package. Shell results over 8,000 characters made up 22% of
    tool-result text in this project's own sessions and 58% in twelve others. That is their size,
    not a measured saving.
-3. **Re-verify Code Mode on other Codex versions and platforms.** The end-to-end test has been run
+5. **Re-verify Code Mode on other Codex versions and platforms.** The end-to-end test has been run
    with 0.172.0 on Windows only (ADR 0013).
-4. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
+6. **WebSocket proxy evaluation.** Confirmed not required for the Codex workflows tested so far
    (ADR 0011); only revisit if a real Codex usage pattern is found that requires WebSocket
    transport to `openai_base_url`.
-5. ~~Real Codex CLI coverage of the function-output optimization path.~~ Done: the real
+7. ~~Real Codex CLI coverage of the function-output optimization path.~~ Done: the real
    multi-turn `function_call`/`function_call_output` cycle is verified (ADR 0011); so is
    the complete Code-Mode `custom_tool_call_output` cycle (ADR 0013).
-6. **Broader proxy optimization** applying the engine to additional validated, eligible request
+8. **Broader proxy optimization** applying the engine to additional validated, eligible request
    content (beyond Anthropic `tool_result` strings and OpenAI `function_call_output` strings —
    system, tools, user text) with explicit eligibility and preservation guarantees per content
    area.
-7. **Additional optimization strategies with measured token results.** The benchmark harness can
+9. **Additional optimization strategies with measured token results.** The benchmark harness can
    evaluate new strategies directly (for example HTML-to-text or source-code whitespace
    handling); any information-dropping strategy must be reversible via retention.
-8. **Additional provider adapters** implementing the `ProviderAdapter` contract without transport
-   changes. Gemini is now implemented (API-key path only); Vertex AI and Gemini Code Assist
-   remain out of scope.
-9. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
-   as the data source for the dashboard and cache inspection; keep provider pricing out
-   of it.
-10. **Provider token counting as opt-in remote integrations.** Design separate, explicit,
+10. **Additional provider adapters** implementing the `ProviderAdapter` contract without transport
+    changes. Gemini is now implemented (API-key path only); Vertex AI and Gemini Code Assist
+    remain out of scope.
+11. **Engine statistics recording** (per-call byte and token measurements, retention decisions)
+    as the data source for the dashboard and cache inspection; keep provider pricing out
+    of it.
+12. **Provider token counting as opt-in remote integrations.** Design separate, explicit,
     asynchronous integrations for Anthropic `messages.count_tokens` and Google Gemini
     `countTokens` only if users need them, with per-request or per-session consent, provider
     credentials, and clear scope metadata. The local core never calls a provider.
-11. **Revisit durable storage at very large entry counts** only if a concrete use case requires
+13. **Revisit durable storage at very large entry counts** only if a concrete use case requires
     tens of thousands of live entries with low write/recency-read latency; measurements at
     100–10,000 entries do not justify a segmented or log-structured index today.
-12. **Extend the MCP surface only after real usage feedback:** for example opt-in search or
+14. **Extend the MCP surface only after real usage feedback:** for example opt-in search or
     retrieval guidance, additional read-only inspection tools, or installation helpers — keeping
     the existing read-only, bounded, STDIO-only security model unless a separate design justifies
     otherwise.
