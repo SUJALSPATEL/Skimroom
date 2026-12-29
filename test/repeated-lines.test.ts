@@ -52,7 +52,7 @@ const NUMBER = /^( *\d+)([\t\u2192].*)$/s;
  * as they were delivered.
  */
 function decode(delivered: string, earlier: ReadonlyMap<string, string>): string {
-  if (!delivered.startsWith("[Skimroom Context Notice]\n")) {
+  if (!delivered.startsWith("[Skimroom Context Notice] ")) {
     return expandLineNumbers(delivered);
   }
   const seen = delivered.slice(delivered.indexOf("\n\n") + 2).split("\n");

@@ -247,7 +247,7 @@ describe.each(Object.keys(PROVIDERS) as ProviderName[])("repeats: %s", (provider
       "log-compaction",
       "repeat-reference",
     ]);
-    expect(body).toContain("it may have been optimized too");
+    expect(body).toContain("which may be shortened too");
   });
 
   it("is idempotent when its own output is sent back", async () => {
@@ -308,7 +308,7 @@ describe.each(Object.keys(PROVIDERS) as ProviderName[])("repeats: %s", (provider
       ...entries({ id: "call_1", name: "a`b\n", text: source }),
       ...entries({ id: "call_2", name: "Read", text: source }),
     ];
-    expect((await run(provider, odd)).body).toContain("earlier tool call `call_1`, so");
+    expect((await run(provider, odd)).body).toContain("earlier tool call `call_1` above");
   });
 
   it("does not call another block of the same call an earlier call", async () => {

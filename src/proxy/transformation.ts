@@ -382,6 +382,8 @@ export interface NoticeOptions {
    * log-compaction footer does). When true, the notice does not repeat it.
    */
   readonly referenceEmbedded: boolean;
+  /** What was done to the output; one line. Defaults to a general statement. */
+  readonly explanation?: string;
   /** Skill name of the MCP tool used to retrieve the original. */
   readonly toolName?: string;
 }
@@ -401,7 +403,7 @@ export function formatContextNotice(options: NoticeOptions): string {
   const target = options.referenceEmbedded
     ? "the reference embedded below"
     : options.reference;
-  return `${SKIMROOM_NOTICE_MARKER} Shortened tool output. The original is preserved: call the MCP tool \`${toolName}\` with ${target}`;
+  return `${SKIMROOM_NOTICE_MARKER} ${options.explanation ?? "Shortened tool output."} The original is preserved: call the MCP tool \`${toolName}\` with ${target}`;
 }
 
 /** Joins a notice and optimized content into the delivered tool-result string. */

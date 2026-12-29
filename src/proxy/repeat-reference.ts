@@ -25,7 +25,7 @@
  * text through one tracker in request order.
  */
 import {
-  CONTENT_REFERENCE_PREFIX,
+  contentReferenceFromDigest,
   parseContentReference,
   type ContentReference,
 } from "../storage/content-store.js";
@@ -42,8 +42,8 @@ import {
   composeOptimizedContent,
   containsSkimroomMarker,
   evaluateToolResult,
+  formatContextNotice,
   RETRIEVAL_TOOL_NAME,
-  SKIMROOM_NOTICE_MARKER,
   type ToolResultEvaluation,
 } from "./transformation.js";
 import type { ResolvedToolResultConfig } from "./transformation-types.js";
@@ -66,8 +66,8 @@ interface EarlierCall {
 
 /** Ids and names that can be quoted in one line without being misread. */
 const QUOTABLE = /^[\w.:/-]{1,128}$/;
-/** Length of a reference, so the notice can be sized before anything is stored. */
-const REFERENCE_LENGTH = CONTENT_REFERENCE_PREFIX.length + 64;
+/** Stands in for a reference, so the notice can be sized before anything is stored. */
+const PLACEHOLDER_REFERENCE = contentReferenceFromDigest("0".repeat(64));
 
 /** The retrieval tool's own name, or that name behind a client's prefix. */
 const RETRIEVAL_TOOL = new RegExp(`(?:^|[^A-Za-z0-9])${RETRIEVAL_TOOL_NAME}$`);
@@ -102,25 +102,20 @@ function formatCall(call: EarlierCall): string {
   return `\`${call.id}\`${call.name === undefined ? "" : ` (\`${call.name}\`)`}`;
 }
 
-function formatNotice(explanation: string, reference: string): string {
-  return [
-    SKIMROOM_NOTICE_MARKER,
-    explanation,
-    `Original content is preserved. Reference: ${reference}`,
-    `Use the Skimroom MCP tool \`${RETRIEVAL_TOOL_NAME}\` if the exact text is required.`,
-  ].join("\n");
+function formatNotice(explanation: string, reference: ContentReference): string {
+  return formatContextNotice({ reference, referenceEmbedded: false, explanation });
 }
 
-function formatFullRepeat(call: EarlierCall, reference: string): string {
+function formatFullRepeat(call: EarlierCall, reference: ContentReference): string {
   return formatNotice(
-    `This tool output is byte-for-byte identical to text returned by the earlier tool call ${formatCall(call)}, so it is not repeated. See that call's output above; it may have been optimized too.`,
+    `This output is byte-for-byte identical to text returned by the earlier tool call ${formatCall(call)} above, which may be shortened too.`,
     reference,
   );
 }
 
 const LINE_MARKER_PREFIX = "[skimroom:";
-const REPEATED_LINES_EXPLANATION = `Lines of this tool output that already stand in an earlier tool output above are omitted. Each \`${LINE_MARKER_PREFIX} ... lines omitted\` line says where they are; the lines around it are the ones around them there. Everything else is verbatim.`;
-const REPEATED_CODE_EXPLANATION = `Lines of this file listing whose code already stands in an earlier tool output above are omitted. Each \`${LINE_MARKER_PREFIX} lines ... omitted\` line gives their numbers here, then the numbers of the same code there. Everything else is verbatim.`;
+const REPEATED_LINES_EXPLANATION = `Lines that already stand in an earlier tool output above are omitted; each \`${LINE_MARKER_PREFIX} ... omitted\` line says where to find them.`;
+const REPEATED_CODE_EXPLANATION = `File lines whose code already stands in an earlier tool output above are omitted; each \`${LINE_MARKER_PREFIX} ... omitted\` line gives their numbers here and there.`;
 
 /** A listing the model can read further up, and the call that returned it. */
 interface VisibleListing {
@@ -225,7 +220,7 @@ function cutAtDiagnostics(
 }
 
 /** Builds the delivered text once the original has a reference. */
-type Rendering = (reference: string) => string;
+type Rendering = (reference: ContentReference) => string;
 
 /** Puts markers in place of every omission that is longer than its marker. */
 function renderOmissions(
@@ -390,10 +385,7 @@ export class RepeatTracker {
     if (storage === undefined) {
       return skipped("storage-unavailable");
     }
-    const deliveredBytes = Buffer.byteLength(
-      render("x".repeat(REFERENCE_LENGTH)),
-      "utf8",
-    );
+    const deliveredBytes = Buffer.byteLength(render(PLACEHOLDER_REFERENCE), "utf8");
     const bytesSaved = originalBytes - deliveredBytes;
     if (
       bytesSaved <= 0 ||
