@@ -19,11 +19,17 @@ import type { ProxyOptimizationMiddleware } from "./optimization.js";
 import type { ProxyTransformationRecord } from "./types.js";
 
 /** Supported live transformation strategy names. */
-export const TOOL_RESULT_STRATEGY_NAMES: readonly ToolResultStrategyName[] =
-  TEXT_STRATEGY_NAMES;
+export const TOOL_RESULT_STRATEGY_NAMES: readonly ToolResultStrategyName[] = [
+  ...TEXT_STRATEGY_NAMES,
+  "repeat-reference",
+];
 
-/** A strategy name accepted by tool-result optimization configuration. */
-export type ToolResultStrategyName = TextStrategyName;
+/**
+ * A strategy name accepted by tool-result optimization configuration.
+ * `repeat-reference` compares outputs within one request, so it is not a text
+ * strategy of the registry (see `./repeat-reference.ts`).
+ */
+export type ToolResultStrategyName = TextStrategyName | "repeat-reference";
 
 /**
  * Strategies used when tool-result optimization is enabled without an explicit
