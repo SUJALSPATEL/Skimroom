@@ -1,0 +1,23 @@
+{
+  "snapshotDate": "2026-12-29",
+  "sources": [
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+  ],
+  "unit": "USD per million input tokens",
+  "default": "claude-sonnet-5",
+  "profiles": {
+    "claude-sonnet-5": {
+      "input": 2,
+      "cacheWriteMultiplier": 1.25,
+      "cacheReadMultiplier": 0.1,
+      "minimumCacheableTokens": 1024
+    },
+    "claude-opus-5-6": {
+      "input": 4,
+      "cacheWriteMultiplier": 1.25,
+      "cacheReadMultiplier": 0.05,
+      "minimumCacheableTokens": 512
+    }
+  }
+}

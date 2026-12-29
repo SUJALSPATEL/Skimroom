@@ -1,0 +1,221 @@
+/** Renders the result files as one compact markdown page. */
+import type { ClassTotals, ItemResult } from "./measure.js";
+import { FIDELITY_CLASSES } from "./fidelity.js";
+
+export interface ModeResult {
+  readonly mode: string;
+  readonly corpus: string;
+  readonly harnessCommit: string;
+  readonly harnessDirty: boolean;
+  readonly date: string;
+  readonly machine: string;
+  readonly tokenizer: string;
+  readonly tool: Readonly<Record<string, unknown>>;
+  readonly facts: Readonly<Record<string, unknown>>;
+  readonly excluded: readonly { readonly id: string; readonly reason: string }[];
+  readonly items: readonly ItemResult[];
+}
+
+/** Rows of the comparison. Every corpus item belongs to exactly one of them. */
+export const WORKLOADS: readonly (readonly [string, (item: ItemResult) => boolean])[] = [
+  [
+    "JSON, pretty",
+    (item) =>
+      item.category === "json" && /pretty|config|duplicate|rows|tricky/.test(item.id),
+  ],
+  [
+    "JSON, minified and NDJSON",
+    (item) =>
+      item.category === "json" && !/pretty|config|duplicate|rows|tricky/.test(item.id),
+  ],
+  ["Terminal output", (item) => item.category === "terminal"],
+  ["Coding", (item) => item.category === "coding"],
+  ["Search results", (item) => item.category === "search"],
+  ["JSON + logs, with repeats", (item) => item.id.startsWith("shapes/json-logs-repeats")],
+  ["JSON + logs, no repeats", (item) => item.id.startsWith("shapes/json-logs-unique")],
+  [
+    "Other agent shapes",
+    (item) => item.category === "shapes" && !item.id.startsWith("shapes/json-logs"),
+  ],
+  ["Coding sessions", (item) => item.id.startsWith("sessions/coding")],
+  ["Operations sessions", (item) => item.id.startsWith("sessions/operations")],
+];
+
+const sum = (values: readonly number[]): number =>
+  values.reduce((total, value) => total + value, 0);
+const percent = (part: number, whole: number): string =>
+  whole === 0 ? "n/a" : `${((part / whole) * 100).toFixed(1)}%`;
+const median = (values: readonly number[]): number =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+const megabytes = (value: unknown): string =>
+  typeof value === "number" ? `${(value / 1e6).toFixed(0)} MB` : "n/a";
+
+const describe = (value: unknown): string =>
+  typeof value === "string" ? value : JSON.stringify(value);
+
+function table(head: readonly string[], rows: readonly (readonly string[])[]): string {
+  return [
+    `| ${head.join(" | ")} |`,
+    `| ${head.map((_, index) => (index === 0 ? "---" : "---:")).join(" | ")} |`,
+    ...rows.map((row) => `| ${row.join(" | ")} |`),
+  ].join("\n");
+}
+
+function reduction(
+  items: readonly ItemResult[],
+  field: "visibleTokens" | "serializedTokens" | "toolOutputTokens",
+): string {
+  const before = sum(items.map((item) => item[field].before));
+  return percent(before - sum(items.map((item) => item[field].after)), before);
+}
+
+/** Saved share of all tool-output tokens, one number per fidelity class. */
+function classes(items: readonly ItemResult[]): string {
+  const before = sum(items.map((item) => item.toolOutputTokens.before));
+  const saved = (totals: ClassTotals): number => totals.before - totals.after;
+  return FIDELITY_CLASSES.map((fidelity) =>
+    percent(sum(items.map((item) => saved(item.byFidelity[fidelity]))), before).replace(
+      "%",
+      "",
+    ),
+  ).join(" / ");
+}
+
+export function renderScoreboard(results: readonly ModeResult[]): string {
+  const shown = results.filter((result) => result.mode !== "none");
+  const first = shown[0] ?? results[0];
+  if (first === undefined) return "No results.\n";
+  const byWorkload = (cell: (items: readonly ItemResult[]) => string): string =>
+    table(
+      ["Workload (items)", ...shown.map((result) => result.mode)],
+      WORKLOADS.map(([name, matches]) => [
+        `${name} (${String(first.items.filter(matches).length)})`,
+        ...shown.map((result) => {
+          const items = result.items.filter(matches);
+          return items.length === 0 ? "-" : cell(items);
+        }),
+      ]),
+    );
+  const sessions = first.items
+    .filter((item) => item.simulatedCache !== undefined)
+    .map((item) => item.id);
+  const simulated = (policy: "prefix" | "breakpoint"): string =>
+    table(
+      ["Session", ...results.map((result) => result.mode)],
+      sessions.map((id) => [
+        id.replace("sessions/", ""),
+        ...results.map((result) => {
+          const session = result.items.find((item) => item.id === id)?.simulatedCache?.[
+            policy
+          ].total;
+          return session === undefined
+            ? "-"
+            : `$${session.costUsd.toFixed(4)} (${[session.uncached, session.cacheWrite, session.cacheRead].map((count) => (count / 1000).toFixed(1)).join("/")}k)`;
+        }),
+      ]),
+    );
+  const failures = shown.flatMap((result) =>
+    result.items.flatMap((item) =>
+      item.failures.map((failure) => `- ${result.mode}, ${item.id}, ${failure}`),
+    ),
+  );
+  const excluded = shown.flatMap((result) =>
+    result.excluded.length === 0
+      ? []
+      : [
+          `- ${result.mode}: ${String(result.excluded.length)} items. ${result.excluded[0]?.reason ?? ""}`,
+        ],
+  );
+
+  return `# Scoreboard
+
+Corpus \`${first.corpus}\` (${String(Math.max(...results.map((result) => result.items.length)))} synthetic items). Tokens are ESTIMATED with ${first.tokenizer.replace(" (ESTIMATED tokens)", "")}, the same
+count for every tool. There is no overall number on purpose: workloads and fidelity classes are not comparable.
+Generated by \`benchmark/competitive/run.ts\`; do not edit by hand.
+
+## Whole request: reduction of the text the model sees
+
+Includes everything a tool adds, such as notices and tool definitions. Sessions count every request.
+
+${byWorkload((items) => reduction(items, "visibleTokens"))}
+
+## Tool outputs only, by fidelity class
+
+Saved share of all tool-output tokens as \`lossless / reversible / lossy\`, in percent. The class is observed, not claimed:
+lossless means that no distinct word is missing and no reference was added, reversible means that the text names a stored
+original, lossy means that words are missing without such a reference.
+
+${byWorkload(classes)}
+
+## What disappears
+
+Average share of distinct words missing from the changed outputs (last request), then the diagnostic lines (errors, warnings,
+failures) that can still be read in changed outputs.
+
+${byWorkload((items) => {
+  const changed = items.filter((item) =>
+    FIDELITY_CLASSES.some((fidelity) => item.byFidelity[fidelity].outputs > 0),
+  );
+  return changed.length === 0
+    ? "unchanged"
+    : `${percent(sum(changed.map((item) => item.missingWords)), changed.length)}, ${String(sum(changed.map((item) => item.diagnosticLinesKept)))} of ${String(sum(changed.map((item) => item.diagnosticLines)))}`;
+})}
+
+## SIMULATED input cost of sessions
+
+Not a bill: a model of prompt caching on estimated tokens, see \`cache-simulator.ts\` and \`prices.json\`. In parentheses:
+uncached / cache-write / cache-read tokens in thousands, summed over all steps. All sessions use the same price profile, whatever
+their request shape.
+
+Longest common prefix is read from the cache:
+
+${simulated("prefix")}
+
+Only prefixes that ended at an earlier cache mark are read:
+
+${simulated("breakpoint")}
+
+## Runs
+
+${table(
+  [
+    "Mode",
+    "Tool",
+    "Serialized body",
+    "Notices",
+    "Added outside outputs",
+    "Marker only",
+    "Latency median / max",
+    "Peak memory",
+    "Stored originals",
+    "Commit",
+  ],
+  shown.map((result) => [
+    result.mode,
+    `${String(result.tool["name"])} ${String(result.tool["version"])}`,
+    reduction(result.items, "serializedTokens"),
+    `${String(sum(result.items.map((item) => item.noticeTokens)))} tokens`,
+    `${String(sum(result.items.map((item) => item.otherTokensAdded)))} tokens`,
+    `${String(sum(result.items.map((item) => item.markerOnlyOutputs)))} outputs`,
+    `${median(result.items.map((item) => item.latencyMs)).toFixed(1)} / ${Math.max(...result.items.map((item) => item.latencyMs)).toFixed(0)} ms`,
+    megabytes(result.facts["peakRssBytes"]),
+    megabytes(result.facts["retainedOriginalsBytes"]),
+    `\`${result.harnessCommit.slice(0, 7)}\`${result.harnessDirty ? " + changes" : ""}`,
+  ]),
+)}
+
+Latency is not measured the same way: Skimroom and the library are in-process calls, the Headroom proxy is an HTTP round trip.
+
+Configuration:
+
+${shown.map((result) => `- **${result.mode}**: ${result.facts["defines"] === undefined ? `strategies ${JSON.stringify(result.facts["strategies"])}, not available in this checkout: ${JSON.stringify(result.facts["missingStrategies"])}` : describe(result.facts["defines"])}${result.facts["mlInferenceLogLines"] === undefined ? "" : ` ML inferences in its log: ${describe(result.facts["mlInferenceLogLines"])}.`}`).join("\n")}
+
+Failed samples (kept in the numbers as delivered):
+
+${failures.length === 0 ? "- none" : failures.join("\n")}
+
+Excluded samples:
+
+${excluded.length === 0 ? "- none" : excluded.join("\n")}
+`;
+}
