@@ -60,11 +60,16 @@ function readHeadings(lines: readonly string[], original: Original): string[] {
     const heading = lines[at] ?? "";
     const entries: string[] = [];
     if (/[\w\\/)\]]$/.test(heading) && !/^\s/.test(heading) && !isKnown(heading)) {
-      for (const line of lines.slice(at + 1)) {
-        const candidates = /[\\/]$/.test(heading)
+      const read = (line: string): string | undefined =>
+        (/[\\/]$/.test(heading)
           ? [heading + line.replace(/^ /, "")]
-          : [`${heading}:${line}`, `${heading}-${line}`];
-        const full = candidates.find(isKnown);
+          : [`${heading}:${line}`, `${heading}-${line}`]
+        ).find(isKnown);
+      for (let next = at + 1; next < lines.length; next += 1) {
+        const line = lines[next] ?? "";
+        // `--` also stands between two blocks of the same file.
+        const isGap = line === "--" && read(lines[next + 1] ?? "") !== undefined;
+        const full = isGap ? line : read(line);
         if (full === undefined) {
           break;
         }

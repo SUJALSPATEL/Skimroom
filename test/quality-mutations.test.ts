@@ -243,6 +243,16 @@ describe("quality evaluator: notations of the shipped strategies", () => {
   it.each([
     ["line numbers", numbered(8)],
     ["search hits", SEARCH],
+    [
+      "search hits with context",
+      [4, 20, 41]
+        .map((n) =>
+          [`-${String(n)}-  before`, `:${String(n + 1)}:  hit()`, `-${String(n + 2)}-`]
+            .map((rest) => `src/app/ledger.ts${rest}`)
+            .join("\n"),
+        )
+        .join("\n--\n"),
+    ],
     ["path list", code.map((_, i) => `src/store/file${String(i)}.ts`).join("\n")],
     ["lint findings", lint],
   ])("reads %s", async (_name, text) => {
