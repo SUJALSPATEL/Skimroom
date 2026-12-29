@@ -26,7 +26,10 @@ export interface Comparison {
   readonly after: number;
   /** Share of distinct words of the original that no longer occur, 0 to 1. */
   readonly missingWords: number;
-  /** Distinct lines that report a problem, and how many are still readable. */
+  /**
+   * Distinct lines that report a problem, and how many are still readable: as a line, or
+   * at least with every word somewhere in the output, since a tool may regroup lines.
+   */
   readonly diagnosticLines: number;
   readonly diagnosticLinesKept: number;
   readonly noticeTokens: number;
@@ -98,7 +101,7 @@ export function compareOutputs(
   const flat = squeeze(readable);
   // Lines carry no meaning in JSON, so only other text is checked line by line.
   const diagnostics = (
-    json ? [] : [...new Set(original.split("\n").map(squeeze))]
+    json ? [] : [...new Set(withoutLineNumbers(original).split("\n").map(squeeze))]
   ).filter((line) => line.length > 0 && line.length < 400 && DIAGNOSTIC.test(line));
   const notice = delivered.split("\n").filter((line) => NOTICE_LINE.test(line));
   const noticeTokens = referenced ? tokens(notice.join("\n")) : 0;
@@ -116,7 +119,9 @@ export function compareOutputs(
     after,
     missingWords: all.length === 0 ? 0 : missing / all.length,
     diagnosticLines: diagnostics.length,
-    diagnosticLinesKept: diagnostics.filter((line) => flat.includes(line)).length,
+    diagnosticLinesKept: diagnostics.filter(
+      (line) => flat.includes(line) || words(line).every((word) => kept.has(word)),
+    ).length,
     noticeTokens,
     markerOnly: referenced && after - noticeTokens < before * 0.05,
   };

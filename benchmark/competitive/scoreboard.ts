@@ -140,6 +140,11 @@ export function renderScoreboard(results: readonly ModeResult[]): string {
       item.failures.map((failure) => `- ${result.mode}, ${item.id}, ${failure}`),
     ),
   );
+  const stale = shown.flatMap((result) =>
+    Array.isArray(result.facts["earlierClassification"])
+      ? [`- ${result.mode}: ${result.facts["earlierClassification"].join(", ")}`]
+      : [],
+  );
   const excluded = shown.flatMap((result) =>
     result.excluded.length === 0
       ? []
@@ -181,7 +186,7 @@ ${byWorkload(classes)}
 ## What disappears
 
 Average share of distinct words missing from the changed outputs (last request), then the diagnostic lines (errors, warnings,
-failures) that can still be read in changed outputs.
+failures) of changed outputs that can still be read, as a line or with all of their words somewhere in the output.
 
 ${byWorkload((items) => {
   const changed = items.filter((item) =>
@@ -244,6 +249,12 @@ ${shown.map((result) => `- **${result.mode}**: ${result.facts["defines"] === und
 Failed samples (kept in the numbers as delivered):
 
 ${failures.length === 0 ? "- none" : failures.join("\n")}
+
+Classification: the fidelity checks were corrected after the Headroom runs and applied again to the saved request bodies,
+with identical token totals. These items kept the earlier check, because a tool that rewrites its history leaves no way to
+rebuild the steps, so repeats inside them may count as lossy:
+
+${stale.length === 0 ? "- none" : stale.join("\n")}
 
 Excluded samples:
 
