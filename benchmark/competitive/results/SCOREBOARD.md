@@ -22,7 +22,7 @@ Includes everything a tool adds, such as notices and tool definitions. Sessions 
 | ---------------------------------------- | --------------: | ----------------: | ------------------: | ---------------: | -------------: | ----------------: | ----------: | ---------------: |
 | JSON, pretty (10)                        |           30.2% |             30.2% |               50.3% |            46.1% |          46.1% |              0.0% |       46.1% |            48.2% |
 | JSON, minified and NDJSON (7)            |            0.0% |              0.0% |               30.8% |            23.3% |          23.3% |              0.0% |       23.3% |            24.9% |
-| Terminal output, corpus v1 (25)          |            3.2% |              0.0% |               20.3% |            34.0% |          34.0% |              4.0% |       34.0% |            37.2% |
+| Terminal output, corpus v1 (25)          |            3.2% |              0.0% |               22.5% |            34.0% |          34.0% |              4.0% |       34.0% |            37.2% |
 | Coding (13)                              |            0.0% |              7.5% |                7.5% |             1.0% |           1.0% |              0.6% |       -0.7% |             2.6% |
 | Search results (10)                      |            2.1% |             24.4% |               28.2% |            20.1% |          20.1% |             16.7% |       25.1% |            23.2% |
 | JSON + logs, with repeats (3)            |           12.0% |             12.0% |               42.9% |            40.1% |          39.7% |             23.8% |       40.1% |            45.4% |
@@ -30,7 +30,7 @@ Includes everything a tool adds, such as notices and tool definitions. Sessions 
 | Other agent shapes (9)                   |            2.8% |             14.6% |               29.9% |            15.2% |          12.3% |              1.2% |       16.5% |            12.4% |
 | Coding sessions (6)                      |            0.0% |             13.4% |               20.9% |             6.2% |           4.7% |              2.5% |        7.1% |             3.8% |
 | Operations sessions (2)                  |           13.9% |             14.3% |               42.8% |            43.6% |          43.6% |             22.0% |       33.4% |            27.9% |
-| Terminal output, corpus v2 (25)          |            3.2% |              0.0% |               35.4% |            34.6% |          34.0% |              4.0% |       34.6% |            37.2% |
+| Terminal output, corpus v2 (25)          |            3.2% |              0.0% |               37.5% |            34.6% |          34.0% |              4.0% |       34.6% |            37.2% |
 | Listings, padded (part of Coding) (4)    |            0.0% |             20.9% |               20.9% |            -4.4% |          -4.4% |              0.0% |       -4.4% |             0.0% |
 | Listings, unpadded (extra set in v2) (4) |            0.0% |              7.6% |                7.6% |            -5.2% |          -5.2% |              0.0% |       -5.2% |             0.0% |
 
@@ -44,7 +44,7 @@ original or the earlier output it repeats, lossy means that words are missing wi
 | ---------------------------------------- | ---------------: | ----------------: | ------------------: | ----------------: | ----------------: | ----------------: | ----------------: | ----------------: |
 | JSON, pretty (10)                        | 32.3 / 0.0 / 0.0 |  32.3 / 0.0 / 0.0 |    0.0 / 53.7 / 0.0 |  51.5 / 0.0 / 0.0 |  51.5 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |  51.5 / 0.0 / 0.0 |  51.5 / 0.0 / 0.0 |
 | JSON, minified and NDJSON (7)            |  0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |    0.0 / 32.3 / 0.0 |  26.1 / 0.0 / 0.0 |  26.1 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |  26.1 / 0.0 / 0.0 |  26.1 / 0.0 / 0.0 |
-| Terminal output, corpus v1 (25)          |  0.0 / 3.5 / 0.0 |   0.0 / 0.0 / 0.0 |    0.0 / 22.5 / 0.0 |  4.4 / 36.8 / 0.0 |  4.4 / 36.8 / 0.0 |   4.4 / 0.0 / 0.0 |  4.4 / 36.8 / 0.0 |  4.4 / 36.8 / 0.0 |
+| Terminal output, corpus v1 (25)          |  0.0 / 3.5 / 0.0 |   0.0 / 0.0 / 0.0 |    0.0 / 24.9 / 0.0 |  4.4 / 36.8 / 0.0 |  4.4 / 36.8 / 0.0 |   4.4 / 0.0 / 0.0 |  4.4 / 36.8 / 0.0 |  4.4 / 36.8 / 0.0 |
 | Coding (13)                              |  0.0 / 0.0 / 0.0 |   8.8 / 0.0 / 0.0 |     8.8 / 0.0 / 0.0 |   0.0 / 4.1 / 3.1 |   0.0 / 4.1 / 3.1 |   0.0 / 0.0 / 0.6 |   0.0 / 4.5 / 0.6 |   0.0 / 0.0 / 3.1 |
 | Search results (10)                      |  2.3 / 0.0 / 0.0 |  26.9 / 0.0 / 0.0 |    24.7 / 6.5 / 0.0 |  23.3 / 2.3 / 0.0 |  23.3 / 2.3 / 0.0 |  18.4 / 0.0 / 0.0 |  22.6 / 8.5 / 0.0 |  23.3 / 2.3 / 0.0 |
 | JSON + logs, with repeats (3)            | 12.3 / 0.0 / 0.0 |  12.3 / 0.0 / 0.0 |    0.0 / 44.1 / 0.0 | 10.6 / 30.9 / 0.0 | 10.6 / 30.4 / 0.0 |  0.0 / 24.5 / 0.0 | 10.6 / 30.9 / 0.0 | 27.8 / 18.8 / 0.0 |
@@ -52,7 +52,7 @@ original or the earlier output it repeats, lossy means that words are missing wi
 | Other agent shapes (9)                   |  3.0 / 0.0 / 0.0 |  15.6 / 0.0 / 0.0 |    7.0 / 24.8 / 0.0 |   9.5 / 5.7 / 2.4 |  12.1 / 0.0 / 2.4 |   1.2 / 0.0 / 0.0 |  10.8 / 5.7 / 2.4 |  13.5 / 0.0 / 0.0 |
 | Coding sessions (6)                      |  0.0 / 0.0 / 0.0 |  15.1 / 0.0 / 0.0 |   12.5 / 11.0 / 0.0 |   1.6 / 5.2 / 0.6 |   1.6 / 3.5 / 0.6 |   1.6 / 1.2 / 0.0 |   3.5 / 4.4 / 0.6 |   2.4 / 1.9 / 0.0 |
 | Operations sessions (2)                  | 14.5 / 0.0 / 0.0 |  14.9 / 0.0 / 0.0 |    0.4 / 44.3 / 0.0 | 22.5 / 23.5 / 0.0 | 22.5 / 23.5 / 0.0 |  0.4 / 22.6 / 0.0 |  27.7 / 7.7 / 0.0 |  25.2 / 3.9 / 0.0 |
-| Terminal output, corpus v2 (25)          |  0.0 / 3.5 / 0.0 |   0.0 / 0.0 / 0.0 |    0.0 / 39.2 / 0.0 |  4.4 / 37.5 / 0.0 |  4.4 / 36.8 / 0.0 |   4.4 / 0.0 / 0.0 |  4.4 / 37.5 / 0.0 |  4.4 / 36.8 / 0.0 |
+| Terminal output, corpus v2 (25)          |  0.0 / 3.5 / 0.0 |   0.0 / 0.0 / 0.0 |    0.0 / 41.6 / 0.0 |  4.4 / 37.5 / 0.0 |  4.4 / 36.8 / 0.0 |   4.4 / 0.0 / 0.0 |  4.4 / 37.5 / 0.0 |  4.4 / 36.8 / 0.0 |
 | Listings, padded (part of Coding) (4)    |  0.0 / 0.0 / 0.0 |  24.0 / 0.0 / 0.0 |    24.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |
 | Listings, unpadded (extra set in v2) (4) |  0.0 / 0.0 / 0.0 |   9.1 / 0.0 / 0.0 |     9.1 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |   0.0 / 0.0 / 0.0 |
 
@@ -65,7 +65,7 @@ failures) of changed outputs that can still be read, as a line or with all of th
 | ---------------------------------------- | --------------: | ----------------: | ------------------: | ---------------: | ---------------: | ----------------: | ---------------: | ---------------: |
 | JSON, pretty (10)                        |    0.0%, 0 of 0 |      0.0%, 0 of 0 |        0.0%, 0 of 0 |     0.0%, 0 of 0 |     0.0%, 0 of 0 |         unchanged |     0.0%, 0 of 0 |     0.0%, 0 of 0 |
 | JSON, minified and NDJSON (7)            |       unchanged |         unchanged |      0.0%, 32 of 32 |     0.0%, 0 of 0 |     0.0%, 0 of 0 |         unchanged |     0.0%, 0 of 0 |     0.0%, 0 of 0 |
-| Terminal output, corpus v1 (25)          |    2.6%, 2 of 2 |         unchanged |   37.0%, 205 of 205 | 46.0%, 91 of 339 | 46.0%, 91 of 339 |      0.0%, 7 of 7 | 46.0%, 91 of 339 | 46.0%, 91 of 339 |
+| Terminal output, corpus v1 (25)          |    2.6%, 2 of 2 |         unchanged |   33.6%, 212 of 212 | 46.0%, 91 of 339 | 46.0%, 91 of 339 |      0.0%, 7 of 7 | 46.0%, 91 of 339 | 46.0%, 91 of 339 |
 | Coding (13)                              |       unchanged |    0.0%, 23 of 23 |      0.0%, 23 of 23 |  16.6%, 24 of 30 |  16.6%, 24 of 30 |      2.9%, 9 of 9 |  11.3%, 24 of 30 |   9.4%, 23 of 25 |
 | Search results (10)                      |    0.0%, 0 of 0 |    0.0%, 99 of 99 |      0.0%, 99 of 99 |   3.4%, 80 of 80 |   3.4%, 80 of 80 |    0.0%, 69 of 69 |   3.0%, 99 of 99 |   3.4%, 80 of 80 |
 | JSON + logs, with repeats (3)            |    0.0%, 0 of 0 |      0.0%, 0 of 0 |      0.0%, 19 of 19 |  15.3%, 32 of 48 |  17.5%, 24 of 38 |    0.0%, 19 of 19 |  15.3%, 32 of 48 |  20.1%, 12 of 14 |
@@ -73,7 +73,7 @@ failures) of changed outputs that can still be read, as a line or with all of th
 | Other agent shapes (9)                   |    0.0%, 0 of 0 |    0.0%, 62 of 62 |    4.0%, 143 of 143 |   2.6%, 45 of 47 |   5.2%, 14 of 14 |      0.0%, 5 of 5 |   2.5%, 48 of 50 |   0.0%, 11 of 11 |
 | Coding sessions (6)                      |       unchanged |    0.0%, 67 of 67 |    0.0%, 209 of 209 | 5.1%, 158 of 259 | 8.1%, 101 of 203 |    0.5%, 40 of 40 | 5.9%, 159 of 274 |   8.7%, 12 of 41 |
 | Operations sessions (2)                  |    0.0%, 0 of 0 |      0.0%, 3 of 3 |    0.0%, 106 of 106 |   3.0%, 50 of 59 |   3.0%, 50 of 59 |    0.0%, 45 of 45 |    8.8%, 8 of 17 |    3.4%, 5 of 17 |
-| Terminal output, corpus v2 (25)          |    2.6%, 2 of 2 |         unchanged |   39.9%, 235 of 235 | 38.0%, 98 of 350 | 46.0%, 91 of 339 |      0.0%, 7 of 7 | 38.0%, 98 of 350 | 46.0%, 91 of 339 |
+| Terminal output, corpus v2 (25)          |    2.6%, 2 of 2 |         unchanged |   37.4%, 242 of 242 | 38.0%, 98 of 350 | 46.0%, 91 of 339 |      0.0%, 7 of 7 | 38.0%, 98 of 350 | 46.0%, 91 of 339 |
 | Listings, padded (part of Coding) (4)    |       unchanged |    0.0%, 23 of 23 |      0.0%, 23 of 23 |        unchanged |        unchanged |         unchanged |        unchanged |        unchanged |
 | Listings, unpadded (extra set in v2) (4) |       unchanged |    0.0%, 23 of 23 |      0.0%, 23 of 23 |        unchanged |        unchanged |         unchanged |        unchanged |        unchanged |
 
@@ -114,8 +114,8 @@ Only prefixes that ended at an earlier cache mark are read:
 | Mode                |                   Tool | Serialized body |      Notices | Added outside outputs | Marker only | Latency median / max | Peak memory | Stored originals |    Commit |
 | ------------------- | ---------------------: | --------------: | -----------: | --------------------: | ----------: | -------------------: | ----------: | ---------------: | --------: |
 | skimroom-alpha2     | skimroom 0.1.0-alpha.2 |            8.1% |   386 tokens |              0 tokens |   0 outputs |          0.5 / 54 ms |      110 MB |             0 MB | `fe25edf` |
-| skimroom-lossless   | skimroom 0.1.0-alpha.2 |           13.6% |     0 tokens |              0 tokens |   0 outputs |           0.3 / 3 ms |      131 MB |             0 MB | `22be32e` |
-| skimroom-reversible | skimroom 0.1.0-alpha.2 |           30.8% | 20634 tokens |              0 tokens |  53 outputs |          3.9 / 46 ms |      157 MB |             1 MB | `22be32e` |
+| skimroom-lossless   | skimroom 0.1.0-alpha.2 |           13.6% |     0 tokens |              0 tokens |   0 outputs |           0.4 / 3 ms |      130 MB |             0 MB | `57685f8` |
+| skimroom-reversible | skimroom 0.1.0-alpha.2 |           31.0% | 20699 tokens |              0 tokens |  53 outputs |          3.3 / 43 ms |      157 MB |             1 MB | `57685f8` |
 | headroom-default    |        headroom 0.46.0 |           23.8% | 10197 tokens |          12100 tokens |  26 outputs |      41.8 / 16656 ms |      958 MB |             2 MB | `fe25edf` |
 | headroom-no-ml      |        headroom 0.46.0 |           23.1% |  6929 tokens |          12100 tokens |  26 outputs |        39.0 / 134 ms |      535 MB |             0 MB | `fe25edf` |
 | headroom-lossless   |        headroom 0.46.0 |            9.5% |  4051 tokens |              0 tokens |  23 outputs |         19.2 / 75 ms |      958 MB |             0 MB | `fe25edf` |
@@ -127,8 +127,8 @@ Latency is not measured the same way: Skimroom and the library are in-process ca
 Configuration (no aggressive Skimroom strategy exists, so there is no such mode):
 
 - **skimroom-alpha2**: strategies ["json-compaction","log-compaction"], not available in this checkout: []
-- **skimroom-lossless**: measured Skimroom commit `a5d8747`, strategies ["json-compaction","search-grouping","line-numbers"], not available in this checkout: []
-- **skimroom-reversible**: measured Skimroom commit `a5d8747`, strategies ["json-compaction","log-compaction","search-grouping","line-numbers","terminal-output","json-table","repeat-reference"], not available in this checkout: []
+- **skimroom-lossless**: measured Skimroom commit `57685f8`, strategies ["json-compaction","search-grouping","line-numbers"], not available in this checkout: []
+- **skimroom-reversible**: measured Skimroom commit `57685f8`, strategies ["json-compaction","log-compaction","search-grouping","line-numbers","terminal-output","json-table","repeat-reference"], not available in this checkout: []
 - **headroom-default**: `headroom proxy` without compression flags: cache mode, retrieval markers on, and the Kompress ML model on whenever its runtime is installed. ML inferences in its log: 29.
 - **headroom-no-ml**: The default with `--disable-kompress`: structural compressors only. ML inferences in its log: 0.
 - **headroom-lossless**: `--lossless`: documented as compaction without any retrieval marker. ML inferences in its log: 0.
