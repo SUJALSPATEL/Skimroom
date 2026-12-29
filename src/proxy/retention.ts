@@ -83,7 +83,11 @@ export function createRetainingStore(
   ): Promise<RetainedContent | undefined> => {
     const reference = contentReferenceFromDigest(digest);
     try {
-      if ((await store.get(reference)).content !== content) {
+      // Asked first because reading an expired original waits for the lock again.
+      if (
+        !(await store.has(reference)) ||
+        (await store.get(reference)).content !== content
+      ) {
         return undefined;
       }
     } catch {

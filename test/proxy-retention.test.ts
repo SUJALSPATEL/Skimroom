@@ -102,6 +102,18 @@ describe("retaining store", () => {
     await expect(retaining.put("tool output")).rejects.toThrow("disk full");
   });
 
+  it("does not read an expired original back", async () => {
+    let time = Date.now();
+    store = new DurableContentStore({ directory, defaultTtlMs: HOUR, now: () => time });
+    const retaining = createRetainingStore(store, () => time);
+    await retaining.put("tool output");
+    vi.spyOn(store, "put").mockRejectedValue(new Error("disk full"));
+    const get = vi.spyOn(store, "get");
+    time += 2 * HOUR;
+    await expect(retaining.put("tool output")).rejects.toThrow("disk full");
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it("passes an explicit lifetime on to the store", async () => {
     const put = vi.spyOn(store, "put");
     const retaining = createRetainingStore(store);
