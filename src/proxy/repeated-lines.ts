@@ -160,3 +160,63 @@ export class RepeatedLineIndex<Source> {
     return runs;
   }
 }
+
+/**
+ * The numbered file listing inside a tool output, as `cat -n` and the agents' own
+ * file readers print it.
+ */
+export interface NumberedListing {
+  /** Index of the listing's first line in the output. */
+  readonly start: number;
+  readonly firstNumber: number;
+  /** Each line from its separator on, so without padding and number. */
+  readonly code: readonly string[];
+}
+
+const NUMBERED_LINE = /^( *\d{1,9})([\t\u2192])/;
+
+/**
+ * Finds the only numbered listing of a text. Numbers must count up by one, share
+ * one separator, and be padded to the width of the first: every number can then be
+ * written again from its value and the first line alone. Anything else, such as two
+ * listings, a gap, or rows of a table that start with an id, gives `undefined`.
+ */
+export function findNumberedListing(
+  lines: readonly string[],
+): NumberedListing | undefined {
+  let start = -1;
+  let firstNumber = 0;
+  let width = 0;
+  let separator: string | undefined;
+  const code: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    const match = NUMBERED_LINE.exec(line);
+    if (match === null) {
+      continue;
+    }
+    const prefix = match[1] ?? "";
+    if (start === -1) {
+      start = index;
+      firstNumber = Number(prefix);
+      width = prefix.length;
+      separator = match[2];
+    }
+    if (
+      index !== start + code.length ||
+      prefix !== String(firstNumber + code.length).padStart(width) ||
+      match[2] !== separator
+    ) {
+      return undefined;
+    }
+    code.push(line.slice(prefix.length));
+  }
+  if (code.length < MIN_RUN_LINES || (lines[start - 1]?.includes("\t") ?? false)) {
+    return undefined;
+  }
+  // Files have indented or blank lines, and not the same number of tabs in each.
+  const tabs = new Set(code.map((line) => line.split("\t").length));
+  const isTable = tabs.size === 1 && !tabs.has(separator === "\t" ? 2 : 1);
+  return !isTable && code.some((line) => /^.(?:\s|$)/.test(line))
+    ? { start, firstNumber, code }
+    : undefined;
+}
