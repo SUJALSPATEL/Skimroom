@@ -4,15 +4,21 @@
  * This module owns the Gemini-specific request semantics:
  *
  * - Only requests whose top-level `contents` is an array are inspected.
- * - Only `parts[].functionResponse.response.output` string values are
- *   candidates. `functionCall` parts (the model's own tool invocation),
- *   `text`/`inlineData`/`fileData` parts, `thought`/`thoughtSignature`
- *   fields, `systemInstruction`, `tools`, `toolConfig`, `generationConfig`,
- *   and `safetySettings` are never read or modified.
- * - Only a plain string `output` is eligible. A missing `output`, a
- *   structured/object `output`, or any other `response` shape is never
- *   modified.
- * - Only the eligible `output` string is replaced. `functionResponse.name`,
+ * - Only text inside `parts[].functionResponse` is a candidate. `functionCall`
+ *   parts (the model's own tool invocation), `text`/`inlineData`/`fileData`
+ *   parts, `thought`/`thoughtSignature` fields, `systemInstruction`, `tools`,
+ *   `toolConfig`, `generationConfig`, and `safetySettings` are never modified.
+ * - Three places can hold that text:
+ *   - `response.output`, when it is a plain string (Gemini CLI's own shape);
+ *   - `response.content[]`, when there is no `output`: an MCP call result
+ *     passed on as the response, whose `{ type: "text", text }` blocks are
+ *     judged one by one next to untouched image, audio and resource blocks;
+ *   - `functionResponse.parts[]`, for parts that are exactly `{ text }`.
+ * - A failed response (`response.error`, or MCP's `isError: true`), a
+ *   structured `output`, a list with an entry this module cannot interpret, or
+ *   any other `response` shape is never modified. Neither is a response that
+ *   Skimroom itself produced or retrieved.
+ * - Only the eligible string is replaced. `functionResponse.name`,
  *   `functionResponse.id`, every other field of `response`, part/content
  *   ordering, and every unrelated top-level request property are preserved
  *   exactly: the replacement is spliced into the original bytes, so everything
@@ -21,20 +27,21 @@
  * - When nothing is transformed, the exact original body bytes are returned.
  *
  * The generic optimization strategies, classification, and the Skimroom
- * Context Notice are never reimplemented here; this module classifies and
- * evaluates eligible strings through `../proxy/transformation.js`, exactly as
- * the Anthropic and OpenAI transformers do.
+ * Context Notice are never reimplemented here; this module passes eligible
+ * strings to `../proxy/repeat-reference.js`, exactly as the Anthropic and OpenAI
+ * transformers do.
  */
 import {
   parseRequestBody,
   replaceJsonStrings,
+  type JsonPath,
   type JsonStringEdit,
 } from "../proxy/request-body.js";
 import {
-  classifyToolResult,
-  containsSkimroomMarker,
-  evaluateToolResult,
-} from "../proxy/transformation.js";
+  isSkimroomOutput,
+  RepeatTracker,
+  type ToolCallIdentity,
+} from "../proxy/repeat-reference.js";
 import type {
   ProviderRequestTransformer,
   TransformationOutcome,
@@ -67,6 +74,7 @@ type FunctionResponsesRecord = Extract<
 export const MAX_RECORDED_FUNCTION_RESPONSE_OUTCOMES = 64;
 
 interface MutableIneligibleCounts {
+  failed: number;
   missingOutput: number;
   nonStringOutput: number;
   unsupported: number;
@@ -90,6 +98,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function emptyIneligible(): MutableIneligibleCounts {
   return {
+    failed: 0,
     missingOutput: 0,
     nonStringOutput: 0,
     unsupported: 0,
@@ -102,6 +111,7 @@ function finalizeCounts(
   counts: MutableIneligibleCounts,
 ): IneligibleFunctionResponseCounts {
   return {
+    ...(counts.failed === 0 ? {} : { failed: counts.failed }),
     missingOutput: counts.missingOutput,
     nonStringOutput: counts.nonStringOutput,
     unsupported: counts.unsupported,
@@ -158,6 +168,127 @@ interface AnalysisResult {
   readonly bytesSaved: number;
 }
 
+/** Non-text blocks of an MCP call result: kept as they are. */
+const MCP_NON_TEXT_BLOCK_TYPES: ReadonlySet<unknown> = new Set([
+  "image",
+  "audio",
+  "resource",
+  "resource_link",
+]);
+
+/** Fields of an MCP text block; `annotations` holds audience and priority only. */
+const MCP_TEXT_BLOCK_FIELDS: ReadonlySet<string> = new Set([
+  "type",
+  "text",
+  "annotations",
+  "_meta",
+]);
+
+/** One candidate string, addressed relative to its `functionResponse`. */
+interface CandidateText {
+  readonly text: string;
+  readonly path: JsonPath;
+  readonly blockList?: "content" | "parts";
+  readonly blockIndex?: number;
+}
+
+type CandidateSearch =
+  | { readonly texts: readonly CandidateText[]; readonly skippedBlocks: number }
+  | { readonly reason: "failed" | "missingOutput" | "nonStringOutput" | "unsupported" };
+
+/** Every text a function response carries, whether or not it is replaceable. */
+function allTexts(
+  functionResponse: Record<string, unknown>,
+  response: Record<string, unknown>,
+): readonly unknown[] {
+  const inLists = [response["content"], functionResponse["parts"]].flatMap(
+    (list: unknown) =>
+      Array.isArray(list)
+        ? list.map((block: unknown) => (isPlainObject(block) ? block["text"] : undefined))
+        : [],
+  );
+  return [response["output"], ...inLists];
+}
+
+/** Finds the replaceable text of one function response without changing it. */
+function findCandidates(
+  functionResponse: Record<string, unknown>,
+  response: Record<string, unknown>,
+): CandidateSearch {
+  const error = response["error"];
+  const isError = response["isError"];
+  if ((error !== undefined && error !== null) || isError === true) {
+    return { reason: "failed" };
+  }
+  if (isError !== undefined && typeof isError !== "boolean") {
+    return { reason: "unsupported" };
+  }
+
+  const texts: CandidateText[] = [];
+  let skippedBlocks = 0;
+  let missing: "missingOutput" | "nonStringOutput" = "missingOutput";
+  const output = response["output"];
+  const content = response["content"];
+  if (typeof output === "string" && output.length > 0) {
+    texts.push({ text: output, path: ["response", "output"] });
+  } else if (output !== undefined) {
+    // Structured/object output or other non-string shape: never modified.
+    missing = "nonStringOutput";
+  } else if (Array.isArray(content)) {
+    missing = "nonStringOutput";
+    for (const [blockIndex, block] of (content as readonly unknown[]).entries()) {
+      if (!isPlainObject(block)) {
+        return { reason: "unsupported" };
+      }
+      if (MCP_NON_TEXT_BLOCK_TYPES.has(block["type"])) {
+        continue;
+      }
+      const text = block["text"];
+      if (block["type"] !== "text" || typeof text !== "string") {
+        return { reason: "unsupported" };
+      }
+      if (!Object.keys(block).every((key) => MCP_TEXT_BLOCK_FIELDS.has(key))) {
+        // An unknown field might refer to the exact text.
+        skippedBlocks += 1;
+        continue;
+      }
+      texts.push({
+        text,
+        path: ["response", "content", blockIndex, "text"],
+        blockList: "content",
+        blockIndex,
+      });
+    }
+  }
+
+  const parts = functionResponse["parts"];
+  // Parts normally carry media only; without text there is nothing to judge.
+  if (
+    Array.isArray(parts) &&
+    parts.some((part) => isPlainObject(part) && "text" in part)
+  ) {
+    for (const [blockIndex, part] of (parts as readonly unknown[]).entries()) {
+      if (!isPlainObject(part)) {
+        return { reason: "unsupported" };
+      }
+      const text = part["text"];
+      if (typeof text === "string" && Object.keys(part).length === 1) {
+        texts.push({
+          text,
+          path: ["parts", blockIndex, "text"],
+          blockList: "parts",
+          blockIndex,
+        });
+      } else if ("text" in part || !("inlineData" in part || "fileData" in part)) {
+        return { reason: "unsupported" };
+      }
+    }
+  }
+  return texts.length === 0 && skippedBlocks === 0
+    ? { reason: missing }
+    : { texts, skippedBlocks };
+}
+
 async function analyzeAndTransform(
   rawBody: Buffer,
   contents: readonly unknown[],
@@ -169,6 +300,68 @@ async function analyzeAndTransform(
   let examined = 0;
   const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
+  // Gemini has no request option that drops earlier contents.
+  const repeats = new RepeatTracker(config, true);
+
+  const optimizeText = async (
+    candidate: CandidateText,
+    call: ToolCallIdentity,
+    contentIndex: number,
+    partIndex: number,
+  ): Promise<void> => {
+    const { text, blockList, blockIndex } = candidate;
+    if (utf8Bytes(text) < config.minInputBytes) {
+      ineligible.belowMinInputBytes += 1;
+      return;
+    }
+    const evaluation = await repeats.evaluate(text, call, signal);
+    if (evaluation === undefined) {
+      ineligible.unsupported += 1;
+      return;
+    }
+    const position = {
+      contentIndex,
+      partIndex,
+      ...(blockList === undefined ? {} : { blockList }),
+      ...(blockIndex === undefined ? {} : { blockIndex }),
+    };
+    if (evaluation.status === "skipped") {
+      outcomes.push({
+        ...position,
+        status: "skipped",
+        strategy: evaluation.strategy,
+        originalBytes: evaluation.originalBytes,
+        skipReason: evaluation.skipReason,
+      });
+      return;
+    }
+
+    // Replace only this string. `functionResponse.name`, `functionResponse.id`,
+    // every other field of `response`, and every unknown field keep their
+    // original bytes.
+    edits.push({
+      path: [
+        "contents",
+        contentIndex,
+        "parts",
+        partIndex,
+        "functionResponse",
+        ...candidate.path,
+      ],
+      value: evaluation.deliveredContent,
+    });
+    bytesSaved += evaluation.bytesSaved;
+    outcomes.push({
+      ...position,
+      status: "optimized",
+      strategy: evaluation.strategy,
+      originalBytes: evaluation.originalBytes,
+      optimizedBytes: evaluation.deliveredBytes,
+      bytesSaved: evaluation.bytesSaved,
+      originalRetained: evaluation.originalRetained,
+      retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
+    });
+  };
 
   for (let contentIndex = 0; contentIndex < contents.length; contentIndex += 1) {
     if (isAborted(signal)) {
@@ -200,81 +393,23 @@ async function analyzeAndTransform(
       }
       examined += 1;
 
-      const rawOutput = response["output"];
-      if (rawOutput === undefined) {
-        ineligible.missingOutput += 1;
-        continue;
-      }
-      if (typeof rawOutput !== "string") {
-        // Structured/object output or other non-string shape: never modified.
-        ineligible.nonStringOutput += 1;
-        continue;
-      }
-      if (rawOutput.length === 0) {
-        ineligible.nonStringOutput += 1;
-        continue;
-      }
-      if (containsSkimroomMarker(rawOutput)) {
+      const call = { id: functionResponse["id"], name: functionResponse["name"] };
+      if (isSkimroomOutput(call.name, allTexts(functionResponse, response))) {
         ineligible.alreadyOptimized += 1;
         continue;
       }
-      const originalBytes = utf8Bytes(rawOutput);
-      if (originalBytes < config.minInputBytes) {
-        ineligible.belowMinInputBytes += 1;
+      const search = findCandidates(functionResponse, response);
+      if ("reason" in search) {
+        ineligible[search.reason] += 1;
         continue;
       }
-
-      const classification = classifyToolResult(rawOutput);
-      if ("kind" in classification) {
-        ineligible.unsupported += 1;
-        continue;
+      ineligible.unsupported += search.skippedBlocks;
+      for (const candidate of search.texts) {
+        if (isAborted(signal)) {
+          break;
+        }
+        await optimizeText(candidate, call, contentIndex, partIndex);
       }
-
-      const evaluation = await evaluateToolResult(
-        rawOutput,
-        classification,
-        config,
-        signal,
-      );
-      if (evaluation.status === "skipped") {
-        outcomes.push({
-          contentIndex,
-          partIndex,
-          status: "skipped",
-          strategy: evaluation.strategy,
-          originalBytes: evaluation.originalBytes,
-          skipReason: evaluation.skipReason,
-        });
-        continue;
-      }
-
-      // Replace only `response.output`. `functionResponse.name`,
-      // `functionResponse.id`, every other field of `response`, and every
-      // unknown field keep their original bytes.
-      edits.push({
-        path: [
-          "contents",
-          contentIndex,
-          "parts",
-          partIndex,
-          "functionResponse",
-          "response",
-          "output",
-        ],
-        value: evaluation.deliveredContent,
-      });
-      bytesSaved += evaluation.bytesSaved;
-      outcomes.push({
-        contentIndex,
-        partIndex,
-        status: "optimized",
-        strategy: evaluation.strategy,
-        originalBytes: evaluation.originalBytes,
-        optimizedBytes: evaluation.deliveredBytes,
-        bytesSaved: evaluation.bytesSaved,
-        originalRetained: evaluation.originalRetained,
-        retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
-      });
     }
   }
 

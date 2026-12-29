@@ -228,6 +228,7 @@ export {
   type ToolResultEvaluation,
 } from "./proxy/transformation.js";
 export {
+  DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
   TOOL_RESULT_STRATEGY_NAMES,
   type ProviderRequestTransformer,
   type ProxyTransformationMiddleware,

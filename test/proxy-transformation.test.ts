@@ -265,7 +265,7 @@ describe("LocalProxy: live tool-result optimization", () => {
     const block = (captured.messages[2]?.content as Record<string, unknown>[])[0];
     expect(block?.tool_use_id).toBe("toolu_log");
     const delivered = String(block?.content);
-    expect(delivered.startsWith("[Skimroom Context Notice]\n")).toBe(true);
+    expect(delivered.startsWith("[Skimroom Context Notice] ")).toBe(true);
     expect(delivered).toContain("retrieve_original");
     const reference = /skimroom:\/\/v1\/[0-9a-f]{64}/.exec(delivered)?.[0];
     expect(reference).toBeDefined();
@@ -413,7 +413,7 @@ describe("LocalProxy: live tool-result optimization", () => {
     const historyLog = ((
       capturedBody(upstream, 0).messages[2]?.content as Record<string, unknown>[]
     )[0]?.content ?? "") as string;
-    expect(historyLog.startsWith("[Skimroom Context Notice]\n")).toBe(true);
+    expect(historyLog.startsWith("[Skimroom Context Notice] ")).toBe(true);
     const nextRaw = JSON.stringify({
       model: "claude-sonnet-5",
       max_tokens: 512,
