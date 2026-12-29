@@ -1,4 +1,5 @@
 import { jsonCompactionStrategy } from "./json-compaction.js";
+import { jsonTableStrategy } from "./json-table.js";
 import { lineNumbersStrategy } from "./line-numbers.js";
 import { logCompactionStrategy } from "./log-compaction.js";
 import { searchGroupingStrategy } from "./search-grouping.js";
@@ -20,6 +21,7 @@ const TEXT_STRATEGIES = {
   "search-grouping": searchGroupingStrategy,
   "line-numbers": lineNumbersStrategy,
   "terminal-output": terminalOutputStrategy,
+  "json-table": jsonTableStrategy,
 } as const satisfies Readonly<Record<string, OptimizationStrategy>>;
 
 /** Name of a strategy that rewrites one piece of tool output. */
