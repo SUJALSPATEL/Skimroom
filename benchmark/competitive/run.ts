@@ -42,7 +42,7 @@ import {
   type Sequence,
   type ToolRun,
 } from "./runners.js";
-import { renderScoreboard, type ModeResult } from "./scoreboard.js";
+import { packItem, renderScoreboard, unpackItem, type ModeResult } from "./scoreboard.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const resultsDirectory = fileURLToPath(new URL("./results/", import.meta.url));
@@ -228,7 +228,10 @@ for (const name of names) {
   if (!exploring) {
     writeFileSync(
       join(resultsDirectory, `${name}.json`),
-      await pretty(JSON.stringify(result), "json"),
+      await pretty(
+        JSON.stringify({ ...result, items: result.items.map(packItem) }),
+        "json",
+      ),
     );
   } else {
     console.log(renderScoreboard([result]));
@@ -238,7 +241,9 @@ for (const name of names) {
 if (!exploring) {
   const results = Object.keys(MODES).flatMap((name) => {
     const path = join(resultsDirectory, `${name}.json`);
-    return existsSync(path) ? [JSON.parse(readFileSync(path, "utf8")) as ModeResult] : [];
+    if (!existsSync(path)) return [];
+    const result = JSON.parse(readFileSync(path, "utf8")) as ModeResult;
+    return [{ ...result, items: result.items.map(unpackItem) }];
   });
   const scoreboard = await pretty(
     renderScoreboard(results.filter((result) => result.corpus === corpusId)),

@@ -17,6 +17,36 @@ export interface ModeResult {
   readonly items: readonly ItemResult[];
 }
 
+const NOTHING: ClassTotals = { outputs: 0, before: 0, after: 0 };
+const ZERO = {
+  byFidelity: { lossless: NOTHING, reversible: NOTHING, lossy: NOTHING },
+  noticeTokens: 0,
+  otherTokensAdded: 0,
+  markerOnlyOutputs: 0,
+  missingWords: 0,
+  diagnosticLines: 0,
+  diagnosticLinesKept: 0,
+  latencyMs: 0,
+  failures: [],
+};
+
+/** Leaves out what is zero, so that the committed result files stay small. */
+export function packItem(item: ItemResult): object {
+  const { byFidelity, ...rest } = item;
+  const used = Object.entries(byFidelity).filter(([, totals]) => totals.outputs > 0);
+  const kept = Object.entries(rest).filter(
+    ([, value]) => value !== 0 && !(Array.isArray(value) && value.length === 0),
+  );
+  return {
+    ...Object.fromEntries(kept),
+    ...(used.length === 0 ? {} : { byFidelity: Object.fromEntries(used) }),
+  };
+}
+
+export function unpackItem(item: ItemResult): ItemResult {
+  return { ...ZERO, ...item, byFidelity: { ...ZERO.byFidelity, ...item.byFidelity } };
+}
+
 type Row = readonly [string, (item: ItemResult) => boolean];
 
 const addition = (item: ItemResult): boolean => item.id.endsWith("@2");

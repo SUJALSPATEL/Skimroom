@@ -84,12 +84,7 @@ export const MODES: Readonly<Record<string, Mode>> = {
     kind: "headroom-library",
     config: {},
     defines:
-      "`headroom.compress()` with its default CompressConfig (protects the last 4 messages).",
-  },
-  "headroom-library-unprotected": {
-    kind: "headroom-library",
-    config: { protect_recent: 0 },
-    defines: "`headroom.compress()` with `protect_recent=0`.",
+      "`headroom.compress()` with its default CompressConfig (protects the last 4 messages; `protect_recent=0` gave the same token counts).",
   },
 };
 

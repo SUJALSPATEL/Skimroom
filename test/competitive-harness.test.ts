@@ -9,7 +9,7 @@ import {
   replyBetween,
   tokens,
 } from "../benchmark/competitive/request-view.js";
-import { WORKLOADS } from "../benchmark/competitive/scoreboard.js";
+import { WORKLOADS, packItem, unpackItem } from "../benchmark/competitive/scoreboard.js";
 
 const profile = {
   input: 2,
@@ -158,4 +158,26 @@ it("puts every item of version 1 in exactly one main scoreboard row", () => {
     const rows = WORKLOADS.filter(([, matches]) => matches(item as never));
     expect(rows.length, item.id).toBe(1);
   }
+});
+
+it("restores packed results exactly", () => {
+  const totals = { outputs: 0, before: 0, after: 0 };
+  const item = {
+    id: "json/x",
+    visibleTokens: { before: 5, after: 4 },
+    byFidelity: {
+      lossless: { outputs: 1, before: 5, after: 4 },
+      reversible: totals,
+      lossy: totals,
+    },
+    noticeTokens: 0,
+    otherTokensAdded: 0,
+    markerOnlyOutputs: 0,
+    missingWords: 0,
+    diagnosticLines: 2,
+    diagnosticLinesKept: 0,
+    latencyMs: 0,
+    failures: [],
+  } as never;
+  expect(unpackItem(packItem(item) as never)).toEqual(item);
 });
