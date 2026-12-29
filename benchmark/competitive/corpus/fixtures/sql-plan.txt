@@ -1,0 +1,17 @@
+                                                                 QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=18233.44..18233.57 rows=50 width=96) (actual time=412.881..412.903 rows=50 loops=1)
+   ->  Sort  (cost=18233.44..18301.92 rows=27391 width=96) (actual time=412.879..412.889 rows=50 loops=1)
+         Sort Key: s.created_at DESC
+         Sort Method: top-N heapsort  Memory: 38kB
+         ->  Hash Join  (cost=842.10..17323.55 rows=27391 width=96) (actual time=9.114..398.220 rows=26984 loops=1)
+               Hash Cond: (s.customer_id = c.id)
+               ->  Seq Scan on shipments s  (cost=0.00..16409.12 rows=27391 width=72) (actual time=0.021..371.557 rows=26984 loops=1)
+                     Filter: ((status)::text = 'customs_hold'::text)
+                     Rows Removed by Filter: 613204
+               ->  Hash  (cost=560.38..560.38 rows=22538 width=32) (actual time=8.901..8.902 rows=22538 loops=1)
+                     Buckets: 32768  Batches: 1  Memory Usage: 1664kB
+                     ->  Seq Scan on customers c  (cost=0.00..560.38 rows=22538 width=32) (actual time=0.009..3.771 rows=22538 loops=1)
+ Planning Time: 0.402 ms
+ Execution Time: 412.970 ms
+(14 rows)

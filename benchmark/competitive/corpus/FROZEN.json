@@ -1,0 +1,992 @@
+{
+  "corpus": "skimroom-tuning-v1",
+  "generatorVersion": 1,
+  "seed": "harbor-tuning",
+  "synthetic": true,
+  "items": [
+    {
+      "id": "json/records-pretty",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 18531,
+      "sha256": "13bc1f712da183b4c6fc3396783170b20abb59c2aac5e9e5f079988a79f3da6b"
+    },
+    {
+      "id": "json/records-minified",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 19782,
+      "sha256": "b35162ac85448bb6dbadd0142029cb6fcc9259c825235e1f47a93de23196c5e8"
+    },
+    {
+      "id": "json/repeated-values-pretty",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 15163,
+      "sha256": "375d19dc9d4c72843318175dd9df60e87e9ab8cc784c8a994f9ffa13e10fadb9"
+    },
+    {
+      "id": "json/repeated-values-minified",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 16736,
+      "sha256": "4e679250633bb1315cd6c635e7a4b37a3b469c9c891f4e31b1338493f0ed6ea1"
+    },
+    {
+      "id": "json/api-wrapper-pretty",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 14739,
+      "sha256": "35a580840c71e85d20f309d97992beb0a25c6a1bbe4a7692869d983c853615f8"
+    },
+    {
+      "id": "json/api-wrapper-minified",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 16532,
+      "sha256": "4d62f4241472198a2f03e1af42ff063e1d32e9cb2373da6dafef47619855d476"
+    },
+    {
+      "id": "json/mixed-schemas-pretty",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 13172,
+      "sha256": "18210833c9536f238bca5b2a575065188971b012fc563631224acaf4b3c6f973"
+    },
+    {
+      "id": "json/mixed-schemas-minified",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 13873,
+      "sha256": "8ab134773c318af1c77152e47dcd7485d75e337d6383117ad3158aa9275b988e"
+    },
+    {
+      "id": "json/nested-config",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9126,
+      "sha256": "112ffe0dc2b9deaa0377ae6be4e8c5148c397a367802676bb61a406a12480805"
+    },
+    {
+      "id": "json/precise-numbers-pretty",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8329,
+      "sha256": "7e74bdbd8121b8ff7de29011f7c64d96847f18a6a4ec34cec55314c7f27397e8"
+    },
+    {
+      "id": "json/precise-numbers-minified",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9016,
+      "sha256": "102ba8df3b8909e209e7a8e6bf1505022a773a5d07c468d36c707bd082b09612"
+    },
+    {
+      "id": "json/duplicate-keys",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 7806,
+      "sha256": "300e6f25af75c6ceec3ec29e60ae3336b685c3bd7343c53b25c53475feebf056"
+    },
+    {
+      "id": "json/ndjson",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 15345,
+      "sha256": "3c5ee6c14aa7cca63a77e1c3b164bb99b5078e6f62eaf5ad01449106cd70b91e"
+    },
+    {
+      "id": "json/database-rows",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 14458,
+      "sha256": "ad336a1e1e40b87003a0086ff42f2a3986fb5b2e2c7765e028ce2fd9dcf03864"
+    },
+    {
+      "id": "json/small-tricky",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 2667,
+      "sha256": "d99993c5e37bab69dbd5b2a5e91d5d92ed6f735bf892bad255ac041938c71a9d"
+    },
+    {
+      "id": "json/records-large",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 65984,
+      "sha256": "7ff127d4c2c9531c3d7adf967703172a591a03a21a76b66d555169c171c14858"
+    },
+    {
+      "id": "json/database-rows-large",
+      "category": "json",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 59440,
+      "sha256": "8cbf2bebd0cd0eb5da2e8499917c6a05b7ab6a615b81980523fe046db8c4704f"
+    },
+    {
+      "id": "terminal/jest-pass",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8286,
+      "sha256": "16387f7ff20c4825956a6b83f7854a0c49fd9882beff33955b23a824845dc258"
+    },
+    {
+      "id": "terminal/jest-mixed",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8929,
+      "sha256": "e7fd3332b3cb49c1b2e3417fbfc0dc690a5c1c0cc33d772d6fb69eb83da045cf"
+    },
+    {
+      "id": "terminal/vitest-ansi",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9917,
+      "sha256": "94d8acc26ed2bd49912a70b81006be40479ada11f937bcfd18ec60edf032baaa"
+    },
+    {
+      "id": "terminal/pytest-quiet",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 5293,
+      "sha256": "abed3905522df9dd367d72b139581ce2aed636180751ab932a8cf4eac73e7845"
+    },
+    {
+      "id": "terminal/pytest-verbose",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 15769,
+      "sha256": "3355c19b4d6a262f287c19daba1d92dbb6ce8c6049e7740812c68483ae168106"
+    },
+    {
+      "id": "terminal/pytest-verbose-pass",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 11642,
+      "sha256": "317065d1af9a45e9690bfc3168463365b12bbc59eea390c64a6086a53de7445e"
+    },
+    {
+      "id": "terminal/eslint-unix",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 12254,
+      "sha256": "181c8c742667a5e1d29c69875bf7fe9f1485c0ea70018cc378f77fde89db322a"
+    },
+    {
+      "id": "terminal/eslint-windows",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9826,
+      "sha256": "231a05d46eaca7404f9a6a4897eb7aef7f29f61e4486c666a395021582e306fa"
+    },
+    {
+      "id": "terminal/tsc-unix",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8306,
+      "sha256": "387c42fa4df75c6e908c588778b2c161d0eaa474dd087d798eabeb79c99649a3"
+    },
+    {
+      "id": "terminal/tsc-windows",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 6894,
+      "sha256": "87c504358c658a3ade1a7fa43ed03150b6b72daa5773a319901162f18e55a7bf"
+    },
+    {
+      "id": "terminal/cargo-test",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 7192,
+      "sha256": "050725cacec54278ba78caed7b8b41b2326933d64e73a44c1ea3264b0b97803a"
+    },
+    {
+      "id": "terminal/go-test",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 13098,
+      "sha256": "f0fd4f8b91bfc885e646a4a8b211743fc98029236b060f387456404f9f834932"
+    },
+    {
+      "id": "terminal/vite-build",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 6154,
+      "sha256": "a4aa09124c7649313937ef2d6b4afc339ccd0da0bf3708478d76497194704dbb"
+    },
+    {
+      "id": "terminal/npm-install",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9157,
+      "sha256": "e7beb25a63b8e2e24cdb7c8c892da903a86281a63458bac66b7187bc3a0c2127"
+    },
+    {
+      "id": "terminal/pip-install",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9342,
+      "sha256": "95b5278473c755d090d25c6dee74a533079767da2431fd47f564156d55bba7c9"
+    },
+    {
+      "id": "terminal/docker-build",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 7547,
+      "sha256": "4ec90fe9b1d2935b63e2c505ab9a9d05456ab8a1139c99bc21d8be51e754e9cb"
+    },
+    {
+      "id": "terminal/status-polling",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9182,
+      "sha256": "e8010af1bcf2d17db9ce0e3955d7b80f1dcae700173ef78a99ccc493cb951970"
+    },
+    {
+      "id": "terminal/identical-runs",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8119,
+      "sha256": "ef684fd70c029d6719158d7d2b09641d91dd1d0682f52838de854f3b5068d91f"
+    },
+    {
+      "id": "terminal/server-log",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 10071,
+      "sha256": "497cbf2f201a0ad32cd94693ea3e0747ece7b0ddd71c4e5fd0710caa28a5273b"
+    },
+    {
+      "id": "terminal/server-log-errors",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9687,
+      "sha256": "0a424d478817c2dcf3af67825cfcd52645c0d7da9e16489a329c7d7aa55eb467"
+    },
+    {
+      "id": "terminal/small-make-error",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 2547,
+      "sha256": "031206a49f51e5a5585817041785e923c825d6d68030f25c8a1a2cc83dd568ed"
+    },
+    {
+      "id": "terminal/small-git-status",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 2375,
+      "sha256": "b27557cd7e82df6290ff18296fb537b5877a37a651c14995790f7ba181923c30"
+    },
+    {
+      "id": "terminal/small-query-plan",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 3023,
+      "sha256": "c3ec75d33397799921741173860560de9d3b79eea626287285daaa10c1dfca8f"
+    },
+    {
+      "id": "terminal/pytest-verbose-large",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 49517,
+      "sha256": "94bb07e8a3666a0f1a55b80edfae976b9adb4cd439046039bd39264941d56338"
+    },
+    {
+      "id": "terminal/server-log-large",
+      "category": "terminal",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 33634,
+      "sha256": "2ac77e0fe729c0c7030629ef539b55be48bf8b3a9c01c714628893604dbf85ed"
+    },
+    {
+      "id": "coding/read-typescript",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 12868,
+      "sha256": "998bc1868d9a2616a7a00c1dad5fd6259267c403f90709ea5f72bc53360ce43d"
+    },
+    {
+      "id": "coding/read-python",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 10562,
+      "sha256": "3aa920d3298bd1a9367837e324d37f7525a0749e0665a769a0410c0c7f046402"
+    },
+    {
+      "id": "coding/read-go",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8677,
+      "sha256": "46a12bdfbee6edecf422d1dd07ee716cf2e087040d9bcbc780ad96f9995721ef"
+    },
+    {
+      "id": "coding/read-typescript-range",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 4178,
+      "sha256": "0daf01cbe974a69b06e6e79905fba75f2f3982103003556c073a284d6a1f5185"
+    },
+    {
+      "id": "coding/source-plain",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8318,
+      "sha256": "62ccbb528c10839beea7dc95cad8f37fc3c2373ce19b51c3f3417482e753e577"
+    },
+    {
+      "id": "coding/git-diff-large",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 17514,
+      "sha256": "415d32ca3a0664f2f5b4ba9c651095b9af0bebcaec7d5fc593d57e9e96da0143"
+    },
+    {
+      "id": "coding/git-diff-python",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8860,
+      "sha256": "aa58ebc5c2ccee1d9baf26a7063d403908e6159fc8bcbc2ea926cfe10f3273fe"
+    },
+    {
+      "id": "coding/git-log-stat",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 10390,
+      "sha256": "f35e5b5c4e43982f86e1ea48d2376e6e546c3d8bba15612d45472e38771f627c"
+    },
+    {
+      "id": "coding/node-trace",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 5428,
+      "sha256": "bf4551cf4a6c5d090a7fa59e1214af9091511a2e5b49563fdcd2c103325ae9d9"
+    },
+    {
+      "id": "coding/python-trace",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 4619,
+      "sha256": "b65dd23d746369246cee669c74fc047cbf6ee183839462b9ae1930df651ac240"
+    },
+    {
+      "id": "coding/rustc-output",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 5856,
+      "sha256": "810394eecd388ea1bd5a08c9f91a616d0c3f0e5b8e95eec5f18a63b520edf8c5"
+    },
+    {
+      "id": "coding/review-findings",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 5117,
+      "sha256": "1762cf30f2612a1b96d0ce6c81ca21ee119f1cdcc0b0201730e9a3b5aca1c671"
+    },
+    {
+      "id": "coding/small-prose-notes",
+      "category": "coding",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 2585,
+      "sha256": "da8af4c257041e8f1f06133fee19b0edf3c4d5a465cc5832bf2e0d022003cc52"
+    },
+    {
+      "id": "search/ripgrep-many-files",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9581,
+      "sha256": "961b3e02ff9973d3a28ec380ef500a6da5425ef962a3b9daca063aec87742e10"
+    },
+    {
+      "id": "search/ripgrep-many-hits",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9758,
+      "sha256": "5eae24b1aa979225f427a2dc010937d438e1b7a1b457051002b2c00b810fc8f7"
+    },
+    {
+      "id": "search/ripgrep-windows",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8851,
+      "sha256": "1657142008a081157098d11021c69805c4632ad84eaf4c5921ab8902e30a5c8c"
+    },
+    {
+      "id": "search/ripgrep-context",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 12748,
+      "sha256": "b705b6e9fca956dbdc78f3968a7b745ab77b7b446a1929aeb7782db8eb246bb3"
+    },
+    {
+      "id": "search/file-list",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 7625,
+      "sha256": "38fed247e397e2f823a6e28978b58e8b3e2f0ad205b1a33606d15a097ca6a515"
+    },
+    {
+      "id": "search/long-listing",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 6262,
+      "sha256": "50bf47d72b4da0a536cdf5a2d0693733722371625886c69ffe2cd39df15df145"
+    },
+    {
+      "id": "search/structured-hits-pretty",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 9934,
+      "sha256": "5cdbec07279ded69df77fb244e6a52f150284e71e67c6b9a53e63b9dd58d274f"
+    },
+    {
+      "id": "search/structured-hits-minified",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 11576,
+      "sha256": "2d7ba525e195abc298638eac3a40ab5a33dd9714291d6f0894b312997d294420"
+    },
+    {
+      "id": "search/web-results",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 6341,
+      "sha256": "015bb025bc32e67e6b1c0d2dc3e87e456dfd17f0322b2770a616bbf8d43a6b45"
+    },
+    {
+      "id": "search/ripgrep-large",
+      "category": "search",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 51368,
+      "sha256": "67155cd2290072f1ed1e2086476579fbe171507e38dc330a1c009a959473339b"
+    },
+    {
+      "id": "shapes/json-logs-repeats-anthropic",
+      "category": "shapes",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "bytes": 46114,
+      "sha256": "d4d7da7f7fddedce9380025990f8abef99049f5fdbe2fa89f0bbaaffd7c9a190"
+    },
+    {
+      "id": "shapes/json-logs-unique-anthropic",
+      "category": "shapes",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 31192,
+      "sha256": "2392cfdc6249424d36fd320d4bee27b8fdec339ed12654d063489b9aecdd1ba2"
+    },
+    {
+      "id": "shapes/json-logs-repeats-openai",
+      "category": "shapes",
+      "provider": "openai",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "bytes": 46722,
+      "sha256": "f287903cd6354b0da5372e2533991d71f7ebae4115989943cd1d02ca64a85de5"
+    },
+    {
+      "id": "shapes/json-logs-unique-openai",
+      "category": "shapes",
+      "provider": "openai",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 33003,
+      "sha256": "8db85c08eb5a0cc93d5c4a9f16fe4c371bc987a8bc4a16e6bbdcc9f9a90d0a89"
+    },
+    {
+      "id": "shapes/json-logs-repeats-gemini",
+      "category": "shapes",
+      "provider": "gemini",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "bytes": 46336,
+      "sha256": "cdbf3e226769d8ede8ac6e1e8b41e3ee13b6b270cbea3686610b73d75a828f18"
+    },
+    {
+      "id": "shapes/json-logs-unique-gemini",
+      "category": "shapes",
+      "provider": "gemini",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 31726,
+      "sha256": "a23661218051e210499ef6df64e3ea98abc9fd633c417fbf3657d6450d0ece5d"
+    },
+    {
+      "id": "shapes/anthropic-multi-block",
+      "category": "shapes",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 20622,
+      "sha256": "51c992072962d2df790e70f7e698d260bc7b04fd0165461c851602f7f9172dbf"
+    },
+    {
+      "id": "shapes/anthropic-parallel-repeats",
+      "category": "shapes",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "bytes": 17282,
+      "sha256": "74dd7166c590e62a944ecd0ab806d428ecfcfe1163396f30c588a60bdee9c3e1"
+    },
+    {
+      "id": "shapes/openai-custom-tool",
+      "category": "shapes",
+      "provider": "openai",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 24883,
+      "sha256": "405a3ceec8099b400095e81b884ff571e3cfd004d6232f4566d54a29a02a2b47"
+    },
+    {
+      "id": "shapes/openai-custom-tool-repeats",
+      "category": "shapes",
+      "provider": "openai",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 1,
+      "bytes": 18765,
+      "sha256": "c6722267db617003fe9fa536e8b768ffa8f2cafce802a21c5417894a4b70df84"
+    },
+    {
+      "id": "shapes/mcp-list-text",
+      "category": "shapes",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 14067,
+      "sha256": "a3fbb4a9ee9f329ff2c59ee69eacc9e2256eb6fc8266866e3f774a67385b04f6"
+    },
+    {
+      "id": "shapes/anthropic-mixed-media",
+      "category": "shapes",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.blocks",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 23404,
+      "sha256": "798499cfb1e9a14f0f4e95411d8dab13a42844347264e70fbd42d514e7049b2e"
+    },
+    {
+      "id": "shapes/openai-mixed-media",
+      "category": "shapes",
+      "provider": "openai",
+      "shape": "openai.function_call_output",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 15428,
+      "sha256": "80fba2f980687eeeb83c32427d269000a3b439e70920ff1a3358bde82cc9252b"
+    },
+    {
+      "id": "shapes/anthropic-failed-result",
+      "category": "shapes",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 8845,
+      "sha256": "e0e957b63ec9f254dbf8f78cf1481379bdd494ef55c1e0c8efee83a54cd86c9b"
+    },
+    {
+      "id": "shapes/gemini-code-and-search",
+      "category": "shapes",
+      "provider": "gemini",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": false,
+      "requests": 1,
+      "bytes": 22975,
+      "sha256": "d104ef7fc193013b810814c8e6693b653d133f5b7d08a9e0247a7856ce3fd111"
+    },
+    {
+      "id": "sessions/coding-5-anthropic",
+      "category": "sessions",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "bytes": 96378,
+      "sha256": "5a087129f501ec07f6dfde976d835fc6d653ee68bea1218abbb43e797cd376a7"
+    },
+    {
+      "id": "sessions/coding-15-anthropic",
+      "category": "sessions",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "bytes": 663441,
+      "sha256": "a10836edf01868b7767579f423e0748b83e4c5a96ce77e0b7fb89177956f78d8"
+    },
+    {
+      "id": "sessions/coding-5-openai",
+      "category": "sessions",
+      "provider": "openai",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "bytes": 95076,
+      "sha256": "d2ba20f31709a1edb93aea28c90039dcf62fe4122d7b9b1f5b48b200b71228fd"
+    },
+    {
+      "id": "sessions/coding-15-openai",
+      "category": "sessions",
+      "provider": "openai",
+      "shape": "openai.custom_tool_call_output",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "bytes": 710888,
+      "sha256": "bebb5f3fcce394ff090ac1c232761aaf286f18781c51e2dff2e7d1ccf8ad3c86"
+    },
+    {
+      "id": "sessions/coding-5-gemini",
+      "category": "sessions",
+      "provider": "gemini",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "bytes": 74467,
+      "sha256": "ee2f9bdb14a9cf7b2efcccee22355cc5a8cab2b5487c71a7d204c7be596d0d4f"
+    },
+    {
+      "id": "sessions/coding-15-gemini",
+      "category": "sessions",
+      "provider": "gemini",
+      "shape": "gemini.functionResponse",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "bytes": 591522,
+      "sha256": "ad51ad464a779f69a4aeacbc44866e29ceaad50f29e86362a7906b04d99cd97e"
+    },
+    {
+      "id": "sessions/operations-5-anthropic",
+      "category": "sessions",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 5,
+      "bytes": 194084,
+      "sha256": "c37f7000c874673f5dad88e43b602e1b4c93b183beeed8c2f1900715e07a158e"
+    },
+    {
+      "id": "sessions/operations-15-anthropic",
+      "category": "sessions",
+      "provider": "anthropic",
+      "shape": "anthropic.tool_result.string",
+      "crossItemRepeats": true,
+      "requests": 15,
+      "bytes": 1353146,
+      "sha256": "3bad98b0365292d6ac17a6709f05ad0ada98351f8af0bf185f974e94f7174614"
+    }
+  ],
+  "version2": {
+    "corpus": "skimroom-tuning-v2",
+    "date": "2026-12-29",
+    "reason": "Version 1 counts skipped and ignored tests as passed in the summary line of five terminal items; real runners count them separately. Found after a strategy had been measured, so results are reported on both versions. Only those totals differ. The coding *-unpadded items are an extra set: version 1 pads every numbered listing. All other items are shared with version 1, including shapes and sessions whose test summaries have the same defect.",
+    "replaces": {
+      "terminal/cargo-test@2": "terminal/cargo-test",
+      "terminal/jest-pass@2": "terminal/jest-pass",
+      "terminal/jest-mixed@2": "terminal/jest-mixed",
+      "terminal/pytest-quiet@2": "terminal/pytest-quiet",
+      "terminal/pytest-verbose-large@2": "terminal/pytest-verbose-large"
+    },
+    "items": [
+      {
+        "id": "terminal/cargo-test@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 7192,
+        "sha256": "ec7c10dbbf6e845c907b2d33f798ea1c0ab18dab35b99ffb7407c372469e1089"
+      },
+      {
+        "id": "terminal/jest-pass@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 8297,
+        "sha256": "cd08d664fa78ea02297b1feca3130e6fb87b69bafe2c0accf2b48ff3d7501999"
+      },
+      {
+        "id": "terminal/jest-mixed@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 8940,
+        "sha256": "86907fa9d67780111ec263bfe8654a3ecf8372f51b6c21d5782f4051276200d8"
+      },
+      {
+        "id": "terminal/pytest-quiet@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 5305,
+        "sha256": "5666452c566653dd824985375fb1ffe5b60c33467d4807136510301097c29351"
+      },
+      {
+        "id": "terminal/pytest-verbose-large@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 49529,
+        "sha256": "9fc6e3fade868da83711200123aea750b95e247c50b38a4cdfc2ca2cb5a2c82f"
+      },
+      {
+        "id": "coding/read-typescript-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 11938,
+        "sha256": "0e7bbc0b6649e3b6a26859894bb566f10c7ad2febd1aedbd4dfea0768b5e8c3c"
+      },
+      {
+        "id": "coding/read-python-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 9836,
+        "sha256": "60a0355a3e099691edd78129875e8e33507a5a4309bada07cf0e7482430e3763"
+      },
+      {
+        "id": "coding/read-go-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 7957,
+        "sha256": "0d6d728febdb208308fa347ed13efa01e5f12a57cfc62b042efd233d2dfd3562"
+      },
+      {
+        "id": "coding/read-typescript-range-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 3983,
+        "sha256": "6f90c3103ff94dc2fc9f5e71fc9aeeb75f5abeca3e65df08f91b26b0086399ba"
+      }
+    ]
+  }
+}
