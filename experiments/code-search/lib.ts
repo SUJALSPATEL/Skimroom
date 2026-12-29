@@ -64,6 +64,14 @@ export function seeded(seed: number): () => number {
   };
 }
 
+/** A listing as `cat -n` and file-reading tools print it. */
+export function number(text: string, first = 1): string {
+  return text
+    .split("\n")
+    .map((line, index) => `${String(first + index).padStart(6)}\t${line}`)
+    .join("\n");
+}
+
 export function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = sorted.length / 2;
