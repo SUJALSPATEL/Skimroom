@@ -884,5 +884,109 @@
       "bytes": 1353146,
       "sha256": "3bad98b0365292d6ac17a6709f05ad0ada98351f8af0bf185f974e94f7174614"
     }
-  ]
+  ],
+  "version2": {
+    "corpus": "skimroom-tuning-v2",
+    "date": "2026-12-29",
+    "reason": "Version 1 counts skipped and ignored tests as passed in the summary line of five terminal items; real runners count them separately. Found after a strategy had been measured, so results are reported on both versions. Only those totals differ. The coding *-unpadded items are an extra set: version 1 pads every numbered listing. All other items are shared with version 1, including shapes and sessions whose test summaries have the same defect.",
+    "replaces": {
+      "terminal/cargo-test@2": "terminal/cargo-test",
+      "terminal/jest-pass@2": "terminal/jest-pass",
+      "terminal/jest-mixed@2": "terminal/jest-mixed",
+      "terminal/pytest-quiet@2": "terminal/pytest-quiet",
+      "terminal/pytest-verbose-large@2": "terminal/pytest-verbose-large"
+    },
+    "items": [
+      {
+        "id": "terminal/cargo-test@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 7192,
+        "sha256": "ec7c10dbbf6e845c907b2d33f798ea1c0ab18dab35b99ffb7407c372469e1089"
+      },
+      {
+        "id": "terminal/jest-pass@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 8297,
+        "sha256": "cd08d664fa78ea02297b1feca3130e6fb87b69bafe2c0accf2b48ff3d7501999"
+      },
+      {
+        "id": "terminal/jest-mixed@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 8940,
+        "sha256": "86907fa9d67780111ec263bfe8654a3ecf8372f51b6c21d5782f4051276200d8"
+      },
+      {
+        "id": "terminal/pytest-quiet@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 5305,
+        "sha256": "5666452c566653dd824985375fb1ffe5b60c33467d4807136510301097c29351"
+      },
+      {
+        "id": "terminal/pytest-verbose-large@2",
+        "category": "terminal",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 49529,
+        "sha256": "9fc6e3fade868da83711200123aea750b95e247c50b38a4cdfc2ca2cb5a2c82f"
+      },
+      {
+        "id": "coding/read-typescript-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 11938,
+        "sha256": "0e7bbc0b6649e3b6a26859894bb566f10c7ad2febd1aedbd4dfea0768b5e8c3c"
+      },
+      {
+        "id": "coding/read-python-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 9836,
+        "sha256": "60a0355a3e099691edd78129875e8e33507a5a4309bada07cf0e7482430e3763"
+      },
+      {
+        "id": "coding/read-go-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 7957,
+        "sha256": "0d6d728febdb208308fa347ed13efa01e5f12a57cfc62b042efd233d2dfd3562"
+      },
+      {
+        "id": "coding/read-typescript-range-unpadded@2",
+        "category": "coding",
+        "provider": "anthropic",
+        "shape": "anthropic.tool_result.string",
+        "crossItemRepeats": false,
+        "requests": 1,
+        "bytes": 3983,
+        "sha256": "6f90c3103ff94dc2fc9f5e71fc9aeeb75f5abeca3e65df08f91b26b0086399ba"
+      }
+    ]
+  }
 }

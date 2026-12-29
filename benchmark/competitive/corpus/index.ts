@@ -484,22 +484,26 @@ export interface FrozenCorpus {
   readonly items: readonly FrozenItem[];
 }
 
+export function freezeItems(items: readonly CorpusItem[]): FrozenItem[] {
+  return items.map((item) => ({
+    id: item.id,
+    category: item.category,
+    provider: item.provider,
+    shape: item.shape,
+    crossItemRepeats: item.crossItemRepeats,
+    requests: item.requests.length,
+    bytes: item.requests.reduce((sum, body) => sum + Buffer.byteLength(body), 0),
+    sha256: hashItem(item),
+  }));
+}
+
 export function describeCorpus(items: readonly CorpusItem[]): FrozenCorpus {
   return {
     corpus: `skimroom-tuning-v${String(GENERATOR_VERSION)}`,
     generatorVersion: GENERATOR_VERSION,
     seed: SEED,
     synthetic: true,
-    items: items.map((item) => ({
-      id: item.id,
-      category: item.category,
-      provider: item.provider,
-      shape: item.shape,
-      crossItemRepeats: item.crossItemRepeats,
-      requests: item.requests.length,
-      bytes: item.requests.reduce((sum, body) => sum + Buffer.byteLength(body), 0),
-      sha256: hashItem(item),
-    })),
+    items: freezeItems(items),
   };
 }
 
