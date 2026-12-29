@@ -35,6 +35,7 @@ import {
 import { OptimizationInputError, type ContentType } from "../types.js";
 import { ProxyConfigurationError } from "./errors.js";
 import type { ProxyOptimizationMiddleware } from "./optimization.js";
+import { retainingStore } from "./retention.js";
 import {
   DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
   TOOL_RESULT_STRATEGY_NAMES,
@@ -621,7 +622,7 @@ async function evaluateWithStrategy(
   }
 
   const optimizer = createOptimizer([strategy], {
-    ...(config.storage === undefined ? {} : { storage: config.storage }),
+    ...(config.storage === undefined ? {} : { storage: retainingStore(config.storage) }),
   });
 
   let result: Awaited<ReturnType<typeof optimizer>>;
