@@ -109,6 +109,30 @@ describe("choosing between strategies", () => {
     expect(new Set(results).size).toBe(1);
   });
 
+  it("counts small line-number savings unless the user set a minimum", async () => {
+    const listing = Array.from(
+      { length: 100 },
+      (_, index) =>
+        `${String(index + 1)}\t  const value${String(index)} = compute(input);`,
+    ).join("\n");
+    const byDefault = await evaluate(listing, ["line-numbers"]);
+    expect(byDefault).toMatchObject({ status: "optimized", strategy: "line-numbers" });
+    expect(byDefault.status === "optimized" && byDefault.bytesSaved).toBeLessThan(128);
+
+    const classification = classifyToolResult(listing);
+    if ("kind" in classification) throw new Error("unexpected classification");
+    const withMinimum = await evaluateToolResult(
+      listing,
+      classification,
+      resolveToolResultConfig({
+        enabled: true,
+        strategies: ["line-numbers"],
+        minSavingsBytes: 200,
+      }),
+    );
+    expect(withMinimum).toMatchObject({ skipReason: "below-savings-threshold" });
+  });
+
   it("keeps new strategies opt-in", () => {
     expect(DEFAULT_TOOL_RESULT_STRATEGY_NAMES).toEqual([
       "json-compaction",
