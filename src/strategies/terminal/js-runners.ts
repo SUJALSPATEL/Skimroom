@@ -160,6 +160,11 @@ function vitestFile(
   }
   const entries: Entry[] = [];
   for (let at = file + 1; at < end; at += 1) {
+    // The list is over at the first blank line or captured output. What follows was
+    // printed by the tests and may look just like results.
+    if (/^\s*$|^std(?:out|err) \| /.test(textAt(lines, at))) {
+      break;
+    }
     const match = VITEST_NESTED.exec(textAt(lines, at));
     if (match !== null) {
       const [, spaces = "", symbol = "", name = ""] = match;
@@ -227,6 +232,7 @@ function vitestFile(
 const JEST_FILE = /^(PASS|FAIL) {1,2}(?:\S.* )?\S+\.[cm]?[jt]sx?(?: \([\d.]+ m?s\))?$/;
 /** Jest and Mocha indent results by two spaces or more. */
 const INDENTED_GLUED = /\S {2,}[✓✔√] \S/;
+const JEST_CONSOLE = /^ {2}console\.[a-z]+$/;
 const JEST_TEST = /^ {2,}([✓√✕×○✎]) (.+)$/;
 
 export function isJestSummary(lines: readonly Line[], at: number): boolean {
@@ -252,14 +258,21 @@ export function parseJest(lines: readonly Line[], window: Window): Claim | undef
   const found = new Map<string, number>();
   let start = -1;
   let file = -1;
+  let inConsole = false;
 
   for (let at = window.start; at < window.summary; at += 1) {
     const text = textAt(lines, at);
     const result = JEST_FILE.exec(text)?.[1];
     if (result !== undefined) {
+      inConsole = false;
       files[result as "PASS" | "FAIL"] += 1;
       file = at;
       start = start === -1 ? at : start;
+      continue;
+    }
+    // Printed by the tests, up to the frame that says where; it may look like results.
+    if (inConsole || JEST_CONSOLE.test(text)) {
+      inConsole = !/^ {6}at /.test(text);
       continue;
     }
     const test = JEST_TEST.exec(text);

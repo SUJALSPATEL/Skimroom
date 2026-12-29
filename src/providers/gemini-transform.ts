@@ -408,7 +408,11 @@ async function analyzeAndTransform(
         if (isAborted(signal)) {
           break;
         }
-        await optimizeText(candidate, call, contentIndex, partIndex);
+        const source =
+          search.texts.length > 1 && candidate.blockIndex !== undefined
+            ? { ...call, block: candidate.blockIndex + 1 }
+            : call;
+        await optimizeText(candidate, source, contentIndex, partIndex);
       }
     }
   }

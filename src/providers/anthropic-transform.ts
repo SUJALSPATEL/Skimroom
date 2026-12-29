@@ -388,7 +388,8 @@ async function analyzeAndTransform(
           ineligible.unsupported += 1;
           continue;
         }
-        await optimizeText(text, call, { messageIndex, blockIndex, contentIndex });
+        const source = blocks.length > 1 ? { ...call, block: contentIndex + 1 } : call;
+        await optimizeText(text, source, { messageIndex, blockIndex, contentIndex });
       }
     }
   }

@@ -17,11 +17,17 @@ const PYTEST_COLLECTED =
   /^(?:collecting \.\.\. )?collected (\d+) items?((?: \/ \d+ [a-z]+)*)$/;
 const PYTEST_WORKERS = /^\d+ workers? \[(\d+) items?\]$/;
 const PYTEST_STATUS = "PASSED|FAILED|SKIPPED|XFAIL|XPASS|ERROR";
+/**
+ * A name has spaces only inside the brackets of its parameters. With `-s`, what a
+ * test prints lands between its name and the result, and must not pass as the name.
+ */
+const PYTEST_NAME = "[^\\s[]+(?:\\[(?:\\S*|[^\\]]*)\\])?";
+const PYTEST_PATH = "\\S(?:(?!::).)*";
 const PYTEST_VERBOSE = new RegExp(
-  `^(\\S.*?)::(.+?) (${PYTEST_STATUS})(?: \\(.*\\))?(?: +\\[ *\\d+%\\])?$`,
+  `^(${PYTEST_PATH})::(${PYTEST_NAME}) (${PYTEST_STATUS})(?: \\(.*\\))?(?: +\\[ *\\d+%\\])?$`,
 );
 const PYTEST_XDIST = new RegExp(
-  `^\\[gw\\d+\\] \\[ *\\d+%\\] (${PYTEST_STATUS}) (\\S.*?)::(.+?) *$`,
+  `^\\[gw\\d+\\] \\[ *\\d+%\\] (${PYTEST_STATUS}) (${PYTEST_PATH})::(${PYTEST_NAME}) *$`,
 );
 const PYTEST_DOTS = /^(\S.*\.py )?([.FEsxX]+)( +\[ *(\d+)%\])$/;
 
@@ -167,7 +173,7 @@ const CARGO_SUMMARY =
   /^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; \d+ filtered out(?:; finished in \d+\.\d+s)?$/;
 const CARGO_START = /^running (\d+) tests?$/;
 const CARGO_TEST =
-  /^test (\S.*?) \.\.\. (ok|FAILED|ignored|bench:)(?:, .*| +[\d,]+ ns\/iter.*| <\d+\.\d+s>)?$/;
+  /^test (\S(?:(?! \.\.\. ).)*) \.\.\. (ok|FAILED|ignored|bench:)(?:, .*| +[\d,]+ ns\/iter.*| <\d+\.\d+s>)?$/;
 
 /** With `--nocapture`, output lands between the name of a test and its result. */
 const CARGO_GLUED = /^test \S.* \.\.\. (?!$)|\btest \S+ \.\.\. ok$/;

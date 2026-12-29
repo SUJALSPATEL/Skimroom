@@ -344,6 +344,8 @@ async function analyzeAndTransform(
     const call = { id: callId, name: toolNames.get(callId) };
     const isSkimroomItem = (output: unknown): boolean =>
       retrievalScripts.has(callId) ||
+      // A script that yields is continued by `wait`, whose output may be the original.
+      (call.name === "wait" && retrievalScripts.size > 0) ||
       isSkimroomOutput(
         call.name,
         Array.isArray(output)
@@ -380,7 +382,7 @@ async function analyzeAndTransform(
         }
         const replaced = await optimizeText(
           block.text,
-          call,
+          rawOutput.length > 1 ? { ...call, block: blockIndex + 1 } : call,
           ["input", itemIndex, "output", blockIndex, "text"],
           { itemIndex, blockIndex },
           customIneligible,
@@ -431,7 +433,7 @@ async function analyzeAndTransform(
         }
         await optimizeText(
           block.text,
-          call,
+          rawOutput.length > 1 ? { ...call, block: contentIndex + 1 } : call,
           ["input", itemIndex, "output", contentIndex, "text"],
           { itemIndex, contentIndex },
           ineligible,

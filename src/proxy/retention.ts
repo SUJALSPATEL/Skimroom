@@ -11,7 +11,8 @@
  *   was evicted, or was deleted in the meantime is written again.
  *
  * A full `put` also repairs a corrupt copy and refreshes the entry's recency, so
- * it is repeated from time to time rather than skipped for good.
+ * it is repeated every few minutes: with stale recency, a full store could evict an
+ * original that is still being referenced.
  */
 import {
   CONTENT_REFERENCE_PREFIX,
@@ -23,7 +24,7 @@ import {
 import { sha256Hex } from "../storage/encoding.js";
 
 /** Shortest time between two full writes of the same content. */
-const REWRITE_AFTER_MS = 30 * 60_000;
+const REWRITE_AFTER_MS = 5 * 60_000;
 /**
  * How long a positive availability check stays valid. The engine asks again right
  * after retaining; this only spares that second look at the same moment.
