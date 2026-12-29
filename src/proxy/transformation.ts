@@ -28,6 +28,7 @@ import {
 } from "../storage/content-store.js";
 import { sha256Hex, utf8ByteLength } from "../storage/encoding.js";
 import {
+  minimumSavings,
   TEXT_STRATEGY_NAMES,
   textStrategy,
   type TextStrategyName,
@@ -35,6 +36,7 @@ import {
 import { OptimizationInputError, type ContentType } from "../types.js";
 import { ProxyConfigurationError } from "./errors.js";
 import type { ProxyOptimizationMiddleware } from "./optimization.js";
+import { retainingStore } from "./retention.js";
 import {
   DEFAULT_TOOL_RESULT_STRATEGY_NAMES,
   TOOL_RESULT_STRATEGY_NAMES,
@@ -621,7 +623,7 @@ async function evaluateWithStrategy(
   }
 
   const optimizer = createOptimizer([strategy], {
-    ...(config.storage === undefined ? {} : { storage: config.storage }),
+    ...(config.storage === undefined ? {} : { storage: retainingStore(config.storage) }),
   });
 
   let result: Awaited<ReturnType<typeof optimizer>>;
@@ -716,7 +718,17 @@ async function evaluateWithStrategy(
   const bytesSaved = originalBytes - deliveredBytes;
   const savingsRatio = bytesSaved / originalBytes;
   // Thresholds apply to the delivered content, including any notice.
-  if (bytesSaved < config.minSavingsBytes || savingsRatio < config.minSavingsRatio) {
+  // A strategy may lower the defaults, but never a minimum the user chose.
+  const own = minimumSavings(strategyName);
+  const minSavingsBytes =
+    own !== undefined && config.minSavingsBytes === DEFAULT_MIN_TOOL_RESULT_SAVINGS_BYTES
+      ? own.bytes
+      : config.minSavingsBytes;
+  const minSavingsRatio =
+    own !== undefined && config.minSavingsRatio === DEFAULT_MIN_TOOL_RESULT_SAVINGS_RATIO
+      ? own.ratio
+      : config.minSavingsRatio;
+  if (bytesSaved < minSavingsBytes || savingsRatio < minSavingsRatio) {
     return {
       status: "skipped",
       strategy: strategyName,

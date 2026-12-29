@@ -29,6 +29,7 @@ import {
   type ContentReference,
 } from "../storage/content-store.js";
 import { RepeatedLineIndex, type RepeatedRun } from "./repeated-lines.js";
+import { retainingStore } from "./retention.js";
 import {
   classifyToolResult,
   composeOptimizedContent,
@@ -329,9 +330,10 @@ export class RepeatTracker {
 
     let reference: ContentReference | undefined;
     try {
-      const retained = await storage.put(text);
+      const store = retainingStore(storage);
+      const retained = await store.put(text);
       reference = parseContentReference(retained.reference);
-      if (reference === undefined || !(await storage.has(reference))) {
+      if (reference === undefined || !(await store.has(reference))) {
         return skipped("retention-failed");
       }
     } catch {
