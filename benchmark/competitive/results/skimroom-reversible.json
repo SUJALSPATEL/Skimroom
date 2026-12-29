@@ -1,7 +1,7 @@
 {
   "mode": "skimroom-reversible",
   "corpus": "skimroom-tuning-v1 + skimroom-tuning-v2",
-  "harnessCommit": "53c9bdf9a5df68fb744d8b97c8316617251f8dbe",
+  "harnessCommit": "22be32e4b172ff4a279c652db834c0d4fb62722a",
   "harnessDirty": false,
   "date": "2026-12-29",
   "machine": "win32, 13th Gen Intel(R) Core(TM) i5-13420H, Node 24.16.0",
@@ -9,6 +9,7 @@
   "tool": {
     "name": "skimroom",
     "version": "0.1.0-alpha.2",
+    "commit": "a5d8747a019274fbfe30c3e94170429b227d9839",
     "installedBytes": {
       "dist": 0,
       "productionDependencies": 24520569,
@@ -34,8 +35,8 @@
       "minSavingsRatio"
     ],
     "latencyMeasures": "in-process transform() call, without a network hop",
-    "peakRssBytes": 157130752,
-    "rssBeforeFirstRequestBytes": 74899456,
+    "peakRssBytes": 156835840,
+    "rssBeforeFirstRequestBytes": 74522624,
     "retainedOriginalsBytes": 786314
   },
   "excluded": [],
@@ -50,7 +51,7 @@
       "serializedTokens": { "before": 6423, "after": 3083 },
       "toolOutputTokens": { "before": 5317, "after": 2609 },
       "noticeTokens": 68,
-      "latencyMs": 57.08,
+      "latencyMs": 45.53,
       "byFidelity": { "reversible": { "outputs": 1, "before": 5317, "after": 2609 } }
     },
     {
@@ -63,7 +64,7 @@
       "serializedTokens": { "before": 5855, "after": 4055 },
       "toolOutputTokens": { "before": 5332, "after": 3566 },
       "noticeTokens": 68,
-      "latencyMs": 26.23,
+      "latencyMs": 20.2,
       "byFidelity": { "reversible": { "outputs": 1, "before": 5332, "after": 3566 } }
     },
     {
@@ -76,7 +77,7 @@
       "serializedTokens": { "before": 4513, "after": 1584 },
       "toolOutputTokens": { "before": 3462, "after": 1135 },
       "noticeTokens": 69,
-      "latencyMs": 21.99,
+      "latencyMs": 24.3,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3462, "after": 1135 } }
     },
     {
@@ -89,7 +90,7 @@
       "serializedTokens": { "before": 3679, "after": 2117 },
       "toolOutputTokens": { "before": 3140, "after": 1657 },
       "noticeTokens": 69,
-      "latencyMs": 21.07,
+      "latencyMs": 20.21,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3140, "after": 1657 } }
     },
     {
@@ -102,7 +103,7 @@
       "serializedTokens": { "before": 4210, "after": 2315 },
       "toolOutputTokens": { "before": 3301, "after": 1849 },
       "noticeTokens": 65,
-      "latencyMs": 29.81,
+      "latencyMs": 19.8,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3301, "after": 1849 } }
     },
     {
@@ -115,7 +116,7 @@
       "serializedTokens": { "before": 4283, "after": 3271 },
       "toolOutputTokens": { "before": 3703, "after": 2786 },
       "noticeTokens": 62,
-      "latencyMs": 25.66,
+      "latencyMs": 21.93,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3703, "after": 2786 } }
     },
     {
@@ -128,7 +129,7 @@
       "serializedTokens": { "before": 4730, "after": 2519 },
       "toolOutputTokens": { "before": 3788, "after": 2066 },
       "noticeTokens": 66,
-      "latencyMs": 22.93,
+      "latencyMs": 20.9,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3788, "after": 2066 } }
     },
     {
@@ -141,7 +142,7 @@
       "serializedTokens": { "before": 4529, "after": 3438 },
       "toolOutputTokens": { "before": 3899, "after": 2972 },
       "noticeTokens": 68,
-      "latencyMs": 23.1,
+      "latencyMs": 21.32,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3899, "after": 2972 } }
     },
     {
@@ -154,7 +155,7 @@
       "serializedTokens": { "before": 2620, "after": 1146 },
       "toolOutputTokens": { "before": 1812, "after": 690 },
       "noticeTokens": 66,
-      "latencyMs": 19.5,
+      "latencyMs": 18.1,
       "byFidelity": { "reversible": { "outputs": 1, "before": 1812, "after": 690 } }
     },
     {
@@ -167,7 +168,7 @@
       "serializedTokens": { "before": 3136, "after": 1794 },
       "toolOutputTokens": { "before": 2423, "after": 1338 },
       "noticeTokens": 66,
-      "latencyMs": 21.43,
+      "latencyMs": 20.2,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2423, "after": 1338 } }
     },
     {
@@ -180,7 +181,7 @@
       "serializedTokens": { "before": 3047, "after": 2389 },
       "toolOutputTokens": { "before": 2570, "after": 1933 },
       "noticeTokens": 67,
-      "latencyMs": 21.26,
+      "latencyMs": 19.84,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2570, "after": 1933 } }
     },
     {
@@ -193,7 +194,7 @@
       "serializedTokens": { "before": 2671, "after": 1888 },
       "toolOutputTokens": { "before": 2055, "after": 1419 },
       "noticeTokens": 72,
-      "latencyMs": 22.34,
+      "latencyMs": 25.56,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2055, "after": 1419 } }
     },
     {
@@ -208,7 +209,7 @@
       "noticeTokens": 66,
       "diagnosticLines": 32,
       "diagnosticLinesKept": 32,
-      "latencyMs": 31.96,
+      "latencyMs": 26.09,
       "byFidelity": { "reversible": { "outputs": 1, "before": 4322, "after": 3091 } }
     },
     {
@@ -221,7 +222,7 @@
       "serializedTokens": { "before": 4844, "after": 2122 },
       "toolOutputTokens": { "before": 3882, "after": 1691 },
       "noticeTokens": 67,
-      "latencyMs": 19.05,
+      "latencyMs": 17.54,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3882, "after": 1691 } }
     },
     {
@@ -233,7 +234,7 @@
       "visibleTokens": { "before": 671, "after": 671 },
       "serializedTokens": { "before": 857, "after": 857 },
       "toolOutputTokens": { "before": 370, "after": 370 },
-      "latencyMs": 0.14
+      "latencyMs": 0.12
     },
     {
       "id": "json/records-large",
@@ -245,7 +246,7 @@
       "serializedTokens": { "before": 19873, "after": 13108 },
       "toolOutputTokens": { "before": 19119, "after": 12491 },
       "noticeTokens": 71,
-      "latencyMs": 31.87,
+      "latencyMs": 27.93,
       "byFidelity": { "reversible": { "outputs": 1, "before": 19119, "after": 12491 } }
     },
     {
@@ -258,7 +259,7 @@
       "serializedTokens": { "before": 20357, "after": 7607 },
       "toolOutputTokens": { "before": 17522, "after": 7175 },
       "noticeTokens": 68,
-      "latencyMs": 33.06,
+      "latencyMs": 31.42,
       "byFidelity": { "reversible": { "outputs": 1, "before": 17522, "after": 7175 } }
     },
     {
@@ -270,7 +271,7 @@
       "visibleTokens": { "before": 1803, "after": 1803 },
       "serializedTokens": { "before": 2019, "after": 2019 },
       "toolOutputTokens": { "before": 1508, "after": 1508 },
-      "latencyMs": 6.13
+      "latencyMs": 4.83
     },
     {
       "id": "terminal/jest-mixed",
@@ -281,7 +282,7 @@
       "visibleTokens": { "before": 1948, "after": 1948 },
       "serializedTokens": { "before": 2183, "after": 2183 },
       "toolOutputTokens": { "before": 1652, "after": 1652 },
-      "latencyMs": 1.51
+      "latencyMs": 1.24
     },
     {
       "id": "terminal/vitest-ansi",
@@ -292,7 +293,7 @@
       "visibleTokens": { "before": 3339, "after": 3339 },
       "serializedTokens": { "before": 4340, "after": 4340 },
       "toolOutputTokens": { "before": 3043, "after": 3043 },
-      "latencyMs": 0.19
+      "latencyMs": 0.15
     },
     {
       "id": "terminal/pytest-quiet",
@@ -303,7 +304,7 @@
       "visibleTokens": { "before": 1060, "after": 1060 },
       "serializedTokens": { "before": 1255, "after": 1255 },
       "toolOutputTokens": { "before": 764, "after": 764 },
-      "latencyMs": 2.5
+      "latencyMs": 1.96
     },
     {
       "id": "terminal/pytest-verbose",
@@ -318,7 +319,7 @@
       "missingWords": 0.6144,
       "diagnosticLines": 7,
       "diagnosticLinesKept": 7,
-      "latencyMs": 24.53,
+      "latencyMs": 20.01,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3078, "after": 787 } }
     },
     {
@@ -332,7 +333,7 @@
       "toolOutputTokens": { "before": 2222, "after": 302 },
       "noticeTokens": 61,
       "missingWords": 0.7637,
-      "latencyMs": 20.38,
+      "latencyMs": 17.15,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2222, "after": 302 } }
     },
     {
@@ -347,7 +348,7 @@
       "noticeTokens": 71,
       "diagnosticLines": 93,
       "diagnosticLinesKept": 93,
-      "latencyMs": 24.98,
+      "latencyMs": 19.4,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2498, "after": 2000 } }
     },
     {
@@ -362,7 +363,7 @@
       "noticeTokens": 65,
       "diagnosticLines": 69,
       "diagnosticLinesKept": 69,
-      "latencyMs": 22.54,
+      "latencyMs": 17.29,
       "byFidelity": { "reversible": { "outputs": 1, "before": 1850, "after": 1357 } }
     },
     {
@@ -374,7 +375,7 @@
       "visibleTokens": { "before": 2089, "after": 2089 },
       "serializedTokens": { "before": 2339, "after": 2339 },
       "toolOutputTokens": { "before": 1792, "after": 1792 },
-      "latencyMs": 1.38
+      "latencyMs": 1.06
     },
     {
       "id": "terminal/tsc-windows",
@@ -385,7 +386,7 @@
       "visibleTokens": { "before": 1692, "after": 1692 },
       "serializedTokens": { "before": 1920, "after": 1920 },
       "toolOutputTokens": { "before": 1395, "after": 1395 },
-      "latencyMs": 0.64
+      "latencyMs": 0.48
     },
     {
       "id": "terminal/cargo-test",
@@ -396,7 +397,7 @@
       "visibleTokens": { "before": 1657, "after": 1657 },
       "serializedTokens": { "before": 1888, "after": 1888 },
       "toolOutputTokens": { "before": 1362, "after": 1362 },
-      "latencyMs": 2.22
+      "latencyMs": 1.27
     },
     {
       "id": "terminal/go-test",
@@ -411,7 +412,7 @@
       "missingWords": 0.6623,
       "diagnosticLines": 9,
       "diagnosticLinesKept": 9,
-      "latencyMs": 23.58,
+      "latencyMs": 24.34,
       "byFidelity": { "reversible": { "outputs": 1, "before": 3252, "after": 420 } }
     },
     {
@@ -423,7 +424,7 @@
       "visibleTokens": { "before": 1884, "after": 1884 },
       "serializedTokens": { "before": 2076, "after": 2076 },
       "toolOutputTokens": { "before": 1589, "after": 1589 },
-      "latencyMs": 0.52
+      "latencyMs": 0.42
     },
     {
       "id": "terminal/npm-install",
@@ -438,7 +439,7 @@
       "missingWords": 0.4136,
       "diagnosticLines": 25,
       "diagnosticLinesKept": 25,
-      "latencyMs": 20.34,
+      "latencyMs": 20.16,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2210, "after": 656 } }
     },
     {
@@ -452,7 +453,7 @@
       "toolOutputTokens": { "before": 2429, "after": 468 },
       "noticeTokens": 71,
       "missingWords": 0.4142,
-      "latencyMs": 21.07,
+      "latencyMs": 16.59,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2429, "after": 468 } }
     },
     {
@@ -466,7 +467,7 @@
       "toolOutputTokens": { "before": 1972, "after": 938 },
       "noticeTokens": 67,
       "missingWords": 0.5319,
-      "latencyMs": 20.25,
+      "latencyMs": 14.4,
       "byFidelity": { "reversible": { "outputs": 1, "before": 1972, "after": 938 } }
     },
     {
@@ -482,7 +483,7 @@
       "missingWords": 0.2982,
       "diagnosticLines": 2,
       "diagnosticLinesKept": 2,
-      "latencyMs": 28.22,
+      "latencyMs": 16.27,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2055, "after": 230 } }
     },
     {
@@ -495,7 +496,7 @@
       "serializedTokens": { "before": 2138, "after": 1059 },
       "toolOutputTokens": { "before": 1712, "after": 623 },
       "noticeTokens": 198,
-      "latencyMs": 24.09,
+      "latencyMs": 16.01,
       "byFidelity": { "reversible": { "outputs": 1, "before": 1712, "after": 623 } }
     },
     {
@@ -507,7 +508,7 @@
       "visibleTokens": { "before": 4011, "after": 4011 },
       "serializedTokens": { "before": 4148, "after": 4148 },
       "toolOutputTokens": { "before": 3717, "after": 3717 },
-      "latencyMs": 1.02
+      "latencyMs": 0.84
     },
     {
       "id": "terminal/server-log-errors",
@@ -518,7 +519,7 @@
       "visibleTokens": { "before": 3271, "after": 3271 },
       "serializedTokens": { "before": 3438, "after": 3438 },
       "toolOutputTokens": { "before": 2976, "after": 2976 },
-      "latencyMs": 0.78
+      "latencyMs": 0.61
     },
     {
       "id": "terminal/small-make-error",
@@ -529,7 +530,7 @@
       "visibleTokens": { "before": 538, "after": 538 },
       "serializedTokens": { "before": 680, "after": 680 },
       "toolOutputTokens": { "before": 241, "after": 241 },
-      "latencyMs": 0.05
+      "latencyMs": 0.03
     },
     {
       "id": "terminal/small-git-status",
@@ -551,7 +552,7 @@
       "visibleTokens": { "before": 671, "after": 671 },
       "serializedTokens": { "before": 811, "after": 811 },
       "toolOutputTokens": { "before": 375, "after": 375 },
-      "latencyMs": 0.2
+      "latencyMs": 0.16
     },
     {
       "id": "terminal/pytest-verbose-large",
@@ -562,7 +563,7 @@
       "visibleTokens": { "before": 10968, "after": 10968 },
       "serializedTokens": { "before": 11598, "after": 11598 },
       "toolOutputTokens": { "before": 10671, "after": 10671 },
-      "latencyMs": 2.82
+      "latencyMs": 2.03
     },
     {
       "id": "terminal/server-log-large",
@@ -573,7 +574,7 @@
       "visibleTokens": { "before": 14593, "after": 14593 },
       "serializedTokens": { "before": 14726, "after": 14726 },
       "toolOutputTokens": { "before": 14298, "after": 14298 },
-      "latencyMs": 2.46
+      "latencyMs": 1.78
     },
     {
       "id": "coding/read-typescript",
@@ -586,7 +587,7 @@
       "toolOutputTokens": { "before": 2998, "after": 2286 },
       "diagnosticLines": 8,
       "diagnosticLinesKept": 8,
-      "latencyMs": 2.75,
+      "latencyMs": 2.14,
       "byFidelity": { "lossless": { "outputs": 1, "before": 2998, "after": 2286 } }
     },
     {
@@ -598,7 +599,7 @@
       "visibleTokens": { "before": 2586, "after": 2041 },
       "serializedTokens": { "before": 3120, "after": 2592 },
       "toolOutputTokens": { "before": 2291, "after": 1746 },
-      "latencyMs": 1.53,
+      "latencyMs": 1.12,
       "byFidelity": { "lossless": { "outputs": 1, "before": 2291, "after": 1746 } }
     },
     {
@@ -612,7 +613,7 @@
       "toolOutputTokens": { "before": 2023, "after": 1499 },
       "diagnosticLines": 14,
       "diagnosticLinesKept": 14,
-      "latencyMs": 1.63,
+      "latencyMs": 1.12,
       "byFidelity": { "lossless": { "outputs": 1, "before": 2023, "after": 1499 } }
     },
     {
@@ -626,7 +627,7 @@
       "toolOutputTokens": { "before": 668, "after": 535 },
       "diagnosticLines": 1,
       "diagnosticLinesKept": 1,
-      "latencyMs": 0.61,
+      "latencyMs": 0.42,
       "byFidelity": { "lossless": { "outputs": 1, "before": 668, "after": 535 } }
     },
     {
@@ -638,7 +639,7 @@
       "visibleTokens": { "before": 1821, "after": 1821 },
       "serializedTokens": { "before": 2226, "after": 2226 },
       "toolOutputTokens": { "before": 1526, "after": 1526 },
-      "latencyMs": 0.75
+      "latencyMs": 0.53
     },
     {
       "id": "coding/git-diff-large",
@@ -649,7 +650,7 @@
       "visibleTokens": { "before": 4294, "after": 4294 },
       "serializedTokens": { "before": 4934, "after": 4934 },
       "toolOutputTokens": { "before": 3998, "after": 3998 },
-      "latencyMs": 1.67
+      "latencyMs": 1.78
     },
     {
       "id": "coding/git-diff-python",
@@ -660,7 +661,7 @@
       "visibleTokens": { "before": 2052, "after": 2052 },
       "serializedTokens": { "before": 2371, "after": 2371 },
       "toolOutputTokens": { "before": 1756, "after": 1756 },
-      "latencyMs": 1.09
+      "latencyMs": 1.3
     },
     {
       "id": "coding/git-log-stat",
@@ -671,7 +672,7 @@
       "visibleTokens": { "before": 2855, "after": 2855 },
       "serializedTokens": { "before": 3178, "after": 3178 },
       "toolOutputTokens": { "before": 2560, "after": 2560 },
-      "latencyMs": 1.36
+      "latencyMs": 0.99
     },
     {
       "id": "coding/node-trace",
@@ -682,7 +683,7 @@
       "visibleTokens": { "before": 1304, "after": 1304 },
       "serializedTokens": { "before": 1474, "after": 1474 },
       "toolOutputTokens": { "before": 1009, "after": 1009 },
-      "latencyMs": 0.44
+      "latencyMs": 0.38
     },
     {
       "id": "coding/python-trace",
@@ -693,7 +694,7 @@
       "visibleTokens": { "before": 1052, "after": 1052 },
       "serializedTokens": { "before": 1237, "after": 1237 },
       "toolOutputTokens": { "before": 757, "after": 757 },
-      "latencyMs": 0.44
+      "latencyMs": 0.25
     },
     {
       "id": "coding/rustc-output",
@@ -704,7 +705,7 @@
       "visibleTokens": { "before": 1433, "after": 1433 },
       "serializedTokens": { "before": 1668, "after": 1668 },
       "toolOutputTokens": { "before": 1137, "after": 1137 },
-      "latencyMs": 0.64
+      "latencyMs": 0.4
     },
     {
       "id": "coding/review-findings",
@@ -715,7 +716,7 @@
       "visibleTokens": { "before": 1066, "after": 1066 },
       "serializedTokens": { "before": 1257, "after": 1257 },
       "toolOutputTokens": { "before": 770, "after": 770 },
-      "latencyMs": 0.35
+      "latencyMs": 0.51
     },
     {
       "id": "coding/small-prose-notes",
@@ -726,7 +727,7 @@
       "visibleTokens": { "before": 492, "after": 492 },
       "serializedTokens": { "before": 630, "after": 630 },
       "toolOutputTokens": { "before": 193, "after": 193 },
-      "latencyMs": 0.03
+      "latencyMs": 0.06
     },
     {
       "id": "search/ripgrep-many-files",
@@ -739,7 +740,7 @@
       "toolOutputTokens": { "before": 1865, "after": 1486 },
       "diagnosticLines": 7,
       "diagnosticLinesKept": 7,
-      "latencyMs": 1.58,
+      "latencyMs": 1.28,
       "byFidelity": { "lossless": { "outputs": 1, "before": 1865, "after": 1486 } }
     },
     {
@@ -753,7 +754,7 @@
       "toolOutputTokens": { "before": 1969, "after": 1199 },
       "diagnosticLines": 6,
       "diagnosticLinesKept": 6,
-      "latencyMs": 1.41,
+      "latencyMs": 0.8,
       "byFidelity": { "lossless": { "outputs": 1, "before": 1969, "after": 1199 } }
     },
     {
@@ -767,7 +768,7 @@
       "toolOutputTokens": { "before": 1850, "after": 1106 },
       "diagnosticLines": 11,
       "diagnosticLinesKept": 11,
-      "latencyMs": 0.82,
+      "latencyMs": 0.73,
       "byFidelity": { "lossless": { "outputs": 1, "before": 1850, "after": 1106 } }
     },
     {
@@ -781,7 +782,7 @@
       "toolOutputTokens": { "before": 2711, "after": 1664 },
       "diagnosticLines": 19,
       "diagnosticLinesKept": 19,
-      "latencyMs": 1.5,
+      "latencyMs": 1.3,
       "byFidelity": { "lossless": { "outputs": 1, "before": 2711, "after": 1664 } }
     },
     {
@@ -793,7 +794,7 @@
       "visibleTokens": { "before": 1794, "after": 1309 },
       "serializedTokens": { "before": 1933, "after": 1489 },
       "toolOutputTokens": { "before": 1501, "after": 1016 },
-      "latencyMs": 1.51,
+      "latencyMs": 1.18,
       "byFidelity": { "lossless": { "outputs": 1, "before": 1501, "after": 1016 } }
     },
     {
@@ -805,7 +806,7 @@
       "visibleTokens": { "before": 2145, "after": 2145 },
       "serializedTokens": { "before": 2284, "after": 2284 },
       "toolOutputTokens": { "before": 1849, "after": 1849 },
-      "latencyMs": 0.42
+      "latencyMs": 0.31
     },
     {
       "id": "search/structured-hits-pretty",
@@ -817,7 +818,7 @@
       "serializedTokens": { "before": 2829, "after": 1455 },
       "toolOutputTokens": { "before": 2091, "after": 968 },
       "noticeTokens": 68,
-      "latencyMs": 24.48,
+      "latencyMs": 18.9,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2091, "after": 968 } }
     },
     {
@@ -830,7 +831,7 @@
       "serializedTokens": { "before": 2811, "after": 2023 },
       "toolOutputTokens": { "before": 2237, "after": 1480 },
       "noticeTokens": 65,
-      "latencyMs": 21.28,
+      "latencyMs": 18.15,
       "byFidelity": { "reversible": { "outputs": 1, "before": 2237, "after": 1480 } }
     },
     {
@@ -842,7 +843,7 @@
       "visibleTokens": { "before": 1337, "after": 1337 },
       "serializedTokens": { "before": 1496, "after": 1496 },
       "toolOutputTokens": { "before": 1038, "after": 1038 },
-      "latencyMs": 0.93
+      "latencyMs": 0.53
     },
     {
       "id": "search/ripgrep-large",
@@ -855,7 +856,7 @@
       "toolOutputTokens": { "before": 11938, "after": 8201 },
       "diagnosticLines": 56,
       "diagnosticLinesKept": 56,
-      "latencyMs": 5.89,
+      "latencyMs": 4.63,
       "byFidelity": { "lossless": { "outputs": 1, "before": 11938, "after": 8201 } }
     },
     {
@@ -871,7 +872,7 @@
       "markerOnlyOutputs": 2,
       "diagnosticLines": 7,
       "diagnosticLinesKept": 7,
-      "latencyMs": 42.58,
+      "latencyMs": 29.94,
       "byFidelity": { "reversible": { "outputs": 5, "before": 10696, "after": 3622 } }
     },
     {
@@ -887,7 +888,7 @@
       "missingWords": 0.1053,
       "diagnosticLines": 5,
       "diagnosticLinesKept": 5,
-      "latencyMs": 24.72,
+      "latencyMs": 21.1,
       "byFidelity": { "reversible": { "outputs": 4, "before": 6294, "after": 3773 } }
     },
     {
@@ -903,7 +904,7 @@
       "markerOnlyOutputs": 2,
       "diagnosticLines": 12,
       "diagnosticLinesKept": 12,
-      "latencyMs": 27.67,
+      "latencyMs": 22.02,
       "byFidelity": { "reversible": { "outputs": 5, "before": 10788, "after": 3670 } }
     },
     {
@@ -916,7 +917,7 @@
       "serializedTokens": { "before": 9992, "after": 7291 },
       "toolOutputTokens": { "before": 8735, "after": 6449 },
       "noticeTokens": 206,
-      "latencyMs": 23.5,
+      "latencyMs": 19.6,
       "byFidelity": { "reversible": { "outputs": 3, "before": 5803, "after": 3517 } }
     },
     {
@@ -929,7 +930,7 @@
       "serializedTokens": { "before": 15220, "after": 10663 },
       "toolOutputTokens": { "before": 13648, "after": 9874 },
       "noticeTokens": 282,
-      "latencyMs": 8.04,
+      "latencyMs": 5.99,
       "byFidelity": { "reversible": { "outputs": 4, "before": 8690, "after": 4916 } }
     },
     {
@@ -942,7 +943,7 @@
       "serializedTokens": { "before": 9608, "after": 6923 },
       "toolOutputTokens": { "before": 8522, "after": 6260 },
       "noticeTokens": 203,
-      "latencyMs": 23.36,
+      "latencyMs": 17.97,
       "byFidelity": { "reversible": { "outputs": 3, "before": 5742, "after": 3480 } }
     },
     {
@@ -957,7 +958,7 @@
       "noticeTokens": 69,
       "diagnosticLines": 3,
       "diagnosticLinesKept": 3,
-      "latencyMs": 2.72,
+      "latencyMs": 2.02,
       "byFidelity": {
         "lossless": { "outputs": 1, "before": 1156, "after": 809 },
         "reversible": { "outputs": 1, "before": 1439, "after": 542 }
@@ -976,7 +977,7 @@
       "markerOnlyOutputs": 1,
       "diagnosticLines": 16,
       "diagnosticLinesKept": 16,
-      "latencyMs": 19.79,
+      "latencyMs": 21.33,
       "byFidelity": {
         "lossless": { "outputs": 2, "before": 2189, "after": 1664 },
         "reversible": { "outputs": 1, "before": 1714, "after": 114 }
@@ -994,7 +995,7 @@
       "noticeTokens": 67,
       "diagnosticLines": 3,
       "diagnosticLinesKept": 3,
-      "latencyMs": 3.91,
+      "latencyMs": 2.81,
       "byFidelity": {
         "lossless": { "outputs": 1, "before": 1504, "after": 938 },
         "reversible": { "outputs": 1, "before": 3978, "after": 1980 }
@@ -1006,18 +1007,18 @@
       "shape": "openai.custom_tool_call_output",
       "crossItemRepeats": true,
       "requests": 1,
-      "visibleTokens": { "before": 5180, "after": 1685 },
-      "serializedTokens": { "before": 6382, "after": 2411 },
-      "toolOutputTokens": { "before": 5059, "after": 1564 },
-      "noticeTokens": 177,
+      "visibleTokens": { "before": 5180, "after": 1690 },
+      "serializedTokens": { "before": 6382, "after": 2416 },
+      "toolOutputTokens": { "before": 5059, "after": 1569 },
+      "noticeTokens": 182,
       "markerOnlyOutputs": 1,
       "missingWords": 0.2395,
       "diagnosticLines": 31,
       "diagnosticLinesKept": 31,
-      "latencyMs": 22.49,
+      "latencyMs": 28.21,
       "byFidelity": {
         "lossless": { "outputs": 1, "before": 1590, "after": 1201 },
-        "reversible": { "outputs": 2, "before": 3430, "after": 324 }
+        "reversible": { "outputs": 2, "before": 3430, "after": 329 }
       }
     },
     {
@@ -1029,7 +1030,7 @@
       "visibleTokens": { "before": 4235, "after": 4235 },
       "serializedTokens": { "before": 5002, "after": 5002 },
       "toolOutputTokens": { "before": 3934, "after": 3934 },
-      "latencyMs": 0.22
+      "latencyMs": 0.12
     },
     {
       "id": "shapes/anthropic-mixed-media",
@@ -1043,7 +1044,7 @@
       "noticeTokens": 135,
       "diagnosticLines": 78,
       "diagnosticLinesKept": 78,
-      "latencyMs": 4.58,
+      "latencyMs": 4.51,
       "byFidelity": { "reversible": { "outputs": 2, "before": 3921, "after": 2155 } }
     },
     {
@@ -1066,7 +1067,7 @@
       "visibleTokens": { "before": 2098, "after": 2098 },
       "serializedTokens": { "before": 2413, "after": 2413 },
       "toolOutputTokens": { "before": 1792, "after": 1792 },
-      "latencyMs": 0.09
+      "latencyMs": 0.02
     },
     {
       "id": "shapes/gemini-code-and-search",
@@ -1079,7 +1080,7 @@
       "toolOutputTokens": { "before": 5000, "after": 4171 },
       "diagnosticLines": 12,
       "diagnosticLinesKept": 12,
-      "latencyMs": 2.45,
+      "latencyMs": 1.89,
       "byFidelity": { "lossless": { "outputs": 2, "before": 2916, "after": 2087 } }
     },
     {
@@ -1093,7 +1094,7 @@
       "toolOutputTokens": { "before": 16821, "after": 14852 },
       "diagnosticLines": 1,
       "diagnosticLinesKept": 1,
-      "latencyMs": 2.57,
+      "latencyMs": 2.44,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
@@ -1130,7 +1131,7 @@
       "markerOnlyOutputs": 14,
       "diagnosticLines": 72,
       "diagnosticLinesKept": 72,
-      "latencyMs": 11.43,
+      "latencyMs": 8.16,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
@@ -1178,7 +1179,7 @@
       "toolOutputTokens": { "before": 17240, "after": 15311 },
       "diagnosticLines": 10,
       "diagnosticLinesKept": 10,
-      "latencyMs": 2.92,
+      "latencyMs": 1.44,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
@@ -1208,26 +1209,26 @@
       "shape": "openai.custom_tool_call_output",
       "crossItemRepeats": true,
       "requests": 15,
-      "visibleTokens": { "before": 166962, "after": 126199 },
-      "serializedTokens": { "before": 199206, "after": 153716 },
-      "toolOutputTokens": { "before": 153297, "after": 112534 },
-      "noticeTokens": 3670,
+      "visibleTokens": { "before": 166962, "after": 126354 },
+      "serializedTokens": { "before": 199206, "after": 153844 },
+      "toolOutputTokens": { "before": 153297, "after": 112689 },
+      "noticeTokens": 3825,
       "markerOnlyOutputs": 14,
       "diagnosticLines": 69,
       "diagnosticLinesKept": 69,
-      "latencyMs": 10.96,
+      "latencyMs": 7.96,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
-          "cacheWrite": 16992,
-          "cacheRead": 109207,
-          "costUsd": 0.064321
+          "cacheWrite": 17012,
+          "cacheRead": 109342,
+          "costUsd": 0.064398
         },
         "breakpoint": {
           "uncached": 0,
-          "cacheWrite": 16992,
-          "cacheRead": 109207,
-          "costUsd": 0.064321
+          "cacheWrite": 17012,
+          "cacheRead": 109342,
+          "costUsd": 0.064398
         },
         "steps": [
           [0, 1852, 0, 0.00463],
@@ -1235,21 +1236,21 @@
           [0, 1351, 2758, 0.003929],
           [0, 92, 4109, 0.001052],
           [0, 1246, 4201, 0.003955],
-          [0, 1428, 5447, 0.004659],
-          [0, 905, 6875, 0.003638],
-          [0, 918, 7780, 0.003851],
-          [0, 236, 8698, 0.00233],
-          [0, 82, 8934, 0.001992],
-          [0, 1873, 9016, 0.006486],
-          [0, 150, 10889, 0.002553],
-          [0, 1246, 11039, 0.005323],
-          [0, 3039, 12285, 0.010054],
-          [0, 1668, 15324, 0.007235]
+          [0, 1438, 5447, 0.004684],
+          [0, 905, 6885, 0.003639],
+          [0, 918, 7790, 0.003853],
+          [0, 241, 8708, 0.002344],
+          [0, 82, 8949, 0.001995],
+          [0, 1873, 9031, 0.006489],
+          [0, 155, 10904, 0.002568],
+          [0, 1246, 11059, 0.005327],
+          [0, 3039, 12305, 0.010058],
+          [0, 1668, 15344, 0.007239]
         ]
       },
       "byFidelity": {
         "lossless": { "outputs": 60, "before": 62947, "after": 47349 },
-        "reversible": { "outputs": 26, "before": 35645, "after": 10480 }
+        "reversible": { "outputs": 26, "before": 35645, "after": 10635 }
       }
     },
     {
@@ -1263,7 +1264,7 @@
       "toolOutputTokens": { "before": 11966, "after": 9988 },
       "diagnosticLines": 2,
       "diagnosticLinesKept": 2,
-      "latencyMs": 1.92,
+      "latencyMs": 1.06,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
@@ -1299,7 +1300,7 @@
       "noticeTokens": 350,
       "diagnosticLines": 55,
       "diagnosticLinesKept": 55,
-      "latencyMs": 6.93,
+      "latencyMs": 3.94,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
@@ -1349,7 +1350,7 @@
       "markerOnlyOutputs": 1,
       "diagnosticLines": 21,
       "diagnosticLinesKept": 21,
-      "latencyMs": 30.38,
+      "latencyMs": 18.33,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
@@ -1386,7 +1387,7 @@
       "markerOnlyOutputs": 18,
       "diagnosticLines": 85,
       "diagnosticLinesKept": 85,
-      "latencyMs": 28.23,
+      "latencyMs": 21.59,
       "simulatedCache": {
         "prefix": {
           "uncached": 0,
@@ -1436,7 +1437,7 @@
       "missingWords": 0.5528,
       "diagnosticLines": 7,
       "diagnosticLinesKept": 7,
-      "latencyMs": 35.05,
+      "latencyMs": 16.41,
       "byFidelity": { "reversible": { "outputs": 1, "before": 1362, "after": 394 } }
     },
     {
@@ -1450,7 +1451,7 @@
       "toolOutputTokens": { "before": 1512, "after": 572 },
       "noticeTokens": 64,
       "missingWords": 0.5355,
-      "latencyMs": 26.86,
+      "latencyMs": 17.72,
       "byFidelity": { "reversible": { "outputs": 1, "before": 1512, "after": 572 } }
     },
     {
@@ -1466,7 +1467,7 @@
       "missingWords": 0.4008,
       "diagnosticLines": 11,
       "diagnosticLinesKept": 11,
-      "latencyMs": 21.18,
+      "latencyMs": 16.9,
       "byFidelity": { "reversible": { "outputs": 1, "before": 1656, "after": 869 } }
     },
     {
@@ -1482,7 +1483,7 @@
       "missingWords": 0.1172,
       "diagnosticLines": 3,
       "diagnosticLinesKept": 3,
-      "latencyMs": 20.7,
+      "latencyMs": 15.33,
       "byFidelity": { "reversible": { "outputs": 1, "before": 768, "after": 711 } }
     },
     {
@@ -1498,7 +1499,7 @@
       "missingWords": 0.6745,
       "diagnosticLines": 9,
       "diagnosticLinesKept": 9,
-      "latencyMs": 23.83,
+      "latencyMs": 23.58,
       "byFidelity": { "reversible": { "outputs": 1, "before": 10675, "after": 1946 } }
     },
     {
@@ -1512,7 +1513,7 @@
       "toolOutputTokens": { "before": 2450, "after": 2228 },
       "diagnosticLines": 8,
       "diagnosticLinesKept": 8,
-      "latencyMs": 1.39,
+      "latencyMs": 1.16,
       "byFidelity": { "lossless": { "outputs": 1, "before": 2450, "after": 2228 } }
     },
     {
@@ -1524,7 +1525,7 @@
       "visibleTokens": { "before": 2179, "after": 2002 },
       "serializedTokens": { "before": 2713, "after": 2553 },
       "toolOutputTokens": { "before": 1879, "after": 1702 },
-      "latencyMs": 1.04,
+      "latencyMs": 0.92,
       "byFidelity": { "lossless": { "outputs": 1, "before": 1879, "after": 1702 } }
     },
     {
@@ -1538,7 +1539,7 @@
       "toolOutputTokens": { "before": 1615, "after": 1455 },
       "diagnosticLines": 14,
       "diagnosticLinesKept": 14,
-      "latencyMs": 0.98,
+      "latencyMs": 0.76,
       "byFidelity": { "lossless": { "outputs": 1, "before": 1615, "after": 1455 } }
     },
     {
@@ -1552,7 +1553,7 @@
       "toolOutputTokens": { "before": 548, "after": 519 },
       "diagnosticLines": 1,
       "diagnosticLinesKept": 1,
-      "latencyMs": 0.46,
+      "latencyMs": 0.35,
       "byFidelity": { "lossless": { "outputs": 1, "before": 548, "after": 519 } }
     }
   ]
