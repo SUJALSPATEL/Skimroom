@@ -1,5 +1,9 @@
 /** Turns the bodies a tool sent into the numbers of the result files. */
-import { simulateSession, type SimulatedSession } from "./cache-simulator.js";
+import {
+  simulateSession,
+  type SimulatedSession,
+  type SimulatedStep,
+} from "./cache-simulator.js";
 import type { CorpusItem } from "./corpus/index.js";
 import {
   FIDELITY_CLASSES,
@@ -38,11 +42,12 @@ export interface ItemResult {
   readonly diagnosticLines: number;
   readonly diagnosticLinesKept: number;
   readonly latencyMs: number;
-  readonly transforms: string;
   readonly failures: readonly string[];
+  /** SIMULATED. Steps are uncached, cache-write, cache-read tokens and cost in USD. */
   readonly simulatedCache?: {
-    readonly prefix: SimulatedSession;
-    readonly breakpoint: SimulatedSession;
+    readonly prefix: SimulatedSession["total"];
+    readonly breakpoint: SimulatedSession["total"];
+    readonly steps: readonly (readonly number[])[];
   };
 }
 
@@ -63,9 +68,10 @@ function compare(
   original: string,
   delivered: string,
   strategy: string | undefined,
+  earlier: string,
 ): Comparison {
-  const key = `${strategy ?? ""}\0${original}\0${delivered}`;
-  const known = seen.get(key) ?? compareOutputs(original, delivered, strategy);
+  const key = [strategy ?? "", original, delivered, String(earlier.length)].join("\0");
+  const known = seen.get(key) ?? compareOutputs(original, delivered, strategy, earlier);
   seen.set(key, known);
   return known;
 }
@@ -103,14 +109,35 @@ function pairOutputs(
 function measureRequest(original: string, step: StepResult | undefined): RequestMeasure {
   const before = readBlocks(original);
   const after = readBlocks(step?.body ?? original);
-  const changed = pairOutputs(resultBlocks(before), resultBlocks(after)).filter(
-    ([from, to]) => from !== to,
+  const pairs = pairOutputs(resultBlocks(before), resultBlocks(after));
+  const changed = pairs.flatMap(([from, to], index) =>
+    from === to
+      ? []
+      : [{ from, to, earlier: pairs.slice(0, index).map((pair) => pair[1]) }],
   );
   const strategies = step?.strategies?.length === changed.length ? step.strategies : [];
   return {
-    comparisons: changed.map(([from, to], index) => compare(from, to, strategies[index])),
+    comparisons: changed.map(({ from, to, earlier }, index) =>
+      compare(from, to, strategies[index], earlier.join("\n")),
+    ),
     visible: [visibleTokens(before), visibleTokens(after)],
     outputs: [visibleTokens(resultBlocks(before)), visibleTokens(resultBlocks(after))],
+  };
+}
+
+const round = (step: SimulatedStep): SimulatedStep => ({
+  ...step,
+  costUsd: Number(step.costUsd.toFixed(6)),
+});
+
+function simulate(bodies: readonly string[]): NonNullable<ItemResult["simulatedCache"]> {
+  const prefix = simulateSession(bodies);
+  return {
+    prefix: round(prefix.total),
+    breakpoint: round(simulateSession(bodies, undefined, "breakpoint").total),
+    steps: prefix.steps
+      .map(round)
+      .map((step) => [step.uncached, step.cacheWrite, step.cacheRead, step.costUsd]),
   };
 }
 
@@ -176,26 +203,24 @@ export function measure(
         missingWords:
           last.length === 0
             ? 0
-            : total(last.map(({ missingWords }) => missingWords)) / last.length,
+            : Number(
+                (
+                  total(last.map(({ missingWords }) => missingWords)) / last.length
+                ).toFixed(4),
+              ),
         diagnosticLines: total(last.map(({ diagnosticLines }) => diagnosticLines)),
         diagnosticLinesKept: total(
           last.map(({ diagnosticLinesKept }) => diagnosticLinesKept),
         ),
-        latencyMs: total(measured.map(({ ms }) => ms)) / Math.max(1, measured.length),
-        transforms: steps.at(-1)?.note ?? "",
+        latencyMs: Number(
+          (total(measured.map(({ ms }) => ms)) / Math.max(1, measured.length)).toFixed(2),
+        ),
         failures: steps.flatMap((step, at) =>
           step.failure === undefined
             ? []
             : [`request ${String(at + 1)}: ${step.failure}`],
         ),
-        ...(session
-          ? {
-              simulatedCache: {
-                prefix: simulateSession(bodies),
-                breakpoint: simulateSession(bodies, undefined, "breakpoint"),
-              },
-            }
-          : {}),
+        ...(session ? { simulatedCache: simulate(bodies) } : {}),
       },
     ];
   });

@@ -29,27 +29,32 @@ export interface HeadroomLibraryMode {
 export type Mode =
   { readonly kind: "none" } | SkimroomMode | HeadroomProxyMode | HeadroomLibraryMode;
 
-/** Strategies whose output is a lossy selection. Reported apart from the rest. */
+/**
+ * Strategies whose output is a lossy selection, reported apart from the rest. None
+ * exists today, so there is no aggressive Skimroom mode either.
+ */
 export const AGGRESSIVE_STRATEGIES: readonly string[] = [];
 
 export const MODES: Readonly<Record<string, Mode>> = {
   none: { kind: "none" },
+  /** The released defaults. The committed result was measured with the released code. */
   "skimroom-alpha2": {
     kind: "skimroom",
     strategies: ["json-compaction", "log-compaction"],
   },
-  "skimroom-conservative": {
+  "skimroom-lossless": {
     kind: "skimroom",
-    strategies: ["json-compaction", "json-table", "search-grouping", "log-compaction"],
+    strategies: ["json-compaction", "search-grouping", "line-numbers"],
   },
-  "skimroom-aggressive": {
+  "skimroom-reversible": {
     kind: "skimroom",
     strategies: [
       "json-compaction",
-      "json-table",
-      "search-grouping",
       "log-compaction",
+      "search-grouping",
+      "line-numbers",
       "terminal-output",
+      "json-table",
       "repeat-reference",
     ],
   },

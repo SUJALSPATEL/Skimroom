@@ -128,7 +128,7 @@ export function renderScoreboard(results: readonly ModeResult[]): string {
         ...results.map((result) => {
           const session = result.items.find((item) => item.id === id)?.simulatedCache?.[
             policy
-          ].total;
+          ];
           return session === undefined
             ? "-"
             : `$${session.costUsd.toFixed(4)} (${[session.uncached, session.cacheWrite, session.cacheRead].map((count) => (count / 1000).toFixed(1)).join("/")}k)`;
@@ -174,7 +174,7 @@ ${byWorkload((items) => reduction(items, "visibleTokens"))}
 
 Saved share of all tool-output tokens as \`lossless / reversible / lossy\`, in percent. The class is observed, not claimed:
 lossless means that no distinct word is missing and no reference was added, reversible means that the text names a stored
-original, lossy means that words are missing without such a reference.
+original or the earlier output it repeats, lossy means that words are missing without such a reference.
 
 ${byWorkload(classes)}
 
@@ -237,7 +237,7 @@ ${table(
 
 Latency is not measured the same way: Skimroom and the library are in-process calls, the Headroom proxy is an HTTP round trip.
 
-Configuration:
+Configuration (no aggressive Skimroom strategy exists, so there is no such mode):
 
 ${shown.map((result) => `- **${result.mode}**: ${result.facts["defines"] === undefined ? `strategies ${JSON.stringify(result.facts["strategies"])}, not available in this checkout: ${JSON.stringify(result.facts["missingStrategies"])}` : describe(result.facts["defines"])}${result.facts["mlInferenceLogLines"] === undefined ? "" : ` ML inferences in its log: ${describe(result.facts["mlInferenceLogLines"])}.`}`).join("\n")}
 

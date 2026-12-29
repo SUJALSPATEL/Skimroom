@@ -120,6 +120,26 @@ describe("fidelity", () => {
   });
 });
 
+it("accepts countable line numbers and pointers to an earlier output", () => {
+  const listing = Array.from(
+    { length: 30 },
+    (_, index) => `${String(index + 1)}\tname${String(index)}`,
+  );
+  const thinned = listing.map((line, index) =>
+    index % 10 === 0 ? line : line.replace(/^\d+/, ""),
+  );
+  expect(compareOutputs(listing.join("\n"), thinned.join("\n")).fidelity).toBe(
+    "lossless",
+  );
+  const pointer = "[↑30L same as msg 2: 'name0']";
+  expect(
+    compareOutputs(listing.join("\n"), pointer, undefined, listing.join("\n")),
+  ).toMatchObject({
+    fidelity: "reversible",
+    missingWords: 0,
+  });
+});
+
 it("reads through the escapes of a table inside a JSON string", () => {
   const original = JSON.stringify([{ name: "north" }, { name: 'caf\u00e9 "tariff"' }]);
   const delivered = JSON.stringify({ items: "[2]{name}\nnorth\ntariff café\n" });
