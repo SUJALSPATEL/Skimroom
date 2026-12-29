@@ -5,12 +5,15 @@
  * This module owns the Anthropic-specific request semantics:
  *
  * - Only `tool_result` content blocks inside `user` messages are inspected.
- * - Only a plain string `content` on a successful result (`is_error !== true`)
- *   is eligible. Array content (text, image, document, mixed multimodal),
- *   missing content, failed results, user-authored text, assistant messages,
+ * - On a successful result (`is_error !== true`), a plain string `content` is
+ *   eligible, and so is the `text` of each `text` block of an array `content`.
+ *   Every text block is judged on its own; image, document, search-result and
+ *   tool-reference blocks are left alone and do not stop the text next to them.
+ *   An array with a block this module cannot interpret is skipped entirely.
+ * - Missing content, failed results, user-authored text, assistant messages,
  *   `tool_use` blocks, system instructions, tool definitions, and thinking
  *   blocks are never modified.
- * - Only the eligible tool-result `content` field is replaced. Messages,
+ * - Only the eligible string is replaced. Block count and order, messages,
  *   blocks, roles, ordering, `tool_use_id`, `is_error`, `cache_control`,
  *   unknown fields, and top-level request configuration are preserved: the
  *   replacement is spliced into the original bytes, so everything outside the
@@ -159,6 +162,61 @@ interface AnalysisResult {
   readonly bytesSaved: number;
 }
 
+/** Documented non-text blocks of a `tool_result`: kept as they are. */
+const NON_TEXT_BLOCK_TYPES: ReadonlySet<unknown> = new Set([
+  "image",
+  "document",
+  "search_result",
+  "tool_reference",
+]);
+
+/**
+ * Fields a text block may carry and still be optimized.
+ *
+ * `cache_control` is one of them. It marks a position in the prompt and says
+ * nothing about the text, so its bytes are kept and the cached prefix is the
+ * optimized one, which is the same on every request. Skipping such blocks would
+ * do harm: clients move the breakpoint forward each turn, so a block would
+ * change between its original and optimized form and invalidate the cache.
+ */
+const TEXT_BLOCK_FIELDS: ReadonlySet<string> = new Set([
+  "type",
+  "text",
+  "cache_control",
+  "citations",
+]);
+
+/**
+ * Whether nothing else in a text block can depend on its exact text. Citations
+ * point at text offsets, and an unknown field might, so neither is risked.
+ */
+function isTextReplaceable(block: Record<string, unknown>): boolean {
+  return (
+    (block["citations"] === undefined || block["citations"] === null) &&
+    Object.keys(block).every((key) => TEXT_BLOCK_FIELDS.has(key))
+  );
+}
+
+/** Whether every block of an array `content` has a shape this module knows. */
+function isKnownContentArray(
+  content: readonly unknown[],
+): content is readonly Record<string, unknown>[] {
+  return content.every(
+    (block) =>
+      isPlainObject(block) &&
+      (block["type"] === "text"
+        ? typeof block["text"] === "string"
+        : NON_TEXT_BLOCK_TYPES.has(block["type"])),
+  );
+}
+
+/** Position of one tool-result string; `contentIndex` only for array content. */
+interface TextPosition {
+  readonly messageIndex: number;
+  readonly blockIndex: number;
+  readonly contentIndex?: number;
+}
+
 async function analyzeAndTransform(
   rawBody: Buffer,
   messages: readonly unknown[],
@@ -170,6 +228,59 @@ async function analyzeAndTransform(
   let examined = 0;
   const edits: JsonStringEdit[] = [];
   let bytesSaved = 0;
+
+  const optimizeText = async (text: string, position: TextPosition): Promise<void> => {
+    if (containsSkimroomMarker(text)) {
+      ineligible.alreadyOptimized += 1;
+      return;
+    }
+    if (utf8Bytes(text) < config.minInputBytes) {
+      ineligible.belowMinInputBytes += 1;
+      return;
+    }
+    const classification = classifyToolResult(text);
+    if ("kind" in classification) {
+      ineligible.unsupported += 1;
+      return;
+    }
+    const evaluation = await evaluateToolResult(text, classification, config, signal);
+    if (evaluation.status === "skipped") {
+      outcomes.push({
+        ...position,
+        status: "skipped",
+        strategy: evaluation.strategy,
+        originalBytes: evaluation.originalBytes,
+        skipReason: evaluation.skipReason,
+      });
+      return;
+    }
+
+    // Replace only this string. All other block fields, including tool_use_id,
+    // is_error, cache_control, and unknown provider fields, keep their bytes.
+    const { messageIndex, blockIndex, contentIndex } = position;
+    edits.push({
+      path: [
+        "messages",
+        messageIndex,
+        "content",
+        blockIndex,
+        "content",
+        ...(contentIndex === undefined ? [] : [contentIndex, "text"]),
+      ],
+      value: evaluation.deliveredContent,
+    });
+    bytesSaved += evaluation.bytesSaved;
+    outcomes.push({
+      ...position,
+      status: "optimized",
+      strategy: evaluation.strategy,
+      originalBytes: evaluation.originalBytes,
+      optimizedBytes: evaluation.deliveredBytes,
+      bytesSaved: evaluation.bytesSaved,
+      originalRetained: evaluation.originalRetained,
+      retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
+    });
+  };
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
     if (isAborted(signal)) {
@@ -201,72 +312,38 @@ async function analyzeAndTransform(
         ineligible.unsupported += 1;
         continue;
       }
-      const rawContent = block["content"];
-      if (typeof rawContent !== "string") {
-        if (rawContent === undefined || Array.isArray(rawContent)) {
-          ineligible.nonStringContent += 1;
-        } else {
-          ineligible.unsupported += 1;
-        }
+      const rawContent: unknown = block["content"];
+      if (typeof rawContent === "string" && rawContent.length > 0) {
+        await optimizeText(rawContent, { messageIndex, blockIndex });
         continue;
       }
-      if (rawContent.length === 0) {
+      if (rawContent === undefined || rawContent === "") {
         ineligible.nonStringContent += 1;
         continue;
       }
-      if (containsSkimroomMarker(rawContent)) {
-        ineligible.alreadyOptimized += 1;
-        continue;
-      }
-      const originalBytes = utf8Bytes(rawContent);
-      if (originalBytes < config.minInputBytes) {
-        ineligible.belowMinInputBytes += 1;
-        continue;
-      }
-
-      const classification = classifyToolResult(rawContent);
-      if ("kind" in classification) {
+      const blocks: readonly unknown[] = Array.isArray(rawContent) ? rawContent : [null];
+      if (!isKnownContentArray(blocks)) {
         ineligible.unsupported += 1;
         continue;
       }
-
-      const evaluation = await evaluateToolResult(
-        rawContent,
-        classification,
-        config,
-        signal,
-      );
-      if (evaluation.status === "skipped") {
-        outcomes.push({
-          messageIndex,
-          blockIndex,
-          status: "skipped",
-          strategy: evaluation.strategy,
-          originalBytes: evaluation.originalBytes,
-          skipReason: evaluation.skipReason,
-        });
+      if (!blocks.some((inner) => inner["type"] === "text")) {
+        ineligible.nonStringContent += 1;
         continue;
       }
-
-      // Replace only the `content` string of this block. All other block
-      // fields, including tool_use_id, is_error, cache_control, and unknown
-      // provider fields, keep their original bytes.
-      edits.push({
-        path: ["messages", messageIndex, "content", blockIndex, "content"],
-        value: evaluation.deliveredContent,
-      });
-      bytesSaved += evaluation.bytesSaved;
-      outcomes.push({
-        messageIndex,
-        blockIndex,
-        status: "optimized",
-        strategy: evaluation.strategy,
-        originalBytes: evaluation.originalBytes,
-        optimizedBytes: evaluation.deliveredBytes,
-        bytesSaved: evaluation.bytesSaved,
-        originalRetained: evaluation.originalRetained,
-        retrievalReferenceAvailable: evaluation.retrievalReferenceAvailable,
-      });
+      for (const [contentIndex, inner] of blocks.entries()) {
+        if (isAborted(signal)) {
+          break;
+        }
+        const text = inner["text"];
+        if (inner["type"] !== "text" || typeof text !== "string") {
+          continue;
+        }
+        if (!isTextReplaceable(inner)) {
+          ineligible.unsupported += 1;
+          continue;
+        }
+        await optimizeText(text, { messageIndex, blockIndex, contentIndex });
+      }
     }
   }
 
