@@ -9,6 +9,7 @@ export default tseslint.config(
       "coverage/**",
       "src/dashboard/public/**",
       "scripts/copy-dashboard-assets.mjs",
+      "benchmark/offline/local-only.mjs",
       "website/**",
     ],
   },
