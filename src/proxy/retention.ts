@@ -13,6 +13,10 @@
  * A full `put` also repairs a corrupt copy and refreshes the entry's recency, so
  * it is repeated every few minutes: with stale recency, a full store could evict an
  * original that is still being referenced.
+ *
+ * If a write fails but the exact original can still be read, its reference is as good
+ * as before and stays in use. Falling back to the full text would change what was
+ * already sent, and the provider's prompt cache would be useless from there on.
  */
 import {
   CONTENT_REFERENCE_PREFIX,
@@ -30,6 +34,8 @@ const REWRITE_AFTER_MS = 5 * 60_000;
  * after retaining; this only spares that second look at the same moment.
  */
 const AVAILABLE_FOR_MS = 1_000;
+/** Pause before a failed rewrite of a readable original is tried again. */
+const RETRY_AFTER_MS = 60_000;
 /** Entries remembered per store; the oldest are forgotten first. */
 const MAX_REMEMBERED = 10_000;
 
@@ -61,6 +67,31 @@ export function createRetainingStore(
   now: () => number = Date.now,
 ): ContentStore {
   const recent = new Map<string, RecentWrite>();
+  const remember = (digest: string, write: RecentWrite): void => {
+    recent.set(digest, write);
+    for (const oldest of recent.keys()) {
+      if (recent.size <= MAX_REMEMBERED) {
+        break;
+      }
+      recent.delete(oldest);
+    }
+  };
+  /** The entry for `content` if the store still returns exactly that. */
+  const readBack = async (
+    digest: string,
+    content: string,
+  ): Promise<RetainedContent | undefined> => {
+    const reference = contentReferenceFromDigest(digest);
+    try {
+      if ((await store.get(reference)).content !== content) {
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
+    const bytes = Buffer.byteLength(content, "utf8");
+    return { reference, digest, bytes, deduplicated: true };
+  };
   const isAvailable = async (reference: ContentReference): Promise<boolean> => {
     const known = recent.get(digestOf(reference));
     if (known !== undefined && now() < known.availableUntil) {
@@ -88,23 +119,28 @@ export function createRetainingStore(
         return { ...known.retained, deduplicated: true };
       }
       recent.delete(digest);
-      const retained = await store.put(content);
+      let retained: RetainedContent;
+      try {
+        retained = await store.put(content);
+      } catch (error) {
+        const readable = await readBack(digest, content);
+        if (readable === undefined) {
+          throw error;
+        }
+        const rewriteAt = now() + RETRY_AFTER_MS;
+        remember(digest, { retained: readable, rewriteAt, availableUntil: 0 });
+        return readable;
+      }
       if (retained.digest === digest) {
         // Spread the next full writes out, so that originals first seen in one
         // request do not all fall due in the same later request.
         const spread = Number.parseInt(digest.slice(0, 8), 16) / 0x1_0000_0000;
-        recent.set(digest, {
+        remember(digest, {
           retained,
           rewriteAt: now() + REWRITE_AFTER_MS * (1 + spread),
           // Not assumed: some stores may evict what they were just given.
           availableUntil: 0,
         });
-        for (const oldest of recent.keys()) {
-          if (recent.size <= MAX_REMEMBERED) {
-            break;
-          }
-          recent.delete(oldest);
-        }
       }
       return retained;
     },

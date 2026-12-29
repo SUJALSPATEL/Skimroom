@@ -77,6 +77,31 @@ describe("retaining store", () => {
     expect(put).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps using a readable original when it cannot be written again", async () => {
+    let time = 0;
+    const retaining = createRetainingStore(store, () => time);
+    const first = await retaining.put("tool output");
+    const put = vi.spyOn(store, "put").mockRejectedValue(new Error("disk full"));
+    time += HOUR;
+    expect(await retaining.put("tool output")).toEqual({ ...first, deduplicated: true });
+    // The failed write is not tried again at once.
+    await retaining.put("tool output");
+    expect(put).toHaveBeenCalledTimes(1);
+    // The same holds after a restart.
+    const restarted = createRetainingStore(store, () => time);
+    expect((await restarted.put("tool output")).reference).toBe(first.reference);
+  });
+
+  it("does not use an original that is damaged and cannot be written again", async () => {
+    let time = 0;
+    const retaining = createRetainingStore(store, () => time);
+    const { digest } = await retaining.put("tool output");
+    await writeFile(join(directory, "blobs", digest.slice(0, 2), digest), "damaged");
+    vi.spyOn(store, "put").mockRejectedValue(new Error("disk full"));
+    time += HOUR;
+    await expect(retaining.put("tool output")).rejects.toThrow("disk full");
+  });
+
   it("passes an explicit lifetime on to the store", async () => {
     const put = vi.spyOn(store, "put");
     const retaining = createRetainingStore(store);
