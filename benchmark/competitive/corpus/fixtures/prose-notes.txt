@@ -1,0 +1,14 @@
+Handover notes, night shift
+
+The barrier at gate 4 sticks when the temperature drops below freezing. Facilities know, the part is ordered, and until
+it arrives somebody has to walk over and lift it by hand. Please do not power-cycle the controller: it forgets the
+calibration and the next truck then waits twenty minutes for a technician.
+
+Booking 77140 was moved to Thursday at the customer's request. The system still shows Wednesday because the schedule
+import ran before the change. Leave it alone; the 05:30 import corrects it.
+
+Open questions for the morning:
+- Who signs for the reefer units if Marisol is away?
+- The customs broker wants the invoice as a single PDF, we send four. Is there a setting for this?
+- Two drivers reported that the tracking page logs them out after about ten minutes. I could not reproduce it on the
+  office network, only over the yard Wi-Fi.
