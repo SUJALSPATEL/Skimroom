@@ -99,7 +99,8 @@ Otherwise it is sent in full. Neither case changes what the text says, only its 
 - **A full store** that another process writes to can evict an original whose own rewrites fail. Its
   reference then fails until the next request, which contains the full text.
 - **A lock that stays busy** costs up to 5 s for each original that is due, one after the other. Large
-  sessions can wait for minutes. This was already so before originals were read back.
+  sessions can wait for minutes. This was already so before originals were read back. A damaged original
+  can wait twice, up to about 10 s, because removing the damaged copy needs the lock too.
 
 ## Alternatives considered
 
