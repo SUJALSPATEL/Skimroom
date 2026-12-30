@@ -6,6 +6,11 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
+  "git": {
+    "deploymentEnabled": {
+      "offline-evaluation": false
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",
